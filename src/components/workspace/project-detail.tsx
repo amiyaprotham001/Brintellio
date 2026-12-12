@@ -6,15 +6,17 @@ import { ArrowLeft, LoaderCircle, Pencil, RefreshCw, Trash2 } from "lucide-react
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shell/page-header";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
+import { ApiError } from "@/lib/api/client";
 import { formatDiscoverDate } from "@/lib/discover/contracts";
-import { parseProjectDetail, parseProjectMutation, type ProjectDetail, type ProjectResource, type SavedProjectResource } from "@/lib/workspace/contracts";
+import { deleteProject as deleteWorkspaceProject, getProject, updateProject } from "@/lib/workspace/client";
+import type { ProjectDetail, ProjectResource, SavedProjectResource } from "@/lib/workspace/contracts";
 import { ActivitySection } from "./personal-workspace";
 import { ProjectForm, type ProjectDraft } from "./project-form";
 
-function requestError(status: number) {
-  if (status === 401) return "Your session could not be verified. Sign in again to access this project.";
-  if (status === 403) return "You are not authorized to access or change this project.";
-  if (status === 404) return "This project is not available in your personal workspace.";
+function requestError(error: unknown) {
+  if (error instanceof ApiError && error.status === 401) return "Your session could not be verified. Sign in again to access this project.";
+  if (error instanceof ApiError && error.status === 403) return "You are not authorized to access or change this project.";
+  if (error instanceof ApiError && error.status === 404) return "This project is not available in your personal workspace.";
   return "The workspace service could not complete this request.";
 }
 
@@ -51,18 +53,13 @@ export function ProjectDetailView({ workspaceId, projectId }: { workspaceId: str
     setLoadError("");
     void (async () => {
       try {
-        if (!workspaceId.trim()) throw new Error("404");
-        const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}`, { cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal });
-        if (!response.ok) throw new Error(String(response.status));
-        const detail = parseProjectDetail(await response.json());
-        if (!detail || detail.id !== projectId) throw new Error("response");
+        if (!workspaceId.trim()) throw new ApiError("Missing workspace identifier.", 404, "PROJECT_NOT_FOUND");
+        const detail = await getProject(workspaceId, projectId, controller.signal);
         setProject(detail);
         setStatus("ready");
       } catch (error) {
         if (controller.signal.aborted) return;
-        const reason = error instanceof Error ? error.message : "request";
-        const statusCode = Number(reason);
-        setLoadError(Number.isInteger(statusCode) && statusCode > 0 ? requestError(statusCode) : "The project could not be loaded from your personal workspace.");
+        setLoadError(error instanceof ApiError ? requestError(error) : "The project could not be loaded from your personal workspace.");
         setStatus("error");
       }
     })();
@@ -83,21 +80,12 @@ export function ProjectDetailView({ workspaceId, projectId }: { workspaceId: str
     setFormError("");
     setSaving(true);
     try {
-      const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(project.id)}`, {
-        method: "PATCH",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
-        body: JSON.stringify({ name: draft.name.trim(), description: draft.description.trim() || null }),
-      });
-      if (!response.ok) throw new Error(String(response.status));
-      const updated = parseProjectMutation(await response.json());
-      if (!updated || updated.id !== project.id) throw new Error("response");
+      const updated = await updateProject(workspaceId, project.id, { name: draft.name, description: draft.description || null });
       setProject((current) => current ? { ...current, ...updated } : current);
       setDraft(null);
       setProjectMessage("Project changes saved and confirmed by the workspace service.");
     } catch (error) {
-      const reason = error instanceof Error ? error.message : "request";
-      const statusCode = Number(reason);
-      setFormError(reason === "response" ? "The service did not confirm this project update. No changes were applied." : `${requestError(statusCode)} No changes were applied.`);
+      setFormError(error instanceof ApiError && error.code === "INVALID_RESPONSE" ? "The service did not confirm this project update. No changes were applied." : `${requestError(error)} No changes were applied.`);
     } finally {
       setSaving(false);
     }
@@ -108,14 +96,10 @@ export function ProjectDetailView({ workspaceId, projectId }: { workspaceId: str
     setDeleting(true);
     setDeleteError("");
     try {
-      const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(project.id)}`, { method: "DELETE", headers: { Accept: "application/json" } });
-      if (!response.ok) throw new Error(String(response.status));
-      if (response.status !== 204) throw new Error("response");
+      await deleteWorkspaceProject(workspaceId, project.id);
       setDeleted(true);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : "request";
-      const statusCode = Number(reason);
-      setDeleteError(reason === "response" ? "The service did not confirm deletion. The project remains available." : `${requestError(statusCode)} The project remains available.`);
+      setDeleteError(error instanceof ApiError && error.code === "INVALID_RESPONSE" ? "The service did not confirm deletion. The project remains available." : `${requestError(error)} The project remains available.`);
     } finally {
       setDeleting(false);
     }

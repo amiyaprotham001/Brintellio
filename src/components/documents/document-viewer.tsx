@@ -1,11 +1,13 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowLeft, BookMarked, ChevronLeft, ChevronRight, Download, LoaderCircle, Minus, Plus, Search, Shrink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { formatDiscoverDate } from "@/lib/discover/contracts";
 import { documentStatusLabel, documentStatusVariant, formatDocumentSize } from "@/lib/documents/contracts";
 import { parseDocumentSearch, parseDocumentViewer, type DocumentSearchMatch, type DocumentViewerResponse } from "@/lib/documents/viewer-contract";
@@ -70,7 +72,7 @@ export function DocumentViewer({ documentId }: DocumentViewerProps) {
     setLoadState("loading");
     setLoadError("");
     const params = new URLSearchParams({ page: String(pageNumber) });
-    void fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/viewer?${params}`, { headers: { Accept: "application/json" }, signal: controller.signal })
+    void fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/viewer?${params}`, { cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(requestReason(response.status));
         const result = parseDocumentViewer(await response.json(), documentId, window.location.origin);
@@ -85,7 +87,12 @@ export function DocumentViewer({ documentId }: DocumentViewerProps) {
       })
       .catch((cause) => {
         if (controller.signal.aborted) return;
-        setLoadError(requestMessage(cause instanceof Error ? cause.message : "request"));
+        const reason = cause instanceof Error ? cause.message : "request";
+        if (reason === "session" || reason === "missing") {
+          setViewer(null);
+          setPdfPageCount(null);
+        }
+        setLoadError(requestMessage(reason));
         setLoadState("error");
       });
     return () => controller.abort();
@@ -123,7 +130,7 @@ export function DocumentViewer({ documentId }: DocumentViewerProps) {
     setSearchMatches([]);
     try {
       const params = new URLSearchParams({ q: searchQuery.trim() });
-       const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/search?${params}`, { headers: { Accept: "application/json" }, signal: controller.signal });
+       const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/search?${params}`, { cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal });
       if (!response.ok) throw new Error(requestReason(response.status));
       const matches = parseDocumentSearch(await response.json(), pageCount);
       if (!matches) throw new Error("response");
@@ -151,7 +158,7 @@ export function DocumentViewer({ documentId }: DocumentViewerProps) {
 
   return <div className="page-container py-8 sm:py-10 lg:py-12">
     <div className="mb-5"><Button asChild variant="ghost" size="sm"><Link href="/app/documents"><ArrowLeft aria-hidden="true" />Back to documents</Link></Button></div>
-    {loadState === "loading" && !viewer && <p role="status" className="rounded-lg border border-border px-4 py-10 text-center text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />Loading private document...</p>}
+    {loadState === "loading" && !viewer && <div role="status" aria-busy="true" className="space-y-5 rounded-lg border border-border p-4 sm:p-6"><p className="text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />Loading private document...</p><div aria-hidden="true"><Skeleton className="h-8 w-2/3" /><div className="mt-3 flex flex-wrap gap-3"><Skeleton className="h-4 w-20" /><Skeleton className="h-4 w-24" /><Skeleton className="h-4 w-32" /></div><div className="mt-5 flex gap-2"><Skeleton className="h-9 w-28" /><Skeleton className="h-9 w-24" /><Skeleton className="h-9 w-24" /></div><div className="mt-5 min-h-[50vh] rounded-lg border border-border bg-muted/20 p-5"><Skeleton className="h-4 w-4/5" /><Skeleton className="mt-4 h-4 w-full" /><Skeleton className="mt-3 h-4 w-11/12" /><Skeleton className="mt-3 h-4 w-3/4" /><Skeleton className="mt-8 h-4 w-full" /><Skeleton className="mt-3 h-4 w-5/6" /></div></div></div>}
     {loadState === "error" && <div role="alert" className="rounded-lg border border-border px-4 py-8 text-center"><p className="text-sm">{loadError}</p><p className="mt-2 text-xs text-muted-foreground">Document access is checked by GET /api/v1/documents/{documentId}/viewer.</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRetryKey((value) => value + 1)}>Retry retrieval</Button></div>}
 
     {viewer && <>

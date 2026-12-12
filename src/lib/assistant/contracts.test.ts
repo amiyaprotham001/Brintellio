@@ -30,6 +30,7 @@ describe("global assistant contracts", () => {
     expect(parseAssistantTask(queued, "conversation-1", "task-1")?.status).toBe("queued");
     expect(parseAssistantTask(queued, "conversation-2", "task-1")).toBeNull();
     expect(parseAssistantTask(queued, "conversation-1", "task-2")).toBeNull();
+    expect(parseAssistantTask({ data: { ...queued.data, status: "failed", failure: { message: "provider secret diagnostic" } } }, "conversation-1")?.failureMessage).toBe("The assistant service reported that this response failed.");
   });
 
   it("builds conversation and private-document request filters", () => {

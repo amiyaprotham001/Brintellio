@@ -20,10 +20,10 @@ export function StoryDates({ publishedAt, retrievedAt }: { publishedAt: string |
         <dt className="inline font-medium text-muted-foreground">{published ? "Published " : "Publication date "}</dt>
         <dd className="inline">{published ? <time dateTime={publishedAt ?? undefined}>{published}</time> : "not provided"}</dd>
       </div>
-      {retrieved && <div>
-        <dt className="inline font-medium text-muted-foreground">Retrieved </dt>
-        <dd className="inline"><time dateTime={retrievedAt ?? undefined}>{retrieved}</time></dd>
-      </div>}
+      <div>
+        <dt className="inline font-medium text-muted-foreground">Retrieval date </dt>
+        <dd className="inline">{retrieved ? <time dateTime={retrievedAt ?? undefined}>{retrieved}</time> : "not provided"}</dd>
+      </div>
     </dl>
   );
 }
@@ -38,10 +38,11 @@ export function RelatedStoryGroup({ stories }: { stories: RelatedStory[] }) {
           {stories.map((story) => (
             <li key={story.id} className="py-3 first:pt-1 last:pb-1">
               <p className="text-sm leading-snug"><Link href={`/app/articles/${encodeURIComponent(story.id)}`} className="font-medium text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground">{story.title}</Link></p>
-              <p className="mt-1 text-sm text-muted-foreground"><StorySourceLink name={story.sourceName} /></p>
-              <div className="mt-1 text-sm text-muted-foreground"><StoryDates publishedAt={story.publishedAt} /></div>
-              {story.sourceUrl && <a href={story.sourceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm underline decoration-border underline-offset-2">Visit source website</a>}
-              {story.articleUrl && <a href={story.articleUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm underline decoration-border underline-offset-2">Read at source</a>}
+              <p className="mt-1 text-sm text-muted-foreground"><StorySourceLink name={story.sourceName} sourceId={story.sourceId} /></p>
+              <div className="mt-1 text-sm text-muted-foreground"><StoryDates publishedAt={story.publishedAt} retrievedAt={story.retrievedAt} /></div>
+              <p className="mt-1 text-sm text-muted-foreground">Freshness: {story.freshnessLabel ?? "not provided"}</p>
+              {story.sourceUrl ? <a href={story.sourceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm underline decoration-border underline-offset-2">Visit source website</a> : <p className="mt-1 text-sm text-muted-foreground">Source website URL not provided</p>}
+              {story.articleUrl ? <a href={story.articleUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm underline decoration-border underline-offset-2">Read at source</a> : <p className="mt-1 text-sm text-muted-foreground">Original story URL not provided</p>}
             </li>
           ))}
         </ul>

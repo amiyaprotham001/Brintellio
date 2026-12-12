@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Bookmark, Headphones, LoaderCircle, RefreshCw, Search } from "lucide-react";
@@ -91,6 +92,7 @@ async function requestDigest(filters: DigestFilters, cursor: string | null, sign
   if (!response.ok) {
     if (response.status === 404) throw new Error("unavailable");
     if (response.status === 401) throw new Error("session");
+    if (response.status === 403) throw new Error("permission");
     if (response.status === 429) throw new Error("rate-limit");
     throw new Error("request");
   }
@@ -103,6 +105,7 @@ function requestError(error: unknown) {
   const reason = error instanceof Error ? error.message : "request";
   if (reason === "unavailable") return "Digest is not connected yet. No digest content was returned.";
   if (reason === "session") return "Your session could not be verified. Sign in again to view your digest.";
+  if (reason === "permission") return "Your account is not permitted to access this digest.";
   if (reason === "rate-limit") return "Digest is temporarily rate-limited. Try again shortly.";
   if (reason === "response") return "Digest returned an unreadable response. Try refreshing.";
   return "Your digest could not be loaded. Try again.";
@@ -145,12 +148,13 @@ function DigestCard({
             <Link href={`/app/articles/${encodeURIComponent(story.id)}`} className="underline decoration-transparent underline-offset-4 hover:decoration-current">{story.title}</Link>
           </h3>
           <div className="mt-2 text-muted-foreground"><StoryDates publishedAt={story.publishedAt} retrievedAt={story.retrievedAt} /></div>
-          {story.sourceUrl && <a href={story.sourceUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm underline decoration-border underline-offset-2">Visit source website</a>}
+          <p className="mt-1 text-sm text-muted-foreground">Freshness: {story.freshnessLabel ?? "not provided"}</p>
+          {story.sourceUrl ? <a href={story.sourceUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm underline decoration-border underline-offset-2">Visit source website</a> : <p className="mt-2 text-sm text-muted-foreground">Source website URL not provided</p>}
           {story.topicId && story.topicName && <p className="mt-2 text-sm text-muted-foreground">Topic: <Link href={`/app/topics/${encodeURIComponent(story.topicId)}`} className="underline decoration-border underline-offset-2">{story.topicName}</Link></p>}
         </div>
         <div role="group" aria-label={`Quick actions for ${story.title}`} className="flex shrink-0 flex-wrap gap-2 sm:max-w-[45%] sm:justify-end">
           <Button asChild type="button" variant="outline" size="sm"><Link href={`/app/articles/${encodeURIComponent(story.id)}`}>Read article</Link></Button>
-          {story.articleUrl && <Button asChild type="button" variant="outline" size="sm"><a href={story.articleUrl} target="_blank" rel="noreferrer">Read original</a></Button>}
+          {story.articleUrl ? <Button asChild type="button" variant="outline" size="sm"><a href={story.articleUrl} target="_blank" rel="noreferrer">Read original</a></Button> : <p className="self-center text-xs text-muted-foreground">Original story URL not provided</p>}
           {entry.audioUrl && <Button type="button" variant="outline" size="sm" onClick={() => onListen(entry)}><Headphones aria-hidden="true" /> Listen</Button>}
           {story.savedItemId ? <ConfirmationDialog trigger={saveButton} title="Remove saved story?" description="This removes the story from your private library. The source article is not deleted." confirmLabel="Remove saved story" onConfirm={() => onToggleSave(entry)} /> : saveButton}
         </div>
@@ -313,7 +317,7 @@ export function DigestFeed() {
     try {
       if (story.savedItemId) {
         const response = await fetch(`/api/v1/library/saved-items/${encodeURIComponent(story.savedItemId)}`, { method: "DELETE", headers: { Accept: "application/json" } });
-        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : "request");
+        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
         setSections((current) => current.map((section) => ({ ...section, entries: section.entries.map((item) => item.story.id === story.id ? { ...item, story: { ...item.story, savedItemId: null } } : item) })));
       } else {
         const response = await fetch("/api/v1/library/saved-items", {
@@ -321,7 +325,7 @@ export function DigestFeed() {
           headers: { Accept: "application/json", "Content-Type": "application/json" },
           body: JSON.stringify({ resourceType: "article", resourceId: story.id }),
         });
-        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : "request");
+        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
         const payload: unknown = await response.json();
         const data = isRecord(payload) && isRecord(payload.data) ? payload.data : null;
         if (!data || typeof data.id !== "string") throw new Error("response");

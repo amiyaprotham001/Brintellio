@@ -7,6 +7,7 @@ import { parseDocumentSearch, parseDocumentViewer, safeDocumentResourceUrl } fro
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 function textViewer(overrides: Record<string, unknown> = {}) {
@@ -34,6 +35,7 @@ function installFetch(handler: (input: RequestInfo | URL, init?: RequestInit) =>
 
 describe("document viewer", () => {
   it("accepts only same-origin authorized content streams and keeps actions permission-gated", () => {
+    vi.stubEnv("NEXT_PUBLIC_UPLOAD_ORIGINS", "https://storage.example");
     expect(safeDocumentResourceUrl("/api/v1/documents/doc-1/content", "doc-1", "https://app.example")).toBe("https://app.example/api/v1/documents/doc-1/content");
     expect(safeDocumentResourceUrl("/api/v1/documents/doc-2/content", "doc-1", "https://app.example")).toBeNull();
     expect(safeDocumentResourceUrl("https://storage.example/private.pdf", "doc-1", "https://app.example")).toBeNull();
@@ -51,6 +53,13 @@ describe("document viewer", () => {
     const parsed = parseDocumentViewer(textViewer({ capabilities: { zoom: false, fitToWidth: false, search: false, textSelection: false, download: false }, downloadUrl: "https://storage.example/public.pdf" }), "doc-1", "https://app.example");
     expect(parsed?.download).toBeNull();
     expect(parsed?.capabilities.search).toBe(false);
+  });
+
+  it("rejects external private download URLs unless their storage origin is configured", () => {
+    vi.stubEnv("NEXT_PUBLIC_UPLOAD_ORIGINS", "");
+    expect(safeDocumentResourceUrl("https://untrusted.example/private-file", "doc-1", "https://app.example", true)).toBeNull();
+    vi.stubEnv("NEXT_PUBLIC_UPLOAD_ORIGINS", "https://storage.example");
+    expect(safeDocumentResourceUrl("https://storage.example/signed-download", "doc-1", "https://app.example", true)).toBe("https://storage.example/signed-download");
   });
 
   it("renders metadata, page references, zoom, fit-width, search and authorized download controls", async () => {
@@ -73,6 +82,7 @@ describe("document viewer", () => {
     expect(screen.getByRole("group", { name: "Page navigation" })).toBeDefined();
     expect(screen.getByRole("group", { name: "Zoom controls" })).toBeDefined();
     expect(screen.getByRole("region", { name: "Document content" }).className).toContain("overflow-hidden");
+    expect(fetchMock.mock.calls.find(([input]) => String(input) === "/api/v1/documents/doc-1/viewer?page=1")?.[1]?.cache).toBe("no-store");
 
     await user.click(screen.getByRole("button", { name: "Zoom in" }));
     expect(screen.getByText("125%")).toBeDefined();
@@ -193,5 +203,30 @@ describe("document viewer", () => {
     expect(searchSignal?.aborted).toBe(true);
     await act(async () => resolveSearch?.());
     expect(screen.queryByText("Stale private result")).toBeNull();
+  });
+
+  it("removes private content after an expired-session page request and can retry that page", async () => {
+    const user = userEvent.setup();
+    let pageTwoAttempts = 0;
+    installFetch(async (input) => {
+      const url = String(input);
+      if (url === "/api/v1/documents/doc-1/viewer?page=1") return httpResponse(textViewer());
+      if (url === "/api/v1/documents/doc-1/viewer?page=2") {
+        pageTwoAttempts += 1;
+        if (pageTwoAttempts === 1) return httpResponse({}, 401);
+        return httpResponse(textViewer({ viewer: { type: "text", pageNumber: 2, pageCount: 2, pageReference: "Page 2", text: "Recovered second-page content", unsupportedReason: null } }));
+      }
+      return httpResponse({}, 404);
+    });
+    render(<DocumentViewer documentId="doc-1" />);
+
+    expect(await screen.findByText("First page content")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Next page" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("session could not be verified");
+    expect(screen.queryByText("First page content")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Retry retrieval" }));
+    expect(await screen.findByText("Recovered second-page content")).toBeDefined();
+    expect(pageTwoAttempts).toBe(2);
   });
 });

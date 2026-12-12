@@ -46,5 +46,6 @@ describe("verification contracts", () => {
     ] }, page: { nextCursor: null } });
     expect(history?.items).toHaveLength(1);
     expect(verificationTaskUrl("id/with space")).toBe("/api/v1/verify/id%2Fwith%20space");
+    expect(parseVerificationTask({ id: "verify-failed", claim: "Returned claim", status: "failed", failure: { message: "database password leaked" } })?.failure).toBe("The verification service reported that this task failed.");
   });
 });

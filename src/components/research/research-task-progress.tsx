@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LoaderCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { createRequestId, fetchApi as fetch } from "@/lib/api/client";
 import { isRecord, optionalText } from "@/lib/discover/contracts";
 import { parseResearchReport, parseResearchSources, type ResearchReport, type ResearchSource } from "@/lib/research/report-contract";
 import { parseResearchTaskStatus, researchStatusLabels, researchStatusVariant, researchWorkflowStages, type ResearchTaskStatus, type ResearchWorkflowStage } from "@/lib/research/lifecycle";
@@ -52,7 +54,6 @@ function parseTaskDetail(value: unknown, expectedId: string): ResearchTaskDetail
     if (!progress.stage && progress.percent === undefined) progress = undefined;
   }
 
-  const failure = isRecord(data.failure) ? data.failure : null;
   const actions = isRecord(data.actions) ? data.actions : null;
   const report = parseResearchReport(data.report, data);
 
@@ -61,7 +62,7 @@ function parseTaskDetail(value: unknown, expectedId: string): ResearchTaskDetail
     status,
     ...(optionalText(data.question) ? { question: optionalText(data.question) as string } : {}),
     ...(progress ? { progress } : {}),
-    ...(failure && typeof failure.message === "string" ? { failureMessage: failure.message } : {}),
+    ...(status === "failed" ? { failureMessage: "The research service reported a failure. Sensitive diagnostic details are not available here." } : {}),
     ...(report ? { report } : {}),
     sources: report?.sources ?? parseResearchSources(data.sources),
     ...(actions ? { actions: { retry: actions.retry === true, cancel: actions.cancel === true } } : {}),
@@ -72,6 +73,7 @@ function taskErrorMessage(error: unknown) {
   const reason = error instanceof Error ? error.message : "request";
   if (reason === "unavailable") return "Task status is not connected yet. The accepted task remains in your session and can be checked again later.";
   if (reason === "session") return "Your session could not be verified. Sign in again to view this task.";
+  if (reason === "permission") return "The research service denied access to this task. Its current state is not available.";
   if (reason === "response") return "The research service returned an unreadable task status.";
   return "The latest task status could not be loaded. The last service-reported status is still shown.";
 }
@@ -85,6 +87,7 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
   const [loading, setLoading] = useState(true);
   const [actionBusy, setActionBusy] = useState<"retry" | "cancel" | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
+  const retryRequestKey = useRef<string | null>(null);
 
   useEffect(() => {
     let stopped = false;
@@ -98,7 +101,7 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
           headers: { Accept: "application/json" },
           signal: controller.signal,
         });
-        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
         const detail = parseTaskDetail(await response.json(), taskId);
         if (!detail) throw new Error("response");
         if (stopped) return;
@@ -111,7 +114,7 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
         setLoadError(taskErrorMessage(error));
         setLoading(false);
         const reason = error instanceof Error ? error.message : "request";
-        if (reason !== "unavailable" && reason !== "session" && reason !== "response") {
+        if (reason !== "unavailable" && reason !== "session" && reason !== "permission" && reason !== "response") {
           timer = setTimeout(() => void poll(), 10000);
         }
       }
@@ -128,18 +131,20 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
 
   async function runAction(action: "retry" | "cancel") {
     if (!task) return;
+    const idempotencyKey = action === "retry" ? (retryRequestKey.current ??= createRequestId()) : null;
     setActionBusy(action);
     setActionError("");
     try {
       const response = await fetch(`/api/v1/research/${encodeURIComponent(taskId)}/${action}`, {
         method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        headers: { Accept: "application/json", "Content-Type": "application/json", ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}) },
         body: JSON.stringify(action === "cancel" ? { reason: "user_requested" } : {}),
       });
-      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
       if (response.status !== 200 && response.status !== 202) throw new Error("response");
       const detail = parseTaskDetail(await response.json(), taskId);
       if (!detail) throw new Error("response");
+      if (action === "retry") retryRequestKey.current = null;
       setTask(detail);
       setRefreshToken((value) => value + 1);
     } catch (error) {
@@ -173,6 +178,10 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
       </header>
 
       <div className="p-4 sm:p-5">
+        {loading && !task && <div aria-hidden="true" className="mb-5 space-y-4">
+          <div className="grid gap-2 sm:grid-cols-3">{researchWorkflowStages.map((stage) => <div key={stage.id} className="rounded-md border border-border p-3"><Skeleton className="h-4 w-2/3" /><Skeleton className="mt-2 h-3 w-full" /></div>)}</div>
+          <div className="rounded-md border border-border bg-background p-4"><Skeleton className="h-5 w-1/3" /><Skeleton className="mt-4 h-3 w-full" /><Skeleton className="mt-2 h-3 w-5/6" /></div>
+        </div>}
         {activeStatuses.has(task?.status ?? "failed") && <section aria-label="Research workflow stages" className="mb-5 rounded-lg border border-border bg-background p-3 sm:p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h4 className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">Research workflow</h4>
@@ -212,7 +221,7 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
 
       {loading && <p role="status" className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />Loading status from the research service...</p>}
       {loadError && <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><p role="alert" className="text-sm text-destructive">{loadError}</p><Button type="button" variant="outline" size="sm" onClick={refreshStatus}><RefreshCw aria-hidden="true" />Refresh status</Button></div>}
-      {task && activeStatuses.has(task.status) && <p className="mt-3 text-xs text-muted-foreground">Status is refreshed from the service every 5 seconds. No progress is estimated between updates.</p>}
+      {task && activeStatuses.has(task.status) && !loadError && <p className="mt-3 text-xs text-muted-foreground">Status is refreshed from the service every 5 seconds. No progress is estimated between updates.</p>}
       {actionError && <p role="alert" className="mt-3 text-sm text-destructive">{actionError}</p>}
 
       {(task?.actions?.retry || task?.actions?.cancel) && <div className="mt-4 flex flex-wrap gap-2 border-t border-border pt-4">

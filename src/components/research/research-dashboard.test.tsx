@@ -58,6 +58,7 @@ describe("research dashboard", () => {
     const postCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
     expect(postCall).toBeDefined();
     expect(String(postCall?.[0])).toBe("/api/v1/research");
+    expect(new Headers(postCall?.[1]?.headers).get("Idempotency-Key")).toBeTruthy();
     expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
       question: "How has urban transit funding changed since 2020?",
       scope: { topic: "Public transit", resourceTypes: ["academic"], since: "2021-01-01" },
@@ -281,7 +282,7 @@ describe("research dashboard", () => {
     expect(within(taskCard).queryByRole("progressbar")).toBeNull();
   });
 
-  it("shows backend failure explanations and retries only when advertised", async () => {
+  it("hides backend failure diagnostics and retries only when advertised", async () => {
     const user = userEvent.setup();
     window.sessionStorage.setItem("brintellio.research.tracked-task-ids", JSON.stringify(["task-failed"]));
     let detail: unknown = { id: "task-failed", status: "failed", failure: { message: "The source provider timed out." }, actions: { retry: true, cancel: false } };
@@ -298,7 +299,8 @@ describe("research dashboard", () => {
     render(<ResearchDashboard />);
 
     const taskCard = await screen.findByRole("article", { name: "Research task task-failed" });
-    expect(within(taskCard).getByText("The source provider timed out.")).toBeDefined();
+    expect(within(taskCard).getByText("The research service reported a failure. Sensitive diagnostic details are not available here.")).toBeDefined();
+    expect(within(taskCard).queryByText("The source provider timed out.")).toBeNull();
     expect(within(taskCard).queryByRole("progressbar")).toBeNull();
     await user.click(within(taskCard).getByRole("button", { name: "Retry research" }));
     expect(await within(taskCard).findByText("Queued", { selector: "p" })).toBeDefined();
@@ -345,8 +347,9 @@ describe("research dashboard", () => {
     await user.click(await screen.findByRole("button", { name: "View report" }));
     expect(await screen.findByRole("heading", { name: "Funding changed" })).toBeDefined();
     expect(screen.getAllByRole("heading", { name: task.question })).toHaveLength(3);
-    expect(screen.getByRole("link", { name: /\[1\] Agency budget \(source details\)/ }).getAttribute("href")).toContain("#research-report-task-complete-source-source-1");
-    expect(screen.getAllByRole("link").find((link) => link.getAttribute("href") === "https://agency.example/budget")).toBeDefined();
+    const sourceLink = screen.getAllByRole("link").find((link) => link.getAttribute("href") === "https://agency.example/budget");
+    expect(sourceLink).toBeDefined();
+    expect(screen.getByRole("link", { name: /\[1\] Agency budget \(source details\)/ }).getAttribute("href")).toBe(`#${sourceLink?.closest("li")?.id}`);
 
     await user.click(screen.getByRole("button", { name: "Write a follow-up research question" }));
     expect(screen.getByPlaceholderText("What question should the research investigate?")).toBe(document.activeElement);

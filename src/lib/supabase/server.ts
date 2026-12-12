@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { getSupabaseCookieOptions } from "./cookie-options";
 
 export function hasSupabaseConfig() {
   return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
@@ -12,6 +13,7 @@ export async function createSupabaseServerClient() {
 
   const cookieStore = await cookies();
   return createServerClient(url, anonKey, {
+    cookieOptions: getSupabaseCookieOptions(),
     cookies: {
       getAll() {
         return cookieStore.getAll();
@@ -33,7 +35,10 @@ export function getAuthCallbackUrl(next: string) {
 
   try {
     const origin = new URL(baseUrl);
-    if (origin.protocol !== "https:" && origin.hostname !== "localhost") return null;
+    const localDevelopmentOrigin = process.env.NODE_ENV !== "production"
+      && origin.protocol === "http:"
+      && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
+    if ((origin.protocol !== "https:" && !localDevelopmentOrigin) || origin.username || origin.password) return null;
     return new URL(`/auth/callback?next=${encodeURIComponent(next)}`, origin.origin).toString();
   } catch {
     return null;

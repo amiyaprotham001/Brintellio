@@ -5,8 +5,10 @@ import { useEffect, useState, type FormEvent } from "react";
 import { LoaderCircle, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shell/page-header";
+import { ApiError } from "@/lib/api/client";
 import { formatDiscoverDate } from "@/lib/discover/contracts";
-import { parsePersonalWorkspace, parseProjectMutation, type PersonalWorkspace as PersonalWorkspaceData, type ProjectSummary } from "@/lib/workspace/contracts";
+import { createProject as createWorkspaceProject, getPersonalWorkspace } from "@/lib/workspace/client";
+import type { PersonalWorkspace as PersonalWorkspaceData, ProjectSummary } from "@/lib/workspace/contracts";
 import { ProjectForm, type ProjectDraft } from "./project-form";
 
 const emptyDraft: ProjectDraft = { name: "", description: "" };
@@ -18,10 +20,10 @@ function validateProject(draft: ProjectDraft) {
   return "";
 }
 
-function requestError(status: number) {
-  if (status === 401) return "Your session could not be verified. Sign in again to access your workspace.";
-  if (status === 403) return "You are not authorized to make this project change.";
-  if (status === 404) return "Your personal workspace or project service is unavailable.";
+function requestError(error: unknown) {
+  if (error instanceof ApiError && error.status === 401) return "Your session could not be verified. Sign in again to access your workspace.";
+  if (error instanceof ApiError && error.status === 403) return "You are not authorized to make this project change.";
+  if (error instanceof ApiError && error.status === 404) return "Your personal workspace or project service is unavailable.";
   return "The workspace service could not complete this request.";
 }
 
@@ -49,18 +51,14 @@ export function PersonalWorkspace() {
     setStatus("loading");
     setWorkspace(null);
     setLoadError("");
-    void fetch("/api/v1/workspaces/personal", { cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(String(response.status));
-        const parsed = parsePersonalWorkspace(await response.json());
-        if (!parsed) throw new Error("response");
-        setWorkspace(parsed);
+    void getPersonalWorkspace(controller.signal)
+      .then((data) => {
+        setWorkspace(data);
         setStatus("ready");
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
-        const reason = error instanceof Error ? error.message : "request";
-        setLoadError(reason === "401" ? requestError(401) : reason === "404" ? "Your personal workspace is not available from the backend." : "The personal workspace could not be loaded. No projects are fabricated.");
+        setLoadError(error instanceof ApiError && error.status === 404 ? "Your personal workspace is not available from the backend." : error instanceof ApiError && error.status === 401 ? requestError(error) : "The personal workspace could not be loaded. No projects are fabricated.");
         setStatus("error");
       });
     return () => controller.abort();
@@ -77,22 +75,12 @@ export function PersonalWorkspace() {
     setFormError("");
     setSaving(true);
     try {
-      const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.id)}/projects`, {
-        method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
-        body: JSON.stringify({ name: draft.name.trim(), description: draft.description.trim() || undefined }),
-      });
-      if (!response.ok) throw new Error(String(response.status));
-      if (response.status !== 201) throw new Error("response");
-      const project = parseProjectMutation(await response.json());
-      if (!project) throw new Error("response");
+      const project = await createWorkspaceProject(workspace.id, { name: draft.name, description: draft.description || undefined });
       setWorkspace((current) => current ? { ...current, projects: [project, ...current.projects] } : current);
       setDraft(null);
       setProjectMessage("Project created and confirmed by the workspace service.");
     } catch (error) {
-      const reason = error instanceof Error ? error.message : "request";
-      const statusCode = Number(reason);
-      setFormError(reason === "response" ? "The service did not confirm a saved project. No project was added." : `${requestError(statusCode)} No project was added.`);
+      setFormError(error instanceof ApiError && error.code === "INVALID_RESPONSE" ? "The service did not confirm a saved project. No project was added." : `${requestError(error)} No project was added.`);
     } finally {
       setSaving(false);
     }

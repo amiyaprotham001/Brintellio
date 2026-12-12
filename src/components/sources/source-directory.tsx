@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LoaderCircle, RefreshCw, Search } from "lucide-react";
@@ -65,6 +66,7 @@ function errorMessage(error: unknown) {
   const reason = error instanceof Error ? error.message : "request";
   if (reason === "unavailable") return "The source directory is not connected yet.";
   if (reason === "session") return "Your session could not be verified. Sign in again to browse sources.";
+  if (reason === "permission") return "Your account is not permitted to browse the source directory.";
   if (reason === "response") return "The source directory returned an unreadable response.";
   return "Sources could not be loaded. Try again.";
 }
@@ -75,7 +77,9 @@ function SourceRecentItem({ story, sourceName, sourceId }: { story: DiscoverStor
       <p className="text-sm leading-snug"><Link href={`/app/articles/${encodeURIComponent(story.id)}`} className="underline decoration-border underline-offset-4">{story.title}</Link></p>
       <p className="mt-1 text-sm text-muted-foreground">Source: <StorySourceLink name={story.sourceName ?? sourceName} sourceId={story.sourceId ?? sourceId} /></p>
       <div className="mt-1 text-muted-foreground"><StoryDates publishedAt={story.publishedAt} retrievedAt={story.retrievedAt} /></div>
-      {story.articleUrl && <a href={story.articleUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm underline decoration-border underline-offset-2">Read at source</a>}
+      <p className="mt-1 text-sm text-muted-foreground">Freshness: {story.freshnessLabel ?? "not provided"}</p>
+      {story.sourceUrl ? <a href={story.sourceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm underline decoration-border underline-offset-2">Visit source website</a> : <p className="mt-1 text-sm text-muted-foreground">Source website URL not provided</p>}
+      {story.articleUrl ? <a href={story.articleUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm underline decoration-border underline-offset-2">Read original</a> : <p className="mt-1 text-sm text-muted-foreground">Original story URL not provided</p>}
       {story.topicId && story.topicName && <Link href={`/app/topics/${encodeURIComponent(story.topicId)}`} className="mt-1 inline-block text-sm underline decoration-border underline-offset-2">Topic: {story.topicName}</Link>}
     </li>
   );
@@ -119,7 +123,7 @@ export function SourceDirectory() {
     setError("");
     void fetchCursorPages(urlPage.page, async (cursor) => {
       const response = await fetch(sourceUrl(filters.query, filters.type, cursor), { headers: { Accept: "application/json" }, signal: controller.signal });
-      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
       const result = parseSourceResponse(await response.json());
       if (!result) throw new Error("response");
       return result;

@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { LoaderCircle, Search } from "lucide-react";
@@ -172,6 +173,7 @@ export function GlobalSearch() {
       if (!response.ok) {
         if (response.status === 404) throw new Error("unavailable");
         if (response.status === 401) throw new Error("session");
+        if (response.status === 403) throw new Error("permission");
         if (response.status === 429) throw new Error("rate-limit");
         throw new Error("request");
       }
@@ -187,9 +189,11 @@ export function GlobalSearch() {
       const message =
         reason === "unavailable"
           ? cursor ? "Workspace search is not connected yet. More results could not be loaded." : "Workspace search is not connected yet. No results were returned."
-          : reason === "session"
-            ? "Your session could not be verified. Sign in again before searching."
-            : reason === "rate-limit"
+           : reason === "session"
+             ? "Your session could not be verified. Sign in again before searching."
+             : reason === "permission"
+               ? "Your account is not permitted to search these workspace resources."
+             : reason === "rate-limit"
               ? "Search is temporarily rate-limited. Try again shortly."
               : "Search could not be completed. Try again later.";
       if (cursor) setMoreError(message);

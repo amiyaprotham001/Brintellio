@@ -10,6 +10,7 @@ export type VerificationSource = {
   url: string;
   publisher: string | null;
   publishedAt: string | null;
+  retrievedAt: string | null;
   quality: string | null;
   qualityMethod: string | null;
 };
@@ -71,6 +72,7 @@ function parseSources(value: unknown) {
       url,
       publisher: optionalText(item.publisher),
       publishedAt: validDate(item.publishedAt),
+      retrievedAt: validDate(item.retrievedAt),
       quality: optionalText(item.quality),
       qualityMethod: optionalText(item.qualityMethod),
     }];
@@ -110,7 +112,7 @@ export function parseVerificationTask(value: unknown): VerificationTask | null {
   const assessment = typeof result.assessment === "string" && verificationAssessments.has(result.assessment as VerificationAssessment)
     ? result.assessment as VerificationAssessment
     : null;
-  const failure = isRecord(data.failure) ? optionalText(data.failure.message) : optionalText(data.failure);
+  const failure = data.status === "failed" ? "The verification service reported that this task failed." : null;
 
   return {
     id: data.id,

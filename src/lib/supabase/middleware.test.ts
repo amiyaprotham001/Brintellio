@@ -10,6 +10,7 @@ const originalAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
 afterEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
   if (originalUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
   else process.env.NEXT_PUBLIC_SUPABASE_URL = originalUrl;
   if (originalAnonKey === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -25,6 +26,7 @@ describe("Supabase route middleware", () => {
     const response = await updateSupabaseSession(request);
 
     expect(response.status).toBe(307);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
     const location = new URL(response.headers.get("location") as string);
     expect(location.pathname).toBe("/login");
     expect(location.searchParams.get("next")).toBe("/app/documents/report-7?tab=versions&page=2");
@@ -32,6 +34,7 @@ describe("Supabase route middleware", () => {
   });
 
   it("preserves a protected deep link for an unauthenticated Supabase session", async () => {
+    vi.stubEnv("NODE_ENV", "production");
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.example.test";
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon-key";
     supabase.getUser.mockResolvedValue({ data: { user: null }, error: null });
@@ -45,6 +48,9 @@ describe("Supabase route middleware", () => {
 
     expect(supabase.getUser).toHaveBeenCalledOnce();
     expect(new URL(response.headers.get("location") as string).searchParams.get("next")).toBe("/app/library?collection=reading");
+    const options = supabase.createServerClient.mock.calls[0][2];
+    expect(options.cookieOptions).toMatchObject({ httpOnly: true, sameSite: "lax", secure: true });
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
   });
 
   it("does not redirect public auth routes when there is no authenticated user", async () => {

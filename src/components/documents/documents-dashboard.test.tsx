@@ -6,6 +6,7 @@ import { DocumentsDashboard } from "./documents-dashboard";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   MockUploadXhr.latest = null;
   window.history.replaceState(null, "", "/");
 });
@@ -112,6 +113,7 @@ describe("documents dashboard", () => {
 
   it("uploads through only the server-issued private grant and waits for backend finalization", async () => {
     const user = userEvent.setup();
+    vi.stubEnv("NEXT_PUBLIC_UPLOAD_ORIGINS", "https://storage.example");
     vi.stubGlobal("XMLHttpRequest", MockUploadXhr);
     let rows: Record<string, unknown>[] = [];
     const fetchMock = installFetch(async (input, init) => {
@@ -142,6 +144,7 @@ describe("documents dashboard", () => {
     expect(xhr.body).toBeInstanceOf(File);
     expect(xhr.headers["x-upload-token"]).toBe("short-lived");
     expect(fetchMock.mock.calls.some(([input]) => String(input) === "/api/v1/documents/upload")).toBe(true);
+    expect(fetchMock.mock.calls.find(([input]) => String(input) === "/api/v1/documents?")?.[1]?.cache).toBe("no-store");
 
     await act(async () => xhr.reportProgress(5, 10));
     expect(screen.getByRole("progressbar", { name: "File upload progress" }).getAttribute("aria-valuenow")).toBe("50");
@@ -171,7 +174,7 @@ describe("documents dashboard", () => {
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
   });
 
-  it("refuses insecure or credential-bearing upload grants", async () => {
+  it("refuses insecure or unconfigured upload destinations", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("XMLHttpRequest", MockUploadXhr);
     installFetch(async (input) => {
@@ -181,7 +184,7 @@ describe("documents dashboard", () => {
       if (url === "/api/v1/documents/upload") return httpResponse({ data: {
         id: "doc-1",
         uploadToken: "token",
-        upload: { method: "PUT", url: "http://storage.example/public-file", headers: {}, expiresAt: new Date(Date.now() + 60_000).toISOString() },
+         upload: { method: "PUT", url: "https://unconfigured.example/public-file", headers: {}, expiresAt: new Date(Date.now() + 60_000).toISOString() },
       } }, 201);
       return httpResponse({ error: {} }, 404);
     });
@@ -214,7 +217,7 @@ describe("documents dashboard", () => {
 
     const document = await screen.findByRole("heading", { name: "notes.txt" });
     expect(document).toBeDefined();
-    expect(screen.getByText("Text extraction could not decode this file.")).toBeDefined();
+    expect(screen.getByText("The document service reported a processing failure. Details are not available here.")).toBeDefined();
     await user.click(screen.getByRole("button", { name: "Retry processing" }));
     expect(await screen.findByText("Retry accepted. Service-reported status: queued.")).toBeDefined();
     expect(await screen.findAllByText("Queued")).toHaveLength(2);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDocumentChatAnswer, parseDocumentChatCitations, parseDocumentChatMessage, parseDocumentConversation } from "./chat-contract";
+import { parseDocumentChatAnswer, parseDocumentChatCitations, parseDocumentChatMessage, parseDocumentChatTask, parseDocumentConversation } from "./chat-contract";
 
 describe("document chat contracts", () => {
   it("keeps citations within the selected document and known page range", () => {
@@ -29,5 +29,11 @@ describe("document chat contracts", () => {
     expect(parseDocumentChatAnswer(response, "doc-1")).toBeNull();
     expect(parseDocumentConversation(response, "doc-1", "thread-1")).toBeNull();
     expect(parseDocumentConversation({ data: { ...response.data, documentId: "doc-1", messages: [] } }, "doc-1", "thread-2")).toBeNull();
+  });
+
+  it("replaces private task diagnostics with a safe failure message", () => {
+    const task = parseDocumentChatTask({ data: { documentId: "doc-1", taskId: "task-1", conversationId: "thread-1", status: "failed", failure: { message: "provider token leaked" } } }, "doc-1", "task-1");
+    expect(task?.failureMessage).toBe("The document chat service reported that this response failed.");
+    expect(task?.failureMessage).not.toContain("provider token");
   });
 });

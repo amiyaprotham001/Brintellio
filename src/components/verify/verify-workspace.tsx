@@ -5,6 +5,7 @@ import { BadgeCheck, LoaderCircle, RefreshCw, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/shell/page-header";
+import { createRequestId, fetchApi as fetch } from "@/lib/api/client";
 import { formatDiscoverDate, isRecord, validDate } from "@/lib/discover/contracts";
 import {
   parseVerificationHistory,
@@ -63,11 +64,11 @@ function VerificationResult({ task }: { task: VerificationTask }) {
     {task.status === "cancelled" && <p role="status" className="rounded-md border border-border px-3 py-3 text-sm text-muted-foreground">This verification task was cancelled by the service.</p>}
 
     {(task.status === "completed" || task.status === "completed_with_limitations") && <>
-      <section aria-label="Claim summary" className="rounded-xl border border-primary/20 bg-primary/5 p-4 sm:p-5"><div className="flex flex-wrap items-center gap-2"><h3 className="font-editorial text-lg">Service-reported assessment</h3><span className="rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium">{task.assessment ? assessmentLabels[task.assessment] : "Assessment not provided"}</span></div><p className="mt-2 text-xs leading-relaxed text-muted-foreground">This evidence review is not an absolute truth verdict. Check the source material and consider the stated uncertainty and limitations. The service provides no confidence score here, so none is inferred.</p>{task.summary && <p className="mt-4 whitespace-pre-wrap text-sm leading-relaxed">{task.summary}</p>}</section>
+      <section aria-label="Claim summary" className="rounded-xl border border-primary/20 bg-primary/5 p-4 sm:p-5"><div className="flex flex-wrap items-center gap-2"><h3 className="font-editorial text-lg">Service-reported assessment</h3><span className="rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium">{task.assessment ? assessmentLabels[task.assessment] : "Assessment not provided"}</span></div><p className="mt-2 text-xs leading-relaxed text-muted-foreground">This evidence review is not an absolute truth verdict. Check the source material and consider the stated uncertainty and limitations. The service provides no confidence score here, so none is inferred.</p>{task.summary && <><p className="mt-4 text-xs text-muted-foreground">Service-provided summary; AI-generation provenance was not returned.</p><p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">{task.summary}</p></>}</section>
 
       <div className="grid gap-5 xl:grid-cols-2"><EvidenceGroup title="Supporting evidence" evidence={supporting} task={task} /><EvidenceGroup title="Conflicting evidence" evidence={conflicting} task={task} /><EvidenceGroup title="Insufficient information" evidence={insufficient} task={task} />{context.length > 0 && <EvidenceGroup title="Context" evidence={context} task={task} />}</div>
 
-      {task.sources.length > 0 && <section aria-labelledby="verification-sources-title"><h3 id="verification-sources-title" className="font-editorial text-xl">Source references</h3><ol className="mt-3 divide-y divide-border rounded-lg border border-border bg-card px-4 sm:px-5">{task.sources.map((source, index) => <li key={source.id} className="flex flex-col gap-2 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-5"><div className="min-w-0"><p className="text-xs text-muted-foreground">[{index + 1}] {source.publisher ?? "Publisher not provided"}</p><a href={source.url} target="_blank" rel="noreferrer" className="mt-1 inline-block break-words text-sm font-medium underline decoration-border underline-offset-4 hover:text-primary">{source.title}</a><p className="mt-1 break-all text-xs text-muted-foreground">{source.url}</p>{source.quality && <p className="mt-2 text-xs text-muted-foreground">Source quality reported by the service: <span className="font-medium text-foreground">{source.quality}</span></p>}{source.qualityMethod && <p className="mt-1 text-xs text-muted-foreground">Quality method: {source.qualityMethod}</p>}</div><p className="shrink-0 text-xs text-muted-foreground">{source.publishedAt ? `Published ${formatDiscoverDate(source.publishedAt)}` : "Publication date not provided"}</p></li>)}</ol></section>}
+      {task.sources.length > 0 && <section aria-labelledby="verification-sources-title"><h3 id="verification-sources-title" className="font-editorial text-xl">Source references</h3><ol className="mt-3 divide-y divide-border rounded-lg border border-border bg-card px-4 sm:px-5">{task.sources.map((source, index) => <li key={source.id} className="flex flex-col gap-2 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-5"><div className="min-w-0"><p className="text-xs text-muted-foreground">[{index + 1}] {source.publisher ?? "Publisher not provided"}</p><a href={source.url} target="_blank" rel="noreferrer" className="mt-1 inline-block break-words text-sm font-medium underline decoration-border underline-offset-4 hover:text-primary">{source.title}</a><p className="mt-1 break-all text-xs text-muted-foreground">{source.url}</p>{source.quality && <p className="mt-2 text-xs text-muted-foreground">Source quality reported by the service: <span className="font-medium text-foreground">{source.quality}</span></p>}{source.qualityMethod && <p className="mt-1 text-xs text-muted-foreground">Quality method: {source.qualityMethod}</p>}</div><dl className="shrink-0 space-y-1 text-xs text-muted-foreground"><div><dt className="inline">{source.publishedAt ? "Published " : "Publication date "}</dt><dd className="inline">{source.publishedAt ? formatDiscoverDate(source.publishedAt) : "not provided"}</dd></div><div><dt className="inline">Retrieval date </dt><dd className="inline">{source.retrievedAt ? formatDiscoverDate(source.retrievedAt) : "not provided"}</dd></div></dl></li>)}</ol></section>}
       {task.unlinkedReferenceCount > 0 && <p role="note" className="text-xs text-muted-foreground">{task.unlinkedReferenceCount} source reference{task.unlinkedReferenceCount === 1 ? " was" : "s were"} omitted because the service did not return a matching source record.</p>}
       {task.sources.length === 0 && <p className="rounded-md border border-border px-4 py-3 text-sm text-muted-foreground">The service returned no valid source records. No source links are shown.</p>}
       <section aria-label="Uncertainty and limitations" className="rounded-xl border border-warning/20 bg-warning-soft p-4 sm:p-5"><h3 className="font-editorial text-lg">Uncertainty and limitations</h3>{task.uncertainty.length > 0 ? <div className="mt-3"><h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Reported uncertainty</h4><ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed">{task.uncertainty.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></div> : <p className="mt-3 text-sm leading-relaxed text-muted-foreground">The service did not report specific uncertainty. This does not establish that uncertainty is absent.</p>}{task.limitations.length > 0 ? <div className="mt-3"><h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Reported limitations</h4><ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed">{task.limitations.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}</ul></div> : <p className="mt-3 text-sm leading-relaxed text-muted-foreground">The service did not report specific limitations. Review the returned source coverage before relying on this assessment.</p>}</section>
@@ -94,6 +95,7 @@ export function VerifyWorkspace() {
   const [historyRefresh, setHistoryRefresh] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const submissionInFlight = useRef(false);
+  const submissionRequest = useRef<{ fingerprint: string; key: string } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -171,9 +173,13 @@ export function VerifyWorkspace() {
     submissionInFlight.current = true;
     setSubmitting(true);
     try {
+      const pendingRequest = submissionRequest.current?.fingerprint === normalizedClaim
+        ? submissionRequest.current
+        : { fingerprint: normalizedClaim, key: createRequestId() };
+      submissionRequest.current = pendingRequest;
       const response = await fetch("/api/v1/verify", {
         method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        headers: { Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": pendingRequest.key },
         body: JSON.stringify({ claim: normalizedClaim }),
       });
       if (!response.ok) throw new Error(String(response.status));
@@ -181,6 +187,7 @@ export function VerifyWorkspace() {
       const raw: unknown = await response.json();
       const data = unwrapResponse(raw);
       if (!isRecord(data) || typeof data.taskId !== "string" || !data.taskId.trim()) throw new Error("response");
+      if (submissionRequest.current?.key === pendingRequest.key) submissionRequest.current = null;
       setTaskClaim(normalizedClaim);
       setTask(null);
       setSelectedTaskId(data.taskId);
@@ -207,13 +214,14 @@ export function VerifyWorkspace() {
     setLoadingMore(true);
     try {
       const response = await fetch(`/api/v1/verify?cursor=${encodeURIComponent(historyCursor)}`, { headers: { Accept: "application/json" } });
-      if (!response.ok) throw new Error("request");
+      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
       const parsed = parseVerificationHistory(await response.json());
       if (!parsed) throw new Error("response");
       setHistory((current) => [...current, ...parsed.items]);
       setHistoryCursor(parsed.nextCursor);
-    } catch {
-      setHistoryError("More verification history could not be loaded.");
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : "request";
+      setHistoryError(reason === "unavailable" ? "The verification service does not provide history." : reason === "session" ? "Your session expired while loading verification history. Sign in and retry." : reason === "permission" ? "Your account is not permitted to load this verification history." : "More verification history could not be loaded. Use Refresh to try again.");
     } finally {
       setLoadingMore(false);
     }

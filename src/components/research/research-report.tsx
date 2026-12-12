@@ -12,8 +12,8 @@ type ResearchReportViewProps = {
 };
 
 function reportAnchorId(reportId: string, suffix: string) {
-  const safeId = reportId.replace(/[^a-zA-Z0-9_-]/g, "-");
-  return `research-report-${safeId}-${suffix}`;
+  const encode = (value: string) => Array.from(value, (character) => character.codePointAt(0)?.toString(16) ?? "").join("_");
+  return `research-report-${encode(reportId)}--${encode(suffix)}`;
 }
 
 function SourceCitations({
@@ -71,6 +71,7 @@ export function ResearchReportView({
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">
             {partial ? "Research report · Partial results" : "Research report · Completed"}
           </p>
+          <p className="type-caption text-muted-foreground">This is research-service output, not publisher source text. The report metadata does not identify whether AI generated specific sections.</p>
           {report.question && (
             <div className="rounded-lg border border-border bg-muted/30 p-4 sm:p-5">
               <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">
@@ -234,6 +235,7 @@ export function ResearchReportView({
                       </ul>
                     </div>
                   )}
+                  {finding.uncertainty.length === 0 && <p className="type-metadata mt-3 text-muted-foreground">No finding-specific uncertainty was reported by the service.</p>}
                   {finding.conflictingEvidence.length > 0 && (
                     <div className="mt-4 space-y-3 border-t border-border pt-4">
                       <h5 className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">
@@ -311,7 +313,9 @@ export function ResearchReportView({
                       ? "Conflicting evidence"
                       : item.kind === "context"
                         ? "Context"
-                        : "Evidence"}
+                        : item.kind === "unclassified"
+                          ? "Evidence type not reported or recognized"
+                          : "Supporting evidence"}
                   </p>
                   <p className="type-body break-words whitespace-pre-wrap">
                     {item.statement}
@@ -329,8 +333,7 @@ export function ResearchReportView({
           </section>
         )}
 
-        {report.limitations.length > 0 && (
-          <section
+        <section
             aria-labelledby={`${reportAnchorId(reportId, "limitations")}-title`}
             className="rounded-lg border border-border bg-muted/30 p-4 sm:p-5"
           >
@@ -340,13 +343,10 @@ export function ResearchReportView({
             >
               Limitations and uncertainty
             </h3>
-            <ul className="type-body mt-3 list-disc space-y-2 pl-5">
-              {report.limitations.map((limitation, index) => (
-                <li key={`${index}-${limitation}`}>{limitation}</li>
-              ))}
-            </ul>
-          </section>
-        )}
+            {report.limitations.length > 0
+              ? <ul className="type-body mt-3 list-disc space-y-2 pl-5">{report.limitations.map((limitation, index) => <li key={`${index}-${limitation}`}>{limitation}</li>)}</ul>
+              : <p className="type-body mt-3 text-muted-foreground">No limitations or report-level uncertainty were reported by the service. This does not establish that none exist.</p>}
+        </section>
 
         {report.sources.length > 0 ? (
           <section
@@ -383,11 +383,10 @@ export function ResearchReportView({
                       {source.url}
                     </p>
                   </div>
-                  <p className="type-metadata shrink-0 text-muted-foreground">
-                    {source.publishedAt
-                      ? `Published ${formatDiscoverDate(source.publishedAt)}`
-                      : "Publication date not provided"}
-                  </p>
+                  <dl className="type-metadata shrink-0 space-y-1 text-muted-foreground">
+                    <div><dt className="inline">{source.publishedAt ? "Published " : "Publication date "}</dt><dd className="inline">{source.publishedAt ? formatDiscoverDate(source.publishedAt) : "not provided"}</dd></div>
+                    <div><dt className="inline">Retrieval date </dt><dd className="inline">{source.retrievedAt ? formatDiscoverDate(source.retrievedAt) : "not provided"}</dd></div>
+                  </dl>
                 </li>
               ))}
             </ol>

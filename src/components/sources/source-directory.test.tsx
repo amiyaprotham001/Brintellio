@@ -34,9 +34,13 @@ const source = {
   recentContent: [{
     id: "article-1",
     title: "A source-catalog story",
+    sourceId: "source-1",
     sourceName: "Catalog publisher",
     publishedAt: null,
     retrievedAt: "2026-12-11T00:00:00.000Z",
+    freshnessLabel: "Recently found",
+    sourceUrl: "https://publisher.example.test",
+    articleUrl: "https://publisher.example.test/article-1",
     topicId: "topic-1",
     topicName: "Topic reference",
   }],
@@ -56,6 +60,9 @@ describe("source directory", () => {
     expect(within(card as HTMLElement).getByText(/no independent assessment is implied/i)).toBeDefined();
     expect(within(card as HTMLElement).getByText((_, element) => element?.tagName === "DD" && element.textContent === "not provided")).toBeDefined();
     expect(within(card as HTMLElement).getByText("Dec 11, 2026, 12:00 AM UTC")).toBeDefined();
+    expect(within(card as HTMLElement).getByText("Freshness: Recently found")).toBeDefined();
+    expect(within(card as HTMLElement).getAllByRole("link", { name: "Visit source website" }).some((link) => link.getAttribute("href") === "https://publisher.example.test/")).toBe(true);
+    expect(within(card as HTMLElement).getByRole("link", { name: "Read original" }).getAttribute("href")).toBe("https://publisher.example.test/article-1");
     expect(within(card as HTMLElement).getAllByRole("link", { name: "Catalog publisher" })[0].getAttribute("href")).toBe("/app/sources?q=Catalog%20publisher#source-source-1");
     expect(within(card as HTMLElement).getByRole("link", { name: "Topic: Topic reference" }).getAttribute("href")).toBe("/app/topics/topic-1");
   });

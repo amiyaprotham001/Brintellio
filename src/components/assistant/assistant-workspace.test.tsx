@@ -283,4 +283,39 @@ describe("global AI assistant", () => {
     const retryPost = fetchMock.mock.calls.find(([input]) => String(input) === "/api/v1/assistant/tasks/task-1/retry");
     expect((messagePost?.[1]?.headers as Record<string, string>)?.["Idempotency-Key"]).toBe((retryPost?.[1]?.headers as Record<string, string>)?.["Idempotency-Key"]);
   });
+
+  it("stops the task spinner after a session error and resumes the same task on retry", async () => {
+    const user = userEvent.setup();
+    let statusAttempts = 0;
+    const fetchMock = installFetch(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/v1/assistant/capabilities") return httpResponse(capabilities);
+      if (url.startsWith("/api/v1/assistant/conversations?")) return httpResponse(historyResponse([]));
+      if (url === "/api/v1/assistant/conversations" && init?.method === "POST") return httpResponse(conversation(), 201);
+      if (url === "/api/v1/assistant/conversations/conversation-1") return httpResponse(conversation());
+      if (url === "/api/v1/assistant/conversations/conversation-1/messages") return httpResponse({ data: { taskId: "task-session", conversationId: "conversation-1", status: "queued" } }, 202);
+      if (url === "/api/v1/assistant/tasks/task-session?conversationId=conversation-1") {
+        statusAttempts += 1;
+        if (statusAttempts === 1) return httpResponse({}, 401);
+        return httpResponse({ data: { taskId: "task-session", conversationId: "conversation-1", status: "completed", assistantMessage: { id: "answer-session", role: "assistant", content: "Recovered task answer.", citations: [], followUpPrompts: [] } } });
+      }
+      return httpResponse({}, 404);
+    });
+    render(<AssistantWorkspace />);
+
+    await screen.findByRole("heading", { name: "AI Assistant" });
+    await user.click(screen.getAllByRole("button", { name: /New conversation/ })[0] as HTMLElement);
+    await user.type(await screen.findByRole("textbox", { name: "Message" }), "Keep checking my task");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("session expired");
+    expect(screen.getByRole("button", { name: "Retry status check" })).toBeDefined();
+    expect(screen.queryByText("The assistant service queued this response.")).toBeNull();
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/tasks/task-session?")).length).toBe(1);
+
+    await user.click(screen.getByRole("button", { name: "Retry status check" }));
+    expect(await screen.findByText("Recovered task answer.")).toBeDefined();
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/tasks/task-session?")).length).toBe(2);
+    expect(fetchMock.mock.calls.filter(([input, init]) => String(input).endsWith("/messages") && init?.method === "POST")).toHaveLength(1);
+  });
 });

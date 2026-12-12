@@ -23,6 +23,7 @@ const entry = {
     articleUrl: "https://publisher.example.test/article",
     publishedAt: "2026-12-09T12:00:00.000Z",
     retrievedAt: "2026-12-10T12:00:00.000Z",
+    freshnessLabel: "Recently found",
     savedItemId: null,
     relatedStories: [{ id: "related-1", title: "Related coverage", sourceName: "Another publisher", publishedAt: null }],
   },
@@ -59,6 +60,7 @@ describe("Digest experience", () => {
     expect(within(article).getByRole("link", { name: "Digest publisher" }).getAttribute("href")).toBe("/app/sources?q=Digest%20publisher#source-source-1");
     expect(within(article).getByText("Dec 9, 2026, 12:00 PM UTC")).toBeDefined();
     expect(within(article).getByText("Dec 10, 2026, 12:00 PM UTC")).toBeDefined();
+    expect(within(article).getByText("Freshness: Recently found")).toBeDefined();
     const keyPoints = within(article).getByRole("region", { name: "Key points for A digest story" });
     expect(within(keyPoints).getByRole("list")).toBeDefined();
     await user.click(within(article).getByText(/Other stories grouped by Discover/));

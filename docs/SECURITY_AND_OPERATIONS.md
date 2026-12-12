@@ -98,6 +98,7 @@ Names below are proposed interfaces; set values only in local ignored env files 
 |---|---|---|
 | `NEXT_PUBLIC_SUPABASE_URL` | Browser-safe | Supabase project endpoint; not an authentication secret. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Browser-safe | Supabase publishable/anon key; relies on RLS, never service-role authority. |
+| `NEXT_PUBLIC_UPLOAD_ORIGINS` | Browser-safe | Comma-separated exact HTTPS origins permitted for direct private document transfers; no paths, credentials or wildcard matching. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Server-only optional | Narrow privileged operations only; never sent to browser; rotation/access audit required. |
 | `SUPABASE_DB_URL` | Server/CI only | Migration or restricted server DB connection only if needed; use least privilege and avoid app runtime where possible. |
 | `APP_BASE_URL` | Server-only | Canonical origin for callbacks/links; validated per environment. |
@@ -109,6 +110,12 @@ Names below are proposed interfaces; set values only in local ignored env files 
 | `LOG_LEVEL`, `APP_ENV` | Server-only | Safe diagnostics/environment behavior; never used as authorization. |
 
 Do not use wildcard environment forwarding. Add typed env schema, `.env.example` with placeholders only, secret scanning, per-environment values, rotation owner and shutdown procedure. All AI provider keys and service-role keys must be absent from generated browser bundles.
+
+### Frontend boundary audit (P30)
+
+The frontend keeps Supabase access in server-side SSR helpers and exposes only the configured project URL and anon key; no provider or service-role credentials are referenced by browser code. Session cookies are configured HttpOnly, SameSite=Lax, and Secure in production. Auth callback redirects are restricted to safe same-origin paths and callback responses are non-cacheable with no referrer. Protected product responses use `private, no-store`; their serialized shell props contain only the signed-in user's display identity, not session tokens or private feature content. Client-rendered API data is rendered as React text; no arbitrary HTML or Markdown rendering sink was found in the inspected frontend. API failures and asynchronous task failures are rendered with safe client-owned messages, not raw server diagnostics. API requests use a shared `cache: no-store` wrapper, and transfer/download destinations are restricted to same-origin or explicitly configured HTTPS storage origins. An empty storage-origin allowlist rejects external grants. Client file checks are usability safeguards only.
+
+Frontend verification does not establish database, storage, or backend security. Before enabling private-data features, backend owners must provide evidence that every handler independently authenticates the actor and authorizes the resource/workspace; private responses and redirects use `Cache-Control: private, no-store`; cookie-auth mutations enforce origin/CSRF policy; RLS and storage policies isolate users; upload finalization verifies actual bytes/signature/size and parser limits; signed upload/download grants are short-lived, exact-object and operation scoped; deletion revokes access and cleans derivatives; errors and telemetry omit private content/secrets; and provider credentials remain in server-only secret storage. Test these controls with anonymous and cross-user integration/RLS/storage tests, hostile uploads, callback/session expiry, and cache checks. Do not claim database security from frontend tests.
 
 ### CI/CD and migrations
 

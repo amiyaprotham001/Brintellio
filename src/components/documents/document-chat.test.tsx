@@ -45,6 +45,21 @@ describe("document chat", () => {
     expect(screen.queryByRole("textbox", { name: "Your question" })).toBeNull();
   });
 
+  it("retries capability loading without inventing a disabled state", async () => {
+    let attempts = 0;
+    const fetchMock = installFetch(async () => {
+      attempts += 1;
+      return attempts === 1 ? httpResponse({}, 503) : httpResponse(capabilities({ enabled: false }));
+    });
+    render(<DocumentChat documentId="doc-1" documentName="Regional report.pdf" pageCount={8} onCitation={vi.fn()} />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("request could not be completed");
+    await userEvent.click(screen.getByRole("button", { name: "Retry capabilities" }));
+    expect(await screen.findByText("Chat is unavailable.")).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("textbox", { name: "Your question" })).toBeNull();
+  });
+
   it("sends to the selected document and opens only valid citations for that document", async () => {
     const user = userEvent.setup();
     const onCitation = vi.fn();
@@ -116,6 +131,60 @@ describe("document chat", () => {
     const posts = fetchMock.mock.calls.filter(([input, init]) => String(input) === "/api/v1/documents/doc-1/chat" && init?.method === "POST");
     expect(posts).toHaveLength(2);
     expect((posts[0]?.[1]?.headers as Record<string, string>)?.["Idempotency-Key"]).toBe((posts[1]?.[1]?.headers as Record<string, string>)?.["Idempotency-Key"]);
+  });
+
+  it("stops the task spinner on session expiry and resumes status polling without reposting", async () => {
+    const user = userEvent.setup();
+    let statusAttempts = 0;
+    const fetchMock = installFetch(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/v1/documents/doc-1/chat" && !init?.method) return httpResponse(capabilities());
+      if (url === "/api/v1/documents/doc-1/chat" && init?.method === "POST") return httpResponse({ data: { documentId: "doc-1", taskId: "task-chat", conversationId: "thread-new", status: "queued" } }, 202);
+      if (url === "/api/v1/documents/doc-1/chat/tasks/task-chat?conversationId=thread-new") {
+        statusAttempts += 1;
+        if (statusAttempts === 1) return httpResponse({}, 401);
+        return httpResponse({ data: { documentId: "doc-1", taskId: "task-chat", conversationId: "thread-new", status: "completed", assistantMessage: { id: "async-message", role: "assistant", content: "Recovered document answer.", citations: [] } } });
+      }
+      return httpResponse({}, 404);
+    });
+    render(<DocumentChat documentId="doc-1" documentName="Regional report.pdf" pageCount={4} onCitation={vi.fn()} />);
+
+    await user.type(await screen.findByRole("textbox", { name: "Your question" }), "Check the document task");
+    await user.click(screen.getByRole("button", { name: "Send question" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("session expired");
+    expect(screen.getByRole("button", { name: "Retry status check" })).toBeDefined();
+    expect(screen.queryByText("The document chat service queued this response.")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Retry status check" }));
+    expect(await screen.findByText("Recovered document answer.")).toBeDefined();
+    expect(screen.getByText("No usable page citations were returned. Verify claims against the document.")).toBeDefined();
+    expect(fetchMock.mock.calls.filter(([input]) => String(input).includes("/tasks/task-chat?")).length).toBe(2);
+    expect(fetchMock.mock.calls.filter(([input, init]) => String(input) === "/api/v1/documents/doc-1/chat" && init?.method === "POST")).toHaveLength(1);
+  });
+
+  it("provides retry for failed history loads without showing a new-conversation empty state", async () => {
+    const user = userEvent.setup();
+    let historyAttempts = 0;
+    const fetchMock = installFetch(async (input) => {
+      if (String(input) === "/api/v1/documents/doc-1/chat") return httpResponse(capabilities({ history: true }));
+      if (String(input) === "/api/v1/documents/doc-1/chat/thread-1") {
+        historyAttempts += 1;
+        if (historyAttempts === 1) return httpResponse({}, 503);
+        return httpResponse({ data: { documentId: "doc-1", conversationId: "thread-1", messages: [{ id: "history-recovered", role: "assistant", content: "History recovered.", citations: [] }] } });
+      }
+      return httpResponse({}, 404);
+    });
+    render(<DocumentChat documentId="doc-1" documentName="Regional report.pdf" pageCount={4} onCitation={vi.fn()} />);
+
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Conversation history" }), "thread-1");
+    expect(await screen.findByRole("button", { name: "Retry conversation history" })).toBeDefined();
+    expect(screen.queryByText("Start with a question about this document")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Retry conversation history" }));
+    expect(await screen.findByText("History recovered.")).toBeDefined();
+    expect(screen.getByText("No usable page citations were returned. Verify claims against the document.")).toBeDefined();
+    expect(historyAttempts).toBe(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("renders supported streaming output and its document-scoped citations", async () => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import * as React from "react";
 
 export interface AudioItem {

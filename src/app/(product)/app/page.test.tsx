@@ -55,7 +55,7 @@ describe("workspace overview", () => {
   it("uses real service responses for feed, research, documents, listening, saved items, and alert activity", async () => {
     const responses = {
       ...emptyResponses,
-      "/api/v1/discover?sort=recent": { data: [{ id: "story-1", title: "Verified city report", excerpt: "A source-backed summary.", sourceName: "City Desk", publishedAt: "2026-12-11T10:00:00.000Z" }], page: { nextCursor: null } },
+      "/api/v1/discover?sort=recent": { data: [{ id: "story-1", title: "Verified city report", excerpt: "A source-backed summary.", sourceId: "source-city-desk", sourceName: "City Desk", sourceUrl: "https://city.example.test", articleUrl: "https://city.example.test/reports/transit", publishedAt: "2026-12-11T10:00:00.000Z", retrievedAt: "2026-12-12T10:00:00.000Z", freshnessLabel: "Recently found" }], page: { nextCursor: null } },
       "/api/v1/research": { data: [{ id: "task-1", question: "How has transit access changed?", status: "completed_with_limitations", createdAt: "2026-12-10T10:00:00.000Z" }], page: { nextCursor: null } },
       "/api/v1/documents?": { data: [{ id: "doc-1", name: "Transit brief.pdf", mimeType: "application/pdf", sizeBytes: 1000, status: "ready", createdAt: "2026-12-09T10:00:00.000Z", actions: { retry: false, remove: false } }], page: { nextCursor: null } },
       "/api/v1/audio/library?": { data: { items: [], recentlyPlayed: [], continueListening: [{ id: "audio-1", audioUrl: "https://audio.example.test/brief.mp3", status: "ready", title: "Transit briefing", resource: { type: "article", id: "story-1", title: "Verified city report" }, durationSeconds: 600, positionSeconds: 120, playbackRates: [1], actions: { queue: false } }], capabilities: { queue: false, playbackRates: [1] } }, page: { nextCursor: null } },
@@ -67,6 +67,12 @@ describe("workspace overview", () => {
 
     const storyLinks = await screen.findAllByRole("link", { name: "Verified city report" });
     expect(storyLinks.some((link) => link.getAttribute("href") === "/app/articles/story-1")).toBe(true);
+    expect(screen.getByRole("link", { name: "City Desk" }).getAttribute("href")).toBe("/app/sources?q=City%20Desk#source-source-city-desk");
+    expect(screen.getByRole("link", { name: "Visit source website" }).getAttribute("href")).toBe("https://city.example.test/");
+    expect(screen.getByRole("link", { name: "Read original" }).getAttribute("href")).toBe("https://city.example.test/reports/transit");
+    expect(screen.getByText("Dec 11, 2026, 10:00 AM UTC")).toBeDefined();
+    expect(screen.getByText("Dec 12, 2026, 10:00 AM UTC")).toBeDefined();
+    expect(screen.getByText("Freshness: Recently found")).toBeDefined();
     expect(screen.getByRole("link", { name: "How has transit access changed?" }).getAttribute("href")).toBe("/app/research?taskId=task-1");
     expect(screen.getByRole("link", { name: "Transit brief.pdf" }).getAttribute("href")).toBe("/app/documents/doc-1");
     expect(screen.getByText("completed with limitations")).toBeDefined();

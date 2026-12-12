@@ -29,7 +29,10 @@ describe("Personal workspace", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("personal workspace is not available");
     expect(screen.queryByRole("button", { name: "Create project" })).toBeNull();
     expect(screen.queryByText(/team member/i)).toBeNull();
-    expect(fetchMock).toHaveBeenCalledWith("/api/v1/workspaces/personal", expect.objectContaining({ headers: { Accept: "application/json" } }));
+    const getRequest = fetchMock.mock.calls[0][1];
+    expect(new Headers(getRequest?.headers).get("Accept")).toBe("application/json");
+    expect(getRequest?.credentials).toBe("same-origin");
+    expect(getRequest?.cache).toBe("no-store");
   });
 
   it("validates and creates a project only after personal-workspace service confirmation", async () => {

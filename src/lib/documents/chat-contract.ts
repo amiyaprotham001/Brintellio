@@ -119,7 +119,7 @@ export function parseDocumentChatTask(value: unknown, documentId: string, taskId
     conversationId: data.conversationId,
     status: data.status,
     message,
-    failureMessage: isRecord(data.failure) ? optionalText(data.failure.message) : null,
+    failureMessage: data.status === "failed" ? "The document chat service reported that this response failed." : null,
     retry: isRecord(data.actions) && data.actions.retry === true,
   } satisfies DocumentChatTask;
 }

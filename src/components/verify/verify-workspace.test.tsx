@@ -53,7 +53,7 @@ describe("Verify workspace", () => {
             { kind: "insufficient", statement: "The record does not cover the full period." },
           ],
           sources: [
-            { id: "source-1", title: "Public dataset", url: "https://data.example/report", publishedAt: "2026-05-01T00:00:00Z", quality: "Primary" },
+            { id: "source-1", title: "Public dataset", url: "https://data.example/report", publishedAt: "2026-05-01T00:00:00Z", retrievedAt: "2026-05-02T00:00:00Z", quality: "Primary" },
             { id: "source-2", title: "Independent review", url: "https://review.example/report" },
           ],
           uncertainty: ["Coverage is incomplete."],
@@ -69,18 +69,21 @@ describe("Verify workspace", () => {
 
     const result = await screen.findByRole("article", { name: "Verification task verify-1" });
     expect(within(result).getByText("Evidence is mixed")).toBeDefined();
+    expect(within(result).getByText("Service-provided summary; AI-generation provenance was not returned.")).toBeDefined();
     expect(within(result).getByText(/not an absolute truth verdict/)).toBeDefined();
     expect(within(result).getByText(/provides no confidence score/)).toBeDefined();
     expect(within(result).getByRole("region", { name: "Supporting evidence" }).textContent).toContain("A source provides partial support.");
     expect(within(result).getByRole("region", { name: "Conflicting evidence" }).textContent).toContain("Another source challenges the claim.");
     expect(within(result).getByRole("region", { name: "Insufficient information" }).textContent).toContain("does not cover the full period");
     expect(within(result).getAllByRole("link", { name: "Public dataset" })[0].getAttribute("href")).toBe("https://data.example/report");
-    expect(within(result).getByText(/Published/)).toBeDefined();
+    expect(within(result).getByText("May 1, 2026")).toBeDefined();
+    expect(within(result).getByText("May 2, 2026")).toBeDefined();
     expect(within(result).getByText("Primary material")).toBeDefined();
     expect(within(result).getByText("Coverage is incomplete.")).toBeDefined();
 
     const postCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
     expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({ claim: "A specific statement to check against evidence." });
+    expect(new Headers(postCall?.[1]?.headers).get("Idempotency-Key")).toBeTruthy();
   });
 
   it("keeps empty evidence groups and omitted uncertainty explicitly non-conclusive", async () => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Bookmark, Headphones, LoaderCircle, RefreshCw } from "lucide-react";
@@ -121,7 +122,7 @@ export function ArticleReader({ articleId }: { articleId: string }) {
     setError("");
     void fetch(`/api/v1/articles/${encodeURIComponent(articleId)}`, { headers: { Accept: "application/json" }, signal: controller.signal })
       .then(async (response) => {
-        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+        if (!response.ok) throw new Error(response.status === 404 || response.status === 403 ? "unavailable" : response.status === 401 ? "session" : "request");
         const result = parseArticle(await response.json());
         if (!result) throw new Error("response");
         setArticle(result);
@@ -206,7 +207,7 @@ export function ArticleReader({ articleId }: { articleId: string }) {
         <article className="reading-column mx-auto">
           <PageHeader eyebrow="Article reader" title={article.title} description={article.author ? `By ${article.author}` : "Author information not provided."} actions={(
             <div className="flex flex-wrap gap-2">
-              {article.articleUrl && <Button asChild variant="outline"><a href={article.articleUrl} target="_blank" rel="noreferrer">Read original</a></Button>}
+              {article.articleUrl ? <Button asChild variant="outline"><a href={article.articleUrl} target="_blank" rel="noreferrer">Read original</a></Button> : <span className="self-center text-xs text-muted-foreground">Original article URL not provided</span>}
               {article.audioUrl && <Button type="button" variant="outline" onClick={listen}><Headphones aria-hidden="true" /> Listen</Button>}
               {article.savedItemId ? <ConfirmationDialog trigger={<Button type="button" variant="outline" aria-label={saving ? "Removing article" : "Remove article from saved items"} disabled={saving}><Bookmark aria-hidden="true" className="fill-current" />{saving ? "Removing..." : "Saved"}</Button>} title="Remove article from your library?" description="This removes the saved reference from your private library. The article itself is not deleted." confirmLabel="Remove saved article" onConfirm={() => void toggleSave()} /> : <Button type="button" variant="outline" aria-label={saving ? "Saving article" : "Save article"} onClick={() => void toggleSave()} disabled={saving}>{saving ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Bookmark aria-hidden="true" />}{saving ? "Saving..." : "Save"}</Button>}
             </div>
@@ -219,7 +220,7 @@ export function ArticleReader({ articleId }: { articleId: string }) {
 
           <dl className="mt-5 grid gap-x-6 gap-y-3 border-b border-border pb-5 text-sm sm:grid-cols-2">
             <div><dt className="font-medium text-muted-foreground">Source</dt><dd className="mt-0.5">{article.publisher ? <Link href={sourceDirectoryHref(article.publisher)} className="break-words underline decoration-border underline-offset-2">{article.publisher}</Link> : "Not provided"}</dd></div>
-            {article.sourceUrl && <div><dt className="font-medium text-muted-foreground">Publisher website</dt><dd className="mt-0.5"><a href={article.sourceUrl} target="_blank" rel="noreferrer" className="underline decoration-border underline-offset-2">Visit source website</a></dd></div>}
+            <div><dt className="font-medium text-muted-foreground">Publisher website</dt><dd className="mt-0.5">{article.sourceUrl ? <a href={article.sourceUrl} target="_blank" rel="noreferrer" className="underline decoration-border underline-offset-2">Visit source website</a> : "URL not provided"}</dd></div>
             <div className="sm:col-span-2">
               <dt className="sr-only">Article dates</dt>
               <dd><StoryDates publishedAt={article.publishedAt} retrievedAt={article.retrievedAt} /></dd>

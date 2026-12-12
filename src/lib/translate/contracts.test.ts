@@ -25,6 +25,7 @@ describe("translation contracts", () => {
     expect(parseTranslationResult({ data: { mode: "simplify", output: "Clear wording.", sourceLanguage: "en", targetLanguage: "en", style: "plain" } })?.output).toBe("Clear wording.");
     expect(parseTranslationTask({ data: { taskId: "task-1", status: "queued" } })?.status).toBe("queued");
     expect(parseTranslationTask({ data: { id: "task-1", status: "completed", result: { mode: "translate", output: "Bonjour", targetLanguage: "fr" } } })?.result?.output).toBe("Bonjour");
+    expect(parseTranslationTask({ data: { id: "task-2", status: "failed", failure: "provider credential detail" } })?.failure).toBe("The translation service reported that this task failed.");
     expect(parseTranslationTask({ data: { id: "task-1", status: "completed" } })).toBeNull();
   });
 });

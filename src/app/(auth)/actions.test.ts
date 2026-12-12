@@ -48,6 +48,17 @@ describe("Supabase authentication actions", () => {
     expect(mocks.redirect).toHaveBeenCalledWith("/app");
   });
 
+  it("uses a generic sign-in error for unconfirmed and unknown accounts", async () => {
+    mockSupabase();
+    mocks.signInWithPassword.mockResolvedValueOnce({ error: { code: "email_not_confirmed" } }).mockResolvedValueOnce({ error: { code: "invalid_credentials" } });
+
+    const unconfirmed = await signIn({ email: "person@example.test", password: "valid-password" });
+    const unknown = await signIn({ email: "nobody@example.test", password: "valid-password" });
+
+    expect(unconfirmed.error).toBe(unknown.error);
+    expect(unconfirmed.error).not.toMatch(/verify|confirm/i);
+  });
+
   it("revokes the current Supabase session before redirecting after sign-out", async () => {
     mockSupabase();
     mocks.signOut.mockResolvedValue({ error: null });

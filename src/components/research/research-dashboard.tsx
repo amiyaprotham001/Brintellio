@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { PageHeader } from "@/components/shell/page-header";
+import { createRequestId, fetchApi as fetch } from "@/lib/api/client";
 import { formatDiscoverDate, isRecord, validDate } from "@/lib/discover/contracts";
 import { calendarDateRangeError, researchSubmissionSchema, type ResearchSubmissionValues } from "@/lib/research/schemas";
 import { researchStatusLabel, researchStatusVariant } from "@/lib/research/lifecycle";
@@ -71,6 +72,7 @@ function historyErrorMessage(error: unknown) {
   const reason = error instanceof Error ? error.message : "request";
   if (reason === "unavailable") return "Research history is not connected yet.";
   if (reason === "session") return "Your session could not be verified. Sign in again to view research history.";
+  if (reason === "permission") return "Your account is not permitted to view this research history.";
   if (reason === "response") return "Research history returned an unreadable response.";
   return "Research history could not be loaded. Try again.";
 }
@@ -100,6 +102,7 @@ export function ResearchDashboard({ initialTaskId }: { initialTaskId?: string } 
   const [expandedHistoryReportId, setExpandedHistoryReportId] = useState<string | null>(null);
   const questionInputRef = useRef<HTMLTextAreaElement>(null);
   const submissionInFlight = useRef(false);
+  const submissionRequest = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const [filters, setFilters] = useState<HistoryFilters>(emptyHistoryFilters);
   const [filterError, setFilterError] = useState("");
@@ -155,7 +158,7 @@ export function ResearchDashboard({ initialTaskId }: { initialTaskId?: string } 
     }
     void fetchCursorPages(urlPage.page, async (cursor) => {
       const response = await fetch(historyUrl(activeFilters, cursor), { headers: { Accept: "application/json" }, signal: controller.signal });
-      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
       const result = parseHistoryResponse(await response.json());
       if (!result) throw new Error("response");
       return result;
@@ -234,17 +237,24 @@ export function ResearchDashboard({ initialTaskId }: { initialTaskId?: string } 
         ...(values.since ? { since: values.since } : {}),
         ...(values.until ? { until: values.until } : {}),
       };
+      const body = { question: values.question, ...(Object.keys(scope).length ? { scope } : {}), depth: values.depth };
+      const fingerprint = JSON.stringify(body);
+      const pendingRequest = submissionRequest.current?.fingerprint === fingerprint
+        ? submissionRequest.current
+        : { fingerprint, key: createRequestId() };
+      submissionRequest.current = pendingRequest;
       const response = await fetch("/api/v1/research", {
         method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
-        body: JSON.stringify({ question: values.question, ...(Object.keys(scope).length ? { scope } : {}), depth: values.depth }),
+        headers: { Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": pendingRequest.key },
+        body: JSON.stringify(body),
       });
-      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
       if (response.status !== 202) throw new Error("response");
       const result: unknown = await response.json();
       const data = isRecord(result) && isRecord(result.data) ? result.data : result;
       if (!isRecord(data) || typeof data.taskId !== "string" || !data.taskId.trim() || data.status !== "queued") throw new Error("response");
       const taskId = data.taskId.trim();
+      if (submissionRequest.current?.key === pendingRequest.key) submissionRequest.current = null;
       setAcceptedTask({ id: taskId, status: data.status, question: values.question });
       setTrackedTaskIds((current) => [taskId, ...current.filter((id) => id !== taskId)].slice(0, 20));
       const params = new URLSearchParams(search);

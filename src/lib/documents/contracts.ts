@@ -19,6 +19,28 @@ export type DocumentItem = {
 };
 export type DocumentList = { items: DocumentItem[]; nextCursor: string | null };
 
+export function isAllowedDocumentStorageOrigin(origin: string, appOrigin: string) {
+  if (origin === appOrigin) return true;
+  const configuredOrigins = process.env.NEXT_PUBLIC_UPLOAD_ORIGINS?.split(",") ?? [];
+  return configuredOrigins.some((value) => {
+    const candidate = value.trim();
+    if (!candidate) return false;
+    try {
+      const url = new URL(candidate);
+      return url.protocol === "https:"
+        && !url.username
+        && !url.password
+        && url.pathname === "/"
+        && !url.search
+        && !url.hash
+        && candidate === url.origin
+        && origin === url.origin;
+    } catch {
+      return false;
+    }
+  });
+}
+
 const documentStatusLabels: Record<string, string> = {
   awaiting_upload: "Awaiting upload",
   uploaded: "Uploaded",
@@ -73,7 +95,7 @@ function parseDocumentItem(value: unknown): DocumentItem | null {
     sizeBytes: value.sizeBytes,
     status: value.status,
     createdAt,
-    failureMessage: isRecord(value.failure) ? optionalText(value.failure.message) : null,
+    failureMessage: value.status === "failed" ? "The document service reported a processing failure. Details are not available here." : null,
     progress: progress ? {
       stage: optionalText(progress.stage),
       percent: typeof percent === "number" && Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : null,

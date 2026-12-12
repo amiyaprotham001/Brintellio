@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Check, Copy, FilePlus2, LoaderCircle, MessageSquare, Plus, RotateCcw, Search, Send, X } from "lucide-react";
@@ -32,6 +33,13 @@ function assistantError(reason: string) {
   if (reason === "quota") return "The assistant service rejected this request because the account quota is unavailable or exceeded.";
   if (reason === "response") return "The assistant service returned an incomplete or invalid response. No unsupported answer or citation was shown.";
   return "The assistant request failed. Your conversation remains available for retry.";
+}
+
+function assistantTaskStatusError(reason: string) {
+  if (reason === "session") return "Your session expired before the assistant task status could be checked. Sign in, then retry the status check.";
+  if (reason === "unavailable") return "The assistant task status is unavailable or access was denied. Its final state is unknown.";
+  if (reason === "response") return "The assistant returned an unreadable task status. Its final state is unknown.";
+  return "The assistant service could not be reached. The response may still be processing; retry the status check.";
 }
 
 function errorCode(error: unknown) {
@@ -157,6 +165,8 @@ export function AssistantWorkspace() {
   const [streamFollowUps, setStreamFollowUps] = useState<string[]>([]);
   const [taskStatusText, setTaskStatusText] = useState("");
   const [activeTask, setActiveTask] = useState<ActiveTask | null>(null);
+  const [taskStatusError, setTaskStatusError] = useState("");
+  const [taskStatusRefresh, setTaskStatusRefresh] = useState(0);
   const [retryTask, setRetryTask] = useState<ActiveTask | null>(null);
   const [chatError, setChatError] = useState("");
   const [retryRequest, setRetryRequest] = useState<PendingMessage | null>(null);
@@ -268,12 +278,14 @@ export function AssistantWorkspace() {
         if (!task) throw new Error("response");
         if (stopped) return;
         if (task.status === "queued" || task.status === "running") {
+          setTaskStatusError("");
           setSendStatus(task.status);
           setTaskStatusText(task.status === "queued" ? "The assistant service queued this response." : "The assistant service is preparing this response.");
           timer = setTimeout(() => void poll(), 2000);
         } else if (task.status === "completed" && task.message) {
           setMessages((current) => [...current, task.message as AssistantMessage]);
           setActiveTask(null);
+          setTaskStatusError("");
           setSendStatus("idle");
           setTaskStatusText("");
           setChatError("");
@@ -282,6 +294,7 @@ export function AssistantWorkspace() {
           setListRefreshKey((value) => value + 1);
         } else {
           setActiveTask(null);
+          setTaskStatusError("");
           setSendStatus("idle");
           setTaskStatusText("");
           setChatError(task.status === "cancelled" ? "The assistant service reports that this response was cancelled." : task.failureMessage ?? "The assistant service reported that this response failed.");
@@ -289,8 +302,9 @@ export function AssistantWorkspace() {
         }
       } catch (error) {
         if (stopped || controller?.signal.aborted) return;
-        setChatError(assistantError(errorCode(error)));
-        timer = setTimeout(() => void poll(), 5000);
+        setTaskStatusError(assistantTaskStatusError(errorCode(error)));
+        setSendStatus("idle");
+        setTaskStatusText("");
       }
     };
     void poll();
@@ -299,7 +313,7 @@ export function AssistantWorkspace() {
       controller?.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [activeTask]);
+  }, [activeTask, taskStatusRefresh]);
 
   useEffect(() => {
     if (!attachmentOpen) return;
@@ -383,11 +397,12 @@ export function AssistantWorkspace() {
   }
 
   async function sendRequest(request: PendingMessage) {
-    if (!capabilities?.enabled || sendStatus !== "idle") return;
+    if (!capabilities?.enabled || sendStatus !== "idle" || activeTask) return;
     sendController.current?.abort();
     const controller = new AbortController();
     sendController.current = controller;
     setChatError("");
+    setTaskStatusError("");
     setRetryRequest(null);
     setRetryTask(null);
     setStreamDraft("");
@@ -415,6 +430,7 @@ export function AssistantWorkspace() {
           const taskId = isRecord(payload) && isRecord(payload.data) && typeof payload.data.taskId === "string" ? payload.data.taskId : "";
           const task = parseAssistantTask(payload, request.conversationId, taskId);
           if (!task || (task.status !== "queued" && task.status !== "running")) throw new Error("response");
+          setTaskStatusError("");
           setActiveTask({ task, request });
           setSendStatus(task.status);
           setTaskStatusText(task.status === "queued" ? "The assistant service queued this response." : "The assistant service is preparing this response.");
@@ -447,6 +463,14 @@ export function AssistantWorkspace() {
     updateMessageDraft("");
     if (composerRef.current) composerRef.current.style.height = "auto";
     void sendRequest(request);
+  }
+
+  function retryTaskStatus() {
+    if (!activeTask || sendStatus !== "idle") return;
+    setTaskStatusError("");
+    setSendStatus(activeTask.task.status === "queued" ? "queued" : "running");
+    setTaskStatusText(activeTask.task.status === "queued" ? "Checking the queued assistant response..." : "Checking the assistant response...");
+    setTaskStatusRefresh((value) => value + 1);
   }
 
   function updateMessageDraft(value: string) {
@@ -525,7 +549,7 @@ export function AssistantWorkspace() {
     setContextRefs((current) => current.filter((item) => item.type !== ref.type || item.id !== ref.id));
   }
 
-  const busy = sendStatus !== "idle" || newConversationBusy;
+  const busy = sendStatus !== "idle" || newConversationBusy || activeTask !== null;
   const messageCount = messages.length;
 
   return <div className="page-container py-8 sm:py-10 lg:py-12">
@@ -573,6 +597,7 @@ export function AssistantWorkspace() {
 
           {taskStatusText && <p role="status" className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{taskStatusText}</p>}
           {chatError && <div role="alert" className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><p>{chatError}</p>{retryRequest && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={busy} onClick={() => void sendRequest(retryRequest)}><RotateCcw aria-hidden="true" />Retry message</Button>}{retryTask && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={busy} onClick={() => void retryFailedTask()}><RotateCcw aria-hidden="true" />Retry answer</Button>}</div>}
+          {taskStatusError && <div role="alert" className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><p>{taskStatusError}</p><Button type="button" variant="outline" size="sm" className="mt-2" disabled={sendStatus !== "idle"} onClick={retryTaskStatus}><RotateCcw aria-hidden="true" />Retry status check</Button></div>}
           {copyStatus === "error" && <p role="status" className="mt-2 text-xs text-muted-foreground">Clipboard access is unavailable. Select the response text to copy it.</p>}
             <form onSubmit={submitMessage} className="mt-4 space-y-2 border-t border-border pt-4"><label htmlFor="assistant-message" className="text-sm font-medium">Message</label><Textarea ref={composerRef} id="assistant-message" value={messageDraft} maxLength={4000} disabled={busy || conversationStatus !== "ready"} onChange={(event) => { const textarea = event.currentTarget; updateMessageDraft(textarea.value); textarea.style.height = "auto"; textarea.style.height = `${Math.min(textarea.scrollHeight, 240)}px`; textarea.style.overflowY = textarea.scrollHeight > 240 ? "auto" : "hidden"; }} onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="Ask a question..." aria-invalid={Boolean(draftPromptError) || undefined} aria-describedby={`assistant-composer-hint assistant-composer-count${draftPromptError ? " assistant-prompt-error" : ""}`} className="min-h-24 max-h-60 resize-y" />{draftPromptError && <p id="assistant-prompt-error" role="alert" className="text-sm text-destructive">{draftPromptError}</p>}<div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><p id="assistant-composer-hint" className="text-xs leading-relaxed text-muted-foreground">Enter adds a line. Press Ctrl+Enter or Command+Enter to send. Only the selected context and attached sources are submitted.</p><div className="flex items-center justify-between gap-3 sm:justify-end"><span id="assistant-composer-count" className="text-xs tabular-nums text-muted-foreground">{messageDraft.length}/4000</span><Button type="submit" disabled={busy || conversationStatus !== "ready" || !messageDraft.trim() || messageDraft.trim().length > 4000}>{sendStatus !== "idle" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Send aria-hidden="true" />}{sendStatus === "streaming" ? "Receiving response..." : sendStatus === "sending" ? "Sending..." : "Send message"}</Button></div></div></form>
         </>}

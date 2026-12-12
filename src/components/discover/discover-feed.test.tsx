@@ -13,11 +13,13 @@ const leadStory = {
   id: "story-a",
   title: "A reported story",
   excerpt: "A short publisher-provided excerpt.",
+  sourceId: "source-1",
   sourceName: "Example Publisher",
   sourceUrl: "https://publisher.example.test/about",
   articleUrl: "https://publisher.example.test/story-a",
   publishedAt: "2026-12-10T09:00:00.000Z",
   retrievedAt: "2026-12-11T07:00:00.000Z",
+  freshnessLabel: "Recently found",
   savedItemId: null,
 };
 
@@ -52,15 +54,42 @@ describe("Discover feed", () => {
     render(<DiscoverFeed />);
 
     const card = await screen.findByRole("article");
-    expect(within(card).getByRole("link", { name: "Example Publisher" }).getAttribute("href")).toBe("/app/sources?q=Example%20Publisher");
+    expect(within(card).getByRole("link", { name: "Example Publisher" }).getAttribute("href")).toBe("/app/sources?q=Example%20Publisher#source-source-1");
     expect(within(card).getAllByRole("link", { name: "Visit source website" })[0].getAttribute("href")).toBe("https://publisher.example.test/about");
+    expect(within(card).getByRole("link", { name: "Read original" }).getAttribute("href")).toBe("https://publisher.example.test/story-a");
+    expect(within(card).getByText("Freshness: Recently found")).toBeDefined();
     expect(within(card).getByRole("link", { name: "A reported story" }).getAttribute("href")).toBe("/app/articles/story-a");
     expect(within(card).getByText("Dec 10, 2026, 9:00 AM UTC")).toBeDefined();
     expect(within(card).getByText("Dec 11, 2026, 7:00 AM UTC")).toBeDefined();
     await user.click(within(card).getByText(/Other stories grouped by Discover/));
     expect(within(card).getByRole("link", { name: "Another Publisher" })).toBeDefined();
-    expect(within(card).getByText((_, element) => element?.tagName === "DD" && element.textContent === "not provided")).toBeDefined();
+    expect(within(card).getAllByText((_, element) => element?.tagName === "DD" && element.textContent === "not provided")).toHaveLength(2);
     expect(within(card).getByText(/does not establish independent confirmation of the same claim/i)).toBeDefined();
+  });
+
+  it("does not invent original links, freshness, or dates when metadata is missing or unsafe", async () => {
+    installFetch(async () => httpResponse(feedResponse([{
+      id: "story-no-metadata",
+      title: "Story with unavailable metadata",
+      sourceName: null,
+      sourceUrl: "javascript:alert(1)",
+      articleUrl: "javascript:alert(1)",
+      publishedAt: null,
+      retrievedAt: null,
+      freshnessLabel: null,
+    }])));
+    render(<DiscoverFeed />);
+
+    const card = await screen.findByRole("article");
+    expect(within(card).getByText("Source not provided")).toBeDefined();
+    expect(within(card).getAllByText("not provided")).toHaveLength(2);
+    expect(within(card).queryByRole("link", { name: "Read original" })).toBeNull();
+    expect(within(card).queryByRole("link", { name: "Visit source website" })).toBeNull();
+    expect(within(card).getByText("Freshness: not provided")).toBeDefined();
+    expect(within(card).getByText((_, element) => element?.tagName === "DT" && element.textContent?.trim() === "Retrieval date")).toBeDefined();
+    expect(within(card).getAllByText((_, element) => element?.tagName === "DD" && element.textContent === "not provided")).toHaveLength(2);
+    expect(within(card).getByText("Source website URL not provided")).toBeDefined();
+    expect(within(card).getByText("Original story URL not provided")).toBeDefined();
   });
 
   it("applies search, topic, source, date, and sorting filters to the feed request", async () => {
@@ -209,5 +238,13 @@ describe("Discover feed", () => {
     expect(screen.queryByRole("article")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows a permission state when the service denies feed access", async () => {
+    installFetch(async () => httpResponse({}, 403));
+    render(<DiscoverFeed />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("not permitted to access Discover");
+    expect(screen.queryByRole("article")).toBeNull();
   });
 });

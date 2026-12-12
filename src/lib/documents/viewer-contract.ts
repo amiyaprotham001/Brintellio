@@ -1,4 +1,5 @@
 import { isRecord, optionalText, validDate } from "@/lib/discover/contracts";
+import { isAllowedDocumentStorageOrigin } from "./contracts";
 
 export type DocumentViewerResponse = {
   document: {
@@ -31,7 +32,7 @@ export function safeDocumentResourceUrl(value: unknown, documentId: string, orig
     const url = new URL(value, origin);
     if (url.username || url.password || url.hash) return null;
     if (url.origin === origin && value.startsWith(`/api/v1/documents/${encodeURIComponent(documentId)}/`)) return url.toString();
-    if (externalHttps && url.protocol === "https:") return url.toString();
+    if (externalHttps && url.protocol === "https:" && isAllowedDocumentStorageOrigin(url.origin, origin)) return url.toString();
     return null;
   } catch {
     return null;
@@ -62,7 +63,7 @@ export function parseDocumentViewer(value: unknown, documentId: string, origin: 
       sizeBytes: document.sizeBytes,
       status: document.status,
       createdAt: validDate(document.createdAt) as string,
-      failureMessage: isRecord(document.failure) ? optionalText(document.failure.message) : null,
+      failureMessage: document.status === "failed" ? "The document service reported a processing failure. Details are not available here." : null,
     },
     viewer: {
       type: resolvedType,

@@ -19,7 +19,6 @@ export async function signIn(values: unknown, nextPath?: string): Promise<AuthAc
     if (!supabase) return { error: unavailableMessage };
     const { error } = await supabase.auth.signInWithPassword(parsed.data);
     if (error) {
-      if (error.code === "email_not_confirmed") return { error: "Verify your email using the link we sent before signing in." };
       return { error: "Email or password is incorrect. Check your details and try again." };
     }
   } catch {

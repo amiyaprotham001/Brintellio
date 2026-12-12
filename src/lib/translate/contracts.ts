@@ -74,6 +74,5 @@ export function parseTranslationTask(value: unknown): TranslationTask | null {
   const status = data.status as TranslationTask["status"];
   const result = status === "completed" ? parseTranslationResult(data.result) : null;
   if (status === "completed" && !result) return null;
-  const rawFailure = isRecord(data.failure) ? data.failure.message : data.failure;
-  return { id, status, result, failure: typeof rawFailure === "string" && rawFailure.trim() ? rawFailure.trim() : null };
+  return { id, status, result, failure: status === "failed" ? "The translation service reported that this task failed." : null };
 }

@@ -1,4 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getDocument } from "pdfjs-dist";
 import { PdfDocumentView } from "./pdf-document-view";
@@ -23,6 +24,8 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.mocked(getDocument).mockReset();
 });
 
 describe("PDF document view", () => {
@@ -47,5 +50,47 @@ describe("PDF document view", () => {
     expect(pageText.textContent).toBe("Accessible extracted PDF text");
     expect(pageText.className).toContain("select-none");
     expect(pageText.getAttribute("aria-hidden")).toBeNull();
+  });
+
+  it("offers a functional retry after the secure PDF stream fails", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getDocument).mockClear();
+    const page = {
+      getViewport: ({ scale }: { scale: number }) => ({ width: 500 * scale, height: 700 * scale }),
+      render: () => ({ promise: Promise.resolve(), cancel: vi.fn() }),
+      getTextContent: async () => ({ items: [] }),
+    };
+    const pdf = { numPages: 1, getPage: async () => page };
+    vi.mocked(getDocument)
+      .mockReturnValueOnce({ promise: Promise.reject(new Error("network")), destroy: vi.fn() } as never)
+      .mockReturnValueOnce({ promise: Promise.resolve(pdf), destroy: vi.fn() } as never);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ setTransform: vi.fn() } as never);
+
+    render(<PdfDocumentView url="/authorized.pdf" pageNumber={1} zoom={1} fitToWidth={false} textSelection onPageCount={vi.fn()} />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("authorized PDF stream could not be loaded");
+    await user.click(screen.getByRole("button", { name: "Retry PDF preview" }));
+    expect(await screen.findByText("Accessible extracted PDF text")).toBeDefined();
+    expect(getDocument).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops an unresponsive secure PDF load and exposes retry instead of spinning forever", async () => {
+    vi.useFakeTimers();
+    vi.mocked(getDocument).mockReset().mockReturnValue({
+      promise: new Promise(() => {}),
+      destroy: vi.fn().mockResolvedValue(undefined),
+    } as never);
+    render(<PdfDocumentView url="/authorized.pdf" pageNumber={1} zoom={1} fitToWidth={false} textSelection onPageCount={vi.fn()} />);
+
+    await act(async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    expect(getDocument).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+
+    expect(screen.getByRole("alert").textContent).toContain("timed out");
+    expect(screen.getByRole("button", { name: "Retry PDF preview" })).toBeDefined();
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

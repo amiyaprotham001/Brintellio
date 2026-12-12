@@ -1,120 +1,125 @@
-import { isRecord, optionalText, validDate } from "@/lib/discover/contracts";
+import { z } from "zod";
+import { validDate } from "@/lib/discover/contracts";
 
-export type WorkspaceActivity = { id: string; occurredAt: string; message: string };
-export type ProjectActionSet = { edit: boolean; delete: boolean };
+const idSchema = z.string().trim().min(1);
+const displayTextSchema = z.string().trim().min(1);
+const nullableTextSchema = z.preprocess(
+  (value) => value ?? null,
+  z.string().trim().transform((value) => value || null).nullable(),
+);
+const nullableDateSchema = z.preprocess(
+  (value) => value ?? null,
+  z.string().refine((value) => validDate(value) !== null).nullable(),
+);
+const dateSchema = z.string().refine((value) => validDate(value) !== null);
 
-export type ProjectSummary = {
-  id: string;
-  name: string;
-  description: string | null;
-  updatedAt: string | null;
-  actions: ProjectActionSet;
-};
+export const projectCreateRequestSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  description: z.string().trim().max(500).optional(),
+}).strict();
 
-export type PersonalWorkspace = {
-  id: string;
-  name: string;
-  description: string | null;
-  createProject: boolean;
-  projects: ProjectSummary[];
-  activity: WorkspaceActivity[] | null;
-};
+export const projectUpdateRequestSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  description: z.string().trim().max(500).nullable().optional(),
+}).strict().refine((value) => Object.keys(value).length > 0);
 
-export type ProjectResource = { id: string; title: string; status: string | null };
-export type SavedProjectResource = { id: string; resourceType: "article" | "document" | "research" | "topic"; resourceId: string; title: string; savedAt: string | null };
+const projectActionSchema = z.object({ edit: z.boolean(), delete: z.boolean() });
 
-export type ProjectDetail = ProjectSummary & {
-  createdAt: string | null;
-  relatedResearch: ProjectResource[] | null;
-  relatedDocuments: ProjectResource[] | null;
-  savedResources: SavedProjectResource[] | null;
-  activity: WorkspaceActivity[] | null;
-};
+export const projectSummarySchema = z.object({
+  id: idSchema,
+  name: displayTextSchema,
+  description: nullableTextSchema,
+  updatedAt: nullableDateSchema,
+  actions: projectActionSchema,
+});
 
-function parseActivity(value: unknown): WorkspaceActivity[] | null {
-  if (!Array.isArray(value)) return null;
-  const activity: WorkspaceActivity[] = [];
-  for (const item of value) {
-    if (!isRecord(item) || typeof item.id !== "string" || !item.id.trim() || typeof item.message !== "string" || !item.message.trim()) return null;
-    const occurredAt = validDate(item.occurredAt);
-    if (!occurredAt) return null;
-    activity.push({ id: item.id, occurredAt, message: item.message.trim() });
-  }
-  return activity;
-}
+const workspaceActivitySchema = z.object({
+  id: idSchema,
+  occurredAt: dateSchema,
+  message: displayTextSchema,
+});
 
-function parseActions(value: unknown): ProjectActionSet | null {
-  if (!isRecord(value) || typeof value.edit !== "boolean" || typeof value.delete !== "boolean") return null;
-  return { edit: value.edit, delete: value.delete };
-}
+const optionalActivitySchema = z.preprocess(
+  (value) => value ?? null,
+  z.array(workspaceActivitySchema).nullable(),
+);
 
-function parseProjectSummary(value: unknown): ProjectSummary | null {
-  if (!isRecord(value) || typeof value.id !== "string" || !value.id.trim() || typeof value.name !== "string" || !value.name.trim()) return null;
-  const actions = parseActions(value.actions);
-  if (!actions) return null;
-  const updatedAt = value.updatedAt === null || value.updatedAt === undefined ? null : validDate(value.updatedAt);
-  if (value.updatedAt !== null && value.updatedAt !== undefined && !updatedAt) return null;
-  return { id: value.id, name: value.name.trim(), description: optionalText(value.description), updatedAt, actions };
-}
+const workspaceDtoSchema = z.object({
+  id: idSchema,
+  name: displayTextSchema,
+  description: nullableTextSchema,
+  type: z.literal("personal"),
+  actions: z.object({ createProject: z.boolean() }),
+});
+
+export const personalWorkspaceResponseSchema = z.object({
+  data: z.object({
+    workspace: workspaceDtoSchema,
+    projects: z.array(projectSummarySchema),
+    activity: optionalActivitySchema.optional(),
+  }),
+}).transform(({ data }) => ({
+  id: data.workspace.id,
+  name: data.workspace.name,
+  description: data.workspace.description,
+  createProject: data.workspace.actions.createProject,
+  projects: data.projects,
+  activity: data.activity ?? null,
+}));
+
+const resourceSchema = z.object({
+  id: idSchema,
+  title: displayTextSchema,
+  status: nullableTextSchema,
+});
+
+const savedResourceSchema = z.object({
+  id: idSchema,
+  resourceType: z.enum(["article", "document", "research", "topic"]),
+  resourceId: idSchema,
+  title: displayTextSchema,
+  savedAt: nullableDateSchema,
+});
+
+const nullableArraySchema = <T extends z.ZodType>(schema: T) => z.preprocess(
+  (value) => value ?? null,
+  z.array(schema).nullable(),
+);
+
+const projectDtoSchema = projectSummarySchema.extend({
+  createdAt: nullableDateSchema,
+  relatedResearch: nullableArraySchema(resourceSchema),
+  relatedDocuments: nullableArraySchema(resourceSchema),
+  savedResources: nullableArraySchema(savedResourceSchema),
+  activity: optionalActivitySchema,
+});
+
+export const projectDetailResponseSchema = z.object({
+  data: z.object({ project: projectDtoSchema }),
+}).transform(({ data }) => data.project);
+
+export const projectMutationResponseSchema = z.object({
+  data: z.object({ project: projectSummarySchema }),
+}).transform(({ data }) => data.project);
+
+export type WorkspaceActivity = z.infer<typeof workspaceActivitySchema>;
+export type ProjectSummary = z.infer<typeof projectSummarySchema>;
+export type PersonalWorkspace = z.infer<typeof personalWorkspaceResponseSchema>;
+export type ProjectResource = z.infer<typeof resourceSchema>;
+export type SavedProjectResource = z.infer<typeof savedResourceSchema>;
+export type ProjectDetail = z.infer<typeof projectDtoSchema>;
 
 export function parsePersonalWorkspace(value: unknown): PersonalWorkspace | null {
-  if (!isRecord(value) || !isRecord(value.data) || !isRecord(value.data.workspace) || !Array.isArray(value.data.projects)) return null;
-  const workspace = value.data.workspace;
-  if (workspace.type !== "personal" || typeof workspace.id !== "string" || !workspace.id.trim() || typeof workspace.name !== "string" || !workspace.name.trim() || !isRecord(workspace.actions) || typeof workspace.actions.createProject !== "boolean") return null;
-  const projects = value.data.projects.map(parseProjectSummary);
-  if (projects.some((project) => project === null)) return null;
-  const activity = value.data.activity === undefined ? null : parseActivity(value.data.activity);
-  if (value.data.activity !== undefined && !activity) return null;
-  return {
-    id: workspace.id,
-    name: workspace.name.trim(),
-    description: optionalText(workspace.description),
-    createProject: workspace.actions.createProject,
-    projects: projects as ProjectSummary[],
-    activity,
-  };
-}
-
-function parseRelatedResources(value: unknown): ProjectResource[] | null | undefined {
-  if (value === undefined || value === null) return null;
-  if (!Array.isArray(value)) return undefined;
-  const resources: ProjectResource[] = [];
-  for (const item of value) {
-    if (!isRecord(item) || typeof item.id !== "string" || !item.id.trim() || typeof item.title !== "string" || !item.title.trim()) return undefined;
-    if (item.status !== undefined && item.status !== null && typeof item.status !== "string") return undefined;
-    resources.push({ id: item.id, title: item.title.trim(), status: optionalText(item.status) });
-  }
-  return resources;
-}
-
-function parseSavedResources(value: unknown): SavedProjectResource[] | null | undefined {
-  if (value === undefined || value === null) return null;
-  if (!Array.isArray(value)) return undefined;
-  const types = new Set<SavedProjectResource["resourceType"]>(["article", "document", "research", "topic"]);
-  const resources: SavedProjectResource[] = [];
-  for (const item of value) {
-    if (!isRecord(item) || typeof item.id !== "string" || !item.id.trim() || typeof item.resourceId !== "string" || !item.resourceId.trim() || typeof item.title !== "string" || !item.title.trim() || typeof item.resourceType !== "string" || !types.has(item.resourceType as SavedProjectResource["resourceType"])) return undefined;
-    const savedAt = item.savedAt === null || item.savedAt === undefined ? null : validDate(item.savedAt);
-    if (item.savedAt !== null && item.savedAt !== undefined && !savedAt) return undefined;
-    resources.push({ id: item.id, resourceId: item.resourceId, resourceType: item.resourceType as SavedProjectResource["resourceType"], title: item.title.trim(), savedAt });
-  }
-  return resources;
+  const result = personalWorkspaceResponseSchema.safeParse(value);
+  return result.success ? result.data : null;
 }
 
 export function parseProjectDetail(value: unknown): ProjectDetail | null {
-  if (!isRecord(value) || !isRecord(value.data) || !isRecord(value.data.project)) return null;
-  const project = value.data.project;
-  const summary = parseProjectSummary(project);
-  const createdAt = project.createdAt === null || project.createdAt === undefined ? null : validDate(project.createdAt);
-  const relatedResearch = parseRelatedResources(project.relatedResearch);
-  const relatedDocuments = parseRelatedResources(project.relatedDocuments);
-  const savedResources = parseSavedResources(project.savedResources);
-  const activity = project.activity === undefined ? null : parseActivity(project.activity);
-  if (!summary || (project.createdAt !== null && project.createdAt !== undefined && !createdAt) || relatedResearch === undefined || relatedDocuments === undefined || savedResources === undefined || (project.activity !== undefined && !activity)) return null;
-  return { ...summary, createdAt, relatedResearch, relatedDocuments, savedResources, activity };
+  const result = projectDetailResponseSchema.safeParse(value);
+  return result.success ? result.data : null;
 }
 
 export function parseProjectMutation(value: unknown): ProjectSummary | null {
-  if (!isRecord(value) || !isRecord(value.data)) return null;
-  return parseProjectSummary(value.data.project);
+  const result = projectMutationResponseSchema.safeParse(value);
+  return result.success ? result.data : null;
 }

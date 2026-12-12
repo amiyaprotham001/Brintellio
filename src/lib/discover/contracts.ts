@@ -1,10 +1,13 @@
 export type RelatedStory = {
   id: string;
   title: string;
+  sourceId: string | null;
   sourceName: string | null;
   sourceUrl: string | null;
   articleUrl: string | null;
   publishedAt: string | null;
+  retrievedAt: string | null;
+  freshnessLabel: string | null;
 };
 
 export type DiscoverStory = {
@@ -17,6 +20,7 @@ export type DiscoverStory = {
   articleUrl: string | null;
   publishedAt: string | null;
   retrievedAt: string | null;
+  freshnessLabel: string | null;
   topicId: string | null;
   topicName: string | null;
   savedItemId: string | null;
@@ -39,7 +43,7 @@ export function safeHttpUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
     const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
+    return url.protocol === "https:" && !url.username && !url.password ? url.toString() : null;
   } catch {
     return null;
   }
@@ -50,10 +54,13 @@ export function parseRelatedStory(value: unknown): RelatedStory | null {
   return {
     id: value.id,
     title: value.title,
+    sourceId: optionalText(value.sourceId),
     sourceName: optionalText(value.sourceName),
     sourceUrl: safeHttpUrl(value.sourceUrl),
     articleUrl: safeHttpUrl(value.articleUrl),
     publishedAt: validDate(value.publishedAt),
+    retrievedAt: validDate(value.retrievedAt),
+    freshnessLabel: optionalText(value.freshnessLabel),
   };
 }
 
@@ -72,6 +79,7 @@ export function parseDiscoverStory(value: unknown): DiscoverStory | null {
     articleUrl: safeHttpUrl(value.articleUrl),
     publishedAt: validDate(value.publishedAt),
     retrievedAt: validDate(value.retrievedAt),
+    freshnessLabel: optionalText(value.freshnessLabel),
     topicId: optionalText(value.topicId),
     topicName: optionalText(value.topicName),
     savedItemId: optionalText(value.savedItemId),

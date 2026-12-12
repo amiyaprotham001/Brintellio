@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Bookmark, LoaderCircle, RefreshCw, Search } from "lucide-react";
@@ -76,6 +77,7 @@ async function getFeed(filters: FeedFilters, cursor: string | null, signal: Abor
   if (!response.ok) {
     if (response.status === 404) throw new Error("unavailable");
     if (response.status === 401) throw new Error("session");
+    if (response.status === 403) throw new Error("permission");
     if (response.status === 429) throw new Error("rate-limit");
     throw new Error("request");
   }
@@ -88,6 +90,7 @@ function getFeedError(error: unknown) {
   const reason = error instanceof Error ? error.message : "request";
   if (reason === "unavailable") return "Discover is not connected yet. No stories were returned.";
   if (reason === "session") return "Your session could not be verified. Sign in again to view Discover.";
+  if (reason === "permission") return "Your account is not permitted to access Discover.";
   if (reason === "rate-limit") return "Discover is temporarily rate-limited. Try again shortly.";
   if (reason === "response") return "Discover returned an unreadable response. Try refreshing the feed.";
   return "The feed could not be loaded. Try again.";
@@ -107,7 +110,9 @@ function StoryCard({ story, onSave, saving }: { story: DiscoverStory; onSave: (s
           <p className="text-sm font-medium text-muted-foreground">{story.sourceName ? <Link href={sourceDirectoryHref(story.sourceName, story.sourceId)} className="underline decoration-border underline-offset-2 hover:decoration-foreground">{story.sourceName}</Link> : "Source not provided"}</p>
           <h2 className="mt-2 font-editorial text-xl leading-snug tracking-tight sm:text-2xl">{title}</h2>
           <div className="mt-2 text-muted-foreground"><StoryDates publishedAt={story.publishedAt} retrievedAt={story.retrievedAt} /></div>
-          {story.sourceUrl && <a href={story.sourceUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm underline decoration-border underline-offset-2">Visit source website</a>}
+          {story.sourceUrl ? <a href={story.sourceUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm underline decoration-border underline-offset-2">Visit source website</a> : <p className="mt-2 text-sm text-muted-foreground">Source website URL not provided</p>}
+          {story.articleUrl ? <a href={story.articleUrl} target="_blank" rel="noreferrer" className="ml-4 mt-2 inline-block text-sm underline decoration-border underline-offset-2">Read original</a> : <p className="mt-2 text-sm text-muted-foreground">Original story URL not provided</p>}
+          <p className="mt-2 text-sm text-muted-foreground">Freshness: {story.freshnessLabel ?? "not provided"}</p>
           {story.topicId && story.topicName && <p className="mt-2 text-sm text-muted-foreground">Topic: <Link href={`/app/topics/${encodeURIComponent(story.topicId)}`} className="underline decoration-border underline-offset-2">{story.topicName}</Link></p>}
         </div>
         {story.savedItemId ? <ConfirmationDialog trigger={saveButton} title="Remove saved story?" description="This removes the story from your private library. The source article is not deleted." confirmLabel="Remove saved story" onConfirm={() => onSave(story)} /> : saveButton}
@@ -265,7 +270,7 @@ export function DiscoverFeed() {
           method: "DELETE",
           headers: { Accept: "application/json" },
         });
-        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
         setStories((current) => current.map((item) => item.id === story.id ? { ...item, savedItemId: null } : item));
         setActionNotice("Story removed from saved items.");
       } else {
@@ -274,7 +279,7 @@ export function DiscoverFeed() {
           headers: { Accept: "application/json", "Content-Type": "application/json" },
           body: JSON.stringify({ resourceType: "article", resourceId: story.id }),
         });
-        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
         const payload: unknown = await response.json();
         const data = isRecord(payload) && isRecord(payload.data) ? payload.data : null;
         if (!data || typeof data.id !== "string") throw new Error("response");

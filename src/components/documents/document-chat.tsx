@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LoaderCircle, MessageCircle, Plus, RotateCcw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,7 @@ import { parseDocumentChatAnswer, parseDocumentChatCapabilities, parseDocumentCh
 
 type DocumentChatProps = { documentId: string; documentName: string; pageCount: number | null; onCitation: (page: number) => void };
 type PendingRequest = { message: string; clientRequestId: string; conversationId: string | null; localMessageId: string };
-type ActiveTask = { taskId: string; request: PendingRequest };
+type ActiveTask = { taskId: string; request: PendingRequest; status: "queued" | "running" };
 type StreamResult = { conversationId: string; messageId: string; content: string; citations: DocumentChatCitation[]; omittedCitations: number };
 
 function errorReason(status: number) {
@@ -27,6 +28,13 @@ function chatErrorMessage(reason: string) {
   if (reason === "quota") return "The document chat service rejected this request because the account quota is unavailable or exceeded.";
   if (reason === "response") return "The document chat service returned an incomplete response. No unsupported citations were shown.";
   return "The document chat request could not be completed. Your document contents remain private.";
+}
+
+function taskStatusErrorMessage(reason: string) {
+  if (reason === "session") return "Your session expired before the document response status could be checked. Sign in, then retry the status check.";
+  if (reason === "unavailable") return "The document response status is unavailable or access was denied. Its final state is unknown.";
+  if (reason === "response") return "The document chat service returned an unreadable task status. Its final state is unknown.";
+  return "The document chat service could not be reached. The response may still be processing; retry the status check.";
 }
 
 async function readEventStream(response: Response, documentId: string, pageCount: number | null, onDelta: (text: string) => void): Promise<StreamResult> {
@@ -98,7 +106,7 @@ function generateRequestId() {
 
 async function fetchConversationSummaries(documentId: string): Promise<DocumentConversationSummary[] | null> {
   try {
-    const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/chat`, { headers: { Accept: "application/json" } });
+    const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/chat`, { cache: "no-store", headers: { Accept: "application/json" } });
     if (!response.ok) return null;
     const result = parseDocumentChatCapabilities(await response.json(), documentId);
     return result?.conversations ?? null;
@@ -112,6 +120,7 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
   const [conversations, setConversations] = useState<DocumentConversationSummary[]>([]);
   const [capabilityStatus, setCapabilityStatus] = useState<"loading" | "ready" | "error">("loading");
   const [capabilityError, setCapabilityError] = useState("");
+  const [capabilityRefresh, setCapabilityRefresh] = useState(0);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<DocumentChatMessage[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -125,6 +134,8 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
   const [retryTask, setRetryTask] = useState<{ taskId: string; request: PendingRequest } | null>(null);
   const [activeTask, setActiveTask] = useState<ActiveTask | null>(null);
   const [taskStatusText, setTaskStatusText] = useState("");
+  const [taskStatusError, setTaskStatusError] = useState("");
+  const [taskStatusRefresh, setTaskStatusRefresh] = useState(0);
   const sendController = useRef<AbortController | null>(null);
   const historyController = useRef<AbortController | null>(null);
   const historyRequestId = useRef(0);
@@ -132,7 +143,7 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
   useEffect(() => {
     const controller = new AbortController();
     setCapabilityStatus("loading");
-    void fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/chat`, { headers: { Accept: "application/json" }, signal: controller.signal })
+    void fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/chat`, { cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(errorReason(response.status));
         const result = parseDocumentChatCapabilities(await response.json(), documentId);
@@ -153,7 +164,7 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
       historyController.current?.abort();
       historyRequestId.current += 1;
     };
-  }, [documentId]);
+  }, [capabilityRefresh, documentId]);
 
   useEffect(() => {
     if (!activeTask) return;
@@ -165,19 +176,21 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
       controller = new AbortController();
       try {
         const params = new URLSearchParams({ conversationId: activeTask.request.conversationId ?? "" });
-        const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/chat/tasks/${encodeURIComponent(activeTask.taskId)}?${params}`, { headers: { Accept: "application/json" }, signal: controller.signal });
+        const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/chat/tasks/${encodeURIComponent(activeTask.taskId)}?${params}`, { cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal });
         if (!response.ok) throw new Error(errorReason(response.status));
         const task = parseDocumentChatTask(await response.json(), documentId, activeTask.taskId, pageCount);
         if (!task) throw new Error("response");
         if (stopped) return;
         setConversationId(task.conversationId);
         if (task.status === "queued" || task.status === "running") {
+          setTaskStatusError("");
           setSendState(task.status);
           setTaskStatusText(task.status === "queued" ? "The document chat service queued this response." : "The document chat service is preparing this response.");
           timer = setTimeout(() => void poll(), 2000);
         } else if (task.status === "completed" && task.message) {
           setMessages((current) => [...current, task.message as DocumentChatMessage]);
           setActiveTask(null);
+          setTaskStatusError("");
           setSendState("idle");
           setTaskStatusText("");
           setChatError("");
@@ -186,6 +199,7 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
           if (capabilities?.history) void fetchConversationSummaries(documentId).then((items) => { if (items) setConversations(items); });
         } else {
           setActiveTask(null);
+          setTaskStatusError("");
           setSendState("idle");
           setTaskStatusText("");
           setChatError(task.status === "cancelled" ? "The document chat service reports that this response was cancelled." : task.failureMessage ?? "The document chat service reported that this response failed.");
@@ -193,8 +207,9 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
         }
       } catch (error) {
         if (stopped || controller?.signal.aborted) return;
-        setChatError(chatErrorMessage(errorCode(error)));
-        timer = setTimeout(() => void poll(), 5000);
+        setTaskStatusError(taskStatusErrorMessage(errorCode(error)));
+        setSendState("idle");
+        setTaskStatusText("");
       }
     };
 
@@ -204,7 +219,7 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
       controller?.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [activeTask, capabilities?.history, documentId, pageCount]);
+  }, [activeTask, capabilities?.history, documentId, pageCount, taskStatusRefresh]);
 
   async function selectConversation(nextId: string) {
     historyController.current?.abort();
@@ -222,7 +237,7 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
     historyController.current = controller;
     setHistoryLoading(true);
     try {
-      const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/chat/${encodeURIComponent(nextId)}`, { headers: { Accept: "application/json" }, signal: controller.signal });
+      const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/chat/${encodeURIComponent(nextId)}`, { cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal });
       if (!response.ok) throw new Error(errorReason(response.status));
       const loaded = parseDocumentConversation(await response.json(), documentId, nextId, pageCount);
       if (!loaded) throw new Error("response");
@@ -232,6 +247,11 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
     } finally {
       if (requestId === historyRequestId.current) setHistoryLoading(false);
     }
+  }
+
+  function retryConversationHistory() {
+    if (!conversationId || historyLoading) return;
+    void selectConversation(conversationId);
   }
 
   async function sendRequest(request: PendingRequest) {
@@ -249,6 +269,7 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
     try {
       const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/chat`, {
         method: "POST",
+        cache: "no-store",
         headers: {
           Accept: capabilities.streaming ? "application/json, text/event-stream" : "application/json",
           "Content-Type": "application/json",
@@ -278,8 +299,9 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
         const task = parseDocumentChatTask(dataResponse, documentId, isRecord(dataResponse) && isRecord(dataResponse.data) && typeof dataResponse.data.taskId === "string" ? dataResponse.data.taskId : "", pageCount);
         if (!task || (task.status !== "queued" && task.status !== "running")) throw new Error("response");
         const requestWithConversation = { ...request, conversationId: task.conversationId };
+        setTaskStatusError("");
         setConversationId(task.conversationId);
-        setActiveTask({ taskId: task.taskId, request: requestWithConversation });
+        setActiveTask({ taskId: task.taskId, request: requestWithConversation, status: task.status });
         setSendState(task.status);
         setTaskStatusText(task.status === "queued" ? "The document chat service queued this response." : "The document chat service is preparing this response.");
         return;
@@ -306,7 +328,7 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
   function submitMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = draft.trim();
-    if (!message || message.length > 4000 || !capabilities?.enabled || sendState !== "idle") return;
+    if (!message || message.length > 4000 || !capabilities?.enabled || sendState !== "idle" || activeTask) return;
     const request: PendingRequest = {
       message,
       clientRequestId: generateRequestId(),
@@ -326,6 +348,7 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
     try {
       const response = await fetch(`/api/v1/documents/${encodeURIComponent(documentId)}/chat/tasks/${encodeURIComponent(retryTask.taskId)}/retry`, {
         method: "POST",
+        cache: "no-store",
         headers: { Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": retryTask.request.clientRequestId },
         body: JSON.stringify({ clientRequestId: retryTask.request.clientRequestId }),
       });
@@ -335,7 +358,8 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
       const taskId = isRecord(raw) && isRecord(raw.data) && typeof raw.data.taskId === "string" ? raw.data.taskId : "";
       const task = parseDocumentChatTask(raw, documentId, taskId, pageCount);
       if (!task || (task.status !== "queued" && task.status !== "running")) throw new Error("response");
-      setActiveTask({ taskId: task.taskId, request: { ...retryTask.request, conversationId: task.conversationId } });
+      setTaskStatusError("");
+      setActiveTask({ taskId: task.taskId, request: { ...retryTask.request, conversationId: task.conversationId }, status: task.status });
       setSendState(task.status);
       setTaskStatusText(task.status === "queued" ? "The document chat service queued this response." : "The document chat service is preparing this response.");
     } catch (error) {
@@ -345,7 +369,15 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
     }
   }
 
-  const busy = sendState !== "idle" || historyLoading;
+  function retryTaskStatus() {
+    if (!activeTask || sendState !== "idle") return;
+    setTaskStatusError("");
+    setSendState(activeTask.status);
+    setTaskStatusText(activeTask.status === "queued" ? "Checking the queued document response..." : "Checking the document response...");
+    setTaskStatusRefresh((value) => value + 1);
+  }
+
+  const busy = sendState !== "idle" || historyLoading || activeTask !== null;
 
   return <section aria-labelledby="document-chat-title" className="mt-6 rounded-xl border border-border bg-card p-4 shadow-sm sm:p-6">
     <div className="flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
@@ -354,19 +386,20 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
     </div>
 
     {capabilityStatus === "loading" && <p role="status" className="py-8 text-center text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />Checking document chat capabilities...</p>}
-    {capabilityStatus === "error" && <div role="alert" className="mt-4 rounded-md border border-border bg-muted/30 p-4 text-sm"><p>{capabilityError}</p><p className="mt-1 text-xs text-muted-foreground">Required API: GET /api/v1/documents/{documentId}/chat.</p></div>}
+    {capabilityStatus === "error" && <div role="alert" className="mt-4 rounded-md border border-border bg-muted/30 p-4 text-sm"><p>{capabilityError}</p><p className="mt-1 text-xs text-muted-foreground">Required API: GET /api/v1/documents/{documentId}/chat.</p><Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setCapabilityRefresh((value) => value + 1)}>Retry capabilities</Button></div>}
     {capabilityStatus === "ready" && capabilities && !capabilities.enabled && <p role="status" className="mt-4 rounded-md border border-border bg-muted/30 p-4 text-sm text-muted-foreground">{capabilities.disabledReason ?? "Document chat is not enabled for this document."}</p>}
 
     {capabilityStatus === "ready" && capabilities?.enabled && <>
       {capabilities.history && <div className="mt-3 flex justify-end"><Button type="button" variant="ghost" size="sm" disabled={!conversationId || busy} onClick={() => void selectConversation("")}><Plus aria-hidden="true" />New conversation</Button></div>}
-      {historyError && <p role="alert" className="mt-3 text-sm text-destructive">{historyError}</p>}
+      {historyError && <div role="alert" className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><p>{historyError}</p><Button type="button" variant="outline" size="sm" className="mt-2" disabled={historyLoading} onClick={retryConversationHistory}><RotateCcw aria-hidden="true" />Retry conversation history</Button></div>}
       <div role="log" aria-label="Conversation messages" aria-live="polite" aria-relevant="additions text" className="mt-3 max-h-[60vh] min-h-52 space-y-4 overflow-y-auto rounded-lg bg-muted/25 p-3 sm:p-5">
-        {messages.length === 0 && !historyLoading && <div className="flex min-h-40 flex-col items-center justify-center text-center"><MessageCircle aria-hidden="true" className="size-6 text-muted-foreground" /><p className="mt-3 text-sm font-medium">Start with a question about this document</p><p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">The server retrieves authorized passages from {documentName}. Citations are limited to this document.</p></div>}
+        {messages.length === 0 && !historyLoading && !historyError && <div className="flex min-h-40 flex-col items-center justify-center text-center"><MessageCircle aria-hidden="true" className="size-6 text-muted-foreground" /><p className="mt-3 text-sm font-medium">Start with a question about this document</p><p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">The server retrieves authorized passages from {documentName}. Citations are limited to this document.</p></div>}
         {historyLoading && <p role="status" className="py-6 text-center text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />Loading conversation history...</p>}
         {messages.map((message) => <article key={message.id} className={`w-fit min-w-0 max-w-[92%] rounded-lg p-3 sm:max-w-[82%] sm:p-4 ${message.role === "user" ? "ml-auto bg-primary text-primary-foreground" : "mr-auto border border-border bg-card"}`}>
-          <p className={`mb-2 text-[11px] font-semibold uppercase tracking-[0.1em] ${message.role === "user" ? "text-primary-foreground" : "text-primary"}`}>{message.role === "user" ? "You" : "Document assistant"}</p>
-          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.content}</p>
-          {message.role === "assistant" && (message.citations.length > 0 || message.omittedCitations > 0) && <div className="mt-3 min-w-0 border-t border-border pt-3">{message.citations.length > 0 && <><p className="text-xs font-medium text-muted-foreground">Document sources · select a page to open it</p><ul className="mt-2 flex flex-wrap gap-2">{message.citations.map((citation, index) => <li key={`${message.id}-${citation.pageNumber}-${index}`} className="min-w-0 max-w-full"><Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full justify-start whitespace-normal break-words border-primary/25 bg-primary/5 text-left leading-snug text-primary" aria-label={`Open ${citation.pageReference ?? `page ${citation.pageNumber}`} in this document`} onClick={() => onCitation(citation.pageNumber)}>{citation.pageReference ?? `Page ${citation.pageNumber}`}</Button>{citation.excerpt && <p className="mt-1 max-w-prose break-words text-xs leading-relaxed text-muted-foreground">“{citation.excerpt}”</p>}</li>)}</ul></>}{message.omittedCitations > 0 && <p role="note" className="mt-2 text-xs text-muted-foreground">Some citations were omitted because they did not resolve to this document and a valid page.</p>}</div>}
+           <p className={`mb-2 text-[11px] font-semibold uppercase tracking-[0.1em] ${message.role === "user" ? "text-primary-foreground" : "text-primary"}`}>{message.role === "user" ? "You" : "Document assistant"}</p>
+           <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{message.content}</p>
+           {message.role === "assistant" && message.citations.length === 0 && <p role="note" className="mt-3 border-t border-border pt-2 text-xs leading-relaxed text-muted-foreground">No usable page citations were returned. Verify claims against the document.</p>}
+           {message.role === "assistant" && (message.citations.length > 0 || message.omittedCitations > 0) && <div className="mt-3 min-w-0 border-t border-border pt-3">{message.citations.length > 0 && <><p className="text-xs font-medium text-muted-foreground">Document sources · select a page to open it</p><ul className="mt-2 flex flex-wrap gap-2">{message.citations.map((citation, index) => <li key={`${message.id}-${citation.pageNumber}-${index}`} className="min-w-0 max-w-full"><Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full justify-start whitespace-normal break-words border-primary/25 bg-primary/5 text-left leading-snug text-primary" aria-label={`Open ${citation.pageReference ?? `page ${citation.pageNumber}`} in this document`} onClick={() => onCitation(citation.pageNumber)}>{citation.pageReference ?? `Page ${citation.pageNumber}`}</Button>{citation.excerpt && <p className="mt-1 max-w-prose break-words text-xs leading-relaxed text-muted-foreground">“{citation.excerpt}”</p>}</li>)}</ul></>}{message.omittedCitations > 0 && <p role="note" className="mt-2 text-xs text-muted-foreground">Some citations were omitted because they did not resolve to this document and a valid page.</p>}</div>}
         </article>)}
         {sendState === "streaming" && streamDraft && <article aria-label="Streaming assistant response" className="mr-auto max-w-[92%] rounded-lg border border-border bg-card p-3 sm:max-w-[82%] sm:p-4"><p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-primary">Streaming document response</p><p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{streamDraft}</p></article>}
         {sendState === "streaming" && !streamDraft && <p role="status" className="text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />The document service is generating an answer...</p>}
@@ -374,12 +407,13 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
       </div>
 
       {taskStatusText && <p role="status" className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{taskStatusText}</p>}
+      {taskStatusError && <div role="alert" className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><p>{taskStatusError}</p><Button type="button" variant="outline" size="sm" className="mt-2" disabled={sendState !== "idle"} onClick={retryTaskStatus}><RotateCcw aria-hidden="true" />Retry status check</Button></div>}
       {chatError && <div role="alert" className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><p>{chatError}</p>{retryRequest && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={busy} onClick={() => void sendRequest(retryRequest)}><RotateCcw aria-hidden="true" />Retry message</Button>}{retryTask && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={busy} onClick={() => void retryFailedTask()}><RotateCcw aria-hidden="true" />Retry answer</Button>}</div>}
 
       <form onSubmit={submitMessage} className="mt-4 space-y-2">
         <label htmlFor="document-chat-message" className="text-sm font-medium">Your question</label>
-        <Textarea id="document-chat-message" value={draft} maxLength={4000} disabled={busy} onChange={(event) => setDraft(event.target.value)} placeholder="Ask about the selected document..." className="min-h-24 resize-y" />
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><p className="text-xs text-muted-foreground">Messages are scoped to this document and checked by the server. <span className="tabular-nums">{draft.length.toLocaleString()} / 4,000</span></p><Button type="submit" disabled={busy || !draft.trim() || draft.trim().length > 4000}>{busy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Send aria-hidden="true" />}{sendState === "streaming" ? "Receiving answer..." : sendState === "queued" || sendState === "running" ? "Working..." : sendState === "sending" ? "Sending..." : "Send question"}</Button></div>
+        <Textarea id="document-chat-message" value={draft} maxLength={4000} disabled={busy || Boolean(historyError)} onChange={(event) => setDraft(event.target.value)} placeholder="Ask about the selected document..." className="min-h-24 resize-y" />
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><p className="text-xs text-muted-foreground">Messages are scoped to this document and checked by the server. <span className="tabular-nums">{draft.length.toLocaleString()} / 4,000</span></p><Button type="submit" disabled={busy || Boolean(historyError) || !draft.trim() || draft.trim().length > 4000}>{sendState !== "idle" || historyLoading ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Send aria-hidden="true" />}{sendState === "streaming" ? "Receiving answer..." : sendState === "queued" || sendState === "running" ? "Working..." : sendState === "sending" ? "Sending..." : "Send question"}</Button></div>
       </form>
     </>}
   </section>;

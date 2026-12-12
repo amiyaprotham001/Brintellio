@@ -136,7 +136,7 @@ export function parseAssistantTask(value: unknown, conversationId: string, taskI
   const status = data.status as AssistantTask["status"];
   const message = status === "completed" ? parseAssistantMessage(data.assistantMessage) : null;
   if (status === "completed" && (!message || message.role !== "assistant")) return null;
-  return { taskId: data.taskId, conversationId, status, message, failureMessage: isRecord(data.failure) ? optionalText(data.failure.message) : null, retry: isRecord(data.actions) && data.actions.retry === true };
+  return { taskId: data.taskId, conversationId, status, message, failureMessage: status === "failed" ? "The assistant service reported that this response failed." : null, retry: isRecord(data.actions) && data.actions.retry === true };
 }
 
 export function assistantConversationsUrl(query: string, cursor: string | null) {

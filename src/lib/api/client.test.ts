@@ -1,0 +1,42 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { ApiError, requestJson, requestNoContent } from "./client";
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("API client", () => {
+  it("uses same-origin credentials, avoids browser caching, and validates JSON responses", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ data: { id: "project-1" } }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(requestJson("/api/v1/projects/1", z.object({ data: z.object({ id: z.string() }) }))).resolves.toEqual({ data: { id: "project-1" } });
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init?.credentials).toBe("same-origin");
+    expect(init?.cache).toBe("no-store");
+    expect(new Headers(init?.headers).get("Accept")).toBe("application/json");
+  });
+
+  it("hides server error details and retains the safe code and request ID", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      error: { code: "PROJECT_NOT_FOUND", message: "SQL connection string: postgres://secret" },
+      meta: { requestId: "req_123" },
+    }), { status: 404 })));
+
+    await expect(requestJson("/api/v1/projects/missing", z.unknown())).rejects.toMatchObject({
+      name: "ApiError",
+      status: 404,
+      code: "PROJECT_NOT_FOUND",
+      requestId: "req_123",
+      message: "The service could not complete this request.",
+    });
+  });
+
+  it("rejects malformed success payloads and requires 204 for no-content operations", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ data: {} }), { status: 200 })));
+    await expect(requestJson("/api/v1/projects/1", z.object({ data: z.object({ id: z.string() }) }))).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 200 })));
+    await expect(requestNoContent("/api/v1/projects/1", { method: "DELETE" })).rejects.toBeInstanceOf(ApiError);
+  });
+});

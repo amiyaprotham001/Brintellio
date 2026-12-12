@@ -6,6 +6,7 @@ export type ResearchSource = {
   url: string;
   publisher: string | null;
   publishedAt: string | null;
+  retrievedAt: string | null;
 };
 
 export type ReportConfidence = { level: string; explanation: string | null };
@@ -23,7 +24,7 @@ export type ReportFinding = {
 };
 export type ReportEvidence = {
   statement: string;
-  kind: "supporting" | "conflicting" | "context";
+  kind: "supporting" | "conflicting" | "context" | "unclassified";
   interpretation: string | null;
   sourceIds: string[];
 };
@@ -63,15 +64,17 @@ export function parseResearchSources(value: unknown): ResearchSource[] {
   const ids = new Set<string>();
   for (const item of value) {
     if (!isRecord(item) || typeof item.id !== "string" || !item.id.trim() || typeof item.title !== "string" || !item.title.trim()) continue;
+    const id = item.id.trim();
     const url = safeHttpUrl(item.url);
-    if (!url || ids.has(item.id)) continue;
-    ids.add(item.id);
+    if (!url || ids.has(id)) continue;
+    ids.add(id);
     sources.push({
-      id: item.id,
+      id,
       title: item.title.trim(),
       url,
       publisher: optionalText(item.publisher),
       publishedAt: validDate(item.publishedAt),
+      retrievedAt: validDate(item.retrievedAt),
     });
   }
   return sources;
@@ -125,7 +128,7 @@ export function parseResearchReport(value: unknown, taskData?: Record<string, un
 
   const evidence = (Array.isArray(value.evidence) ? value.evidence : []).flatMap((item): ReportEvidence[] => {
     if (!isRecord(item) || typeof item.statement !== "string" || !item.statement.trim()) return [];
-    const kind = item.kind === "conflicting" || item.kind === "context" ? item.kind : "supporting";
+    const kind = item.kind === "supporting" || item.kind === "conflicting" || item.kind === "context" ? item.kind : "unclassified";
     return [{ statement: item.statement, kind, interpretation: optionalText(item.interpretation), sourceIds: resolveIds(item.sourceIds) }];
   });
 

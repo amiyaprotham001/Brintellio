@@ -21,6 +21,8 @@ describe("Supabase auth callback", () => {
 
     expect(auth.exchangeCodeForSession).toHaveBeenCalledWith("pkce-code");
     expect(response.headers.get("location")).toBe("https://brintellio.example/app");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
   });
 
   it("verifies supported email OTP links and sends expired recovery links back to recovery", async () => {

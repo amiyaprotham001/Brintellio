@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { AudioLines, BookOpen, Headphones, LoaderCircle, ListMusic, Pause, Play, Plus, Search } from "lucide-react";

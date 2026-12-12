@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from "react";
 import { FileText, LoaderCircle, RefreshCw, Upload } from "lucide-react";
 import Link from "next/link";
@@ -9,7 +10,7 @@ import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/shell/page-header";
 import { formatDiscoverDate, isRecord } from "@/lib/discover/contracts";
-import { documentListUrl, documentStatusLabel, documentStatusVariant, formatDocumentSize, parseDocumentCapabilities, parseDocumentList, validateDocumentFile, type DocumentCapabilities, type DocumentItem } from "@/lib/documents/contracts";
+import { documentListUrl, documentStatusLabel, documentStatusVariant, formatDocumentSize, isAllowedDocumentStorageOrigin, parseDocumentCapabilities, parseDocumentList, validateDocumentFile, type DocumentCapabilities, type DocumentItem } from "@/lib/documents/contracts";
 import { fetchCursorPages, MAX_URL_PAGE, parseUrlPage, setUrlPage, useBrowserUrlState } from "@/lib/url-state";
 
 type Filters = { query: string; status: string; mimeType: string };
@@ -42,9 +43,8 @@ function safeUploadUrl(value: unknown) {
   if (typeof value !== "string" || !value.trim() || value.startsWith("//")) return null;
   try {
     const url = new URL(value, window.location.origin);
-    const localHttp = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    if ((url.protocol !== "https:" && !localHttp) || url.username || url.password || url.hash) return null;
-    if (!value.startsWith("/") && url.origin !== window.location.origin && url.protocol !== "https:") return null;
+    const localHttp = process.env.NODE_ENV === "development" && url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if ((url.protocol !== "https:" && !localHttp) || url.username || url.password || url.hash || !isAllowedDocumentStorageOrigin(url.origin, window.location.origin)) return null;
     return url.toString();
   } catch {
     return null;
@@ -153,7 +153,7 @@ export function DocumentsDashboard() {
   useEffect(() => {
     const controller = new AbortController();
     setCapabilityStatus("loading");
-    void fetch("/api/v1/documents/capabilities", { headers: { Accept: "application/json" }, signal: controller.signal })
+    void fetch("/api/v1/documents/capabilities", { cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(requestError(response.status));
         const result = parseDocumentCapabilities(await response.json());
@@ -188,7 +188,7 @@ export function DocumentsDashboard() {
       setMoreError("");
     }
     void fetchCursorPages(urlPage.page, async (cursor) => {
-      const response = await fetch(documentListUrl(activeFilters, cursor), { headers: { Accept: "application/json" }, signal: controller.signal });
+      const response = await fetch(documentListUrl(activeFilters, cursor), { cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal });
       if (!response.ok) throw new Error(requestError(response.status));
       const result = parseDocumentList(await response.json());
       if (!result) throw new Error("response");
@@ -313,6 +313,7 @@ export function DocumentsDashboard() {
     try {
       const initResponse = await fetch("/api/v1/documents/upload", {
         method: "POST",
+        cache: "no-store",
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify({ name: selectedFile.name, mime: selectedFile.type || validation.format.mimeType, size: selectedFile.size }),
       });
@@ -353,6 +354,7 @@ export function DocumentsDashboard() {
       setUploadProgress({ name: selectedFile.name, phase, percent: null });
       const completeResponse = await fetch(`/api/v1/documents/${encodeURIComponent(grant.id)}/complete-upload`, {
         method: "POST",
+        cache: "no-store",
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify({ uploadToken: grant.uploadToken }),
       });

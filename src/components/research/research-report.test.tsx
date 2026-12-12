@@ -19,10 +19,13 @@ const reportResponse = {
     sourceIds: ["source-1", "missing-source"],
   }],
   sections: [{ title: "Regional comparison", content: "The available data differs by region.", sourceIds: ["source-1"] }],
-  evidence: [{ statement: "The annual allocation rose in the cited record.", kind: "supporting", interpretation: "This supports the finding for that region.", sourceIds: ["source-1"] }],
+  evidence: [
+    { statement: "The annual allocation rose in the cited record.", kind: "supporting", interpretation: "This supports the finding for that region.", sourceIds: ["source-1"] },
+    { statement: "The kind was not recognized.", kind: "insufficient", sourceIds: ["source-1"] },
+  ],
   limitations: ["Coverage differs between regions."],
   sources: [
-    { id: "source-1", title: "Transit Budget Report", publisher: "Example Agency", url: "https://agency.example/reports/transit", publishedAt: "2026-03-01T00:00:00Z" },
+    { id: "source-1", title: "Transit Budget Report", publisher: "Example Agency", url: "https://agency.example/reports/transit", publishedAt: "2026-03-01T00:00:00Z", retrievedAt: "2026-03-03T12:00:00Z" },
     { id: "invalid-source", title: "Untrusted source", url: "javascript:alert(1)", publishedAt: "not-a-date" },
   ],
   exports: [
@@ -42,6 +45,8 @@ describe("research report experience", () => {
     expect(report?.sources[0].url).toBe("https://agency.example/reports/transit");
     expect(report?.mainFindings[0].sourceIds).toEqual(["source-1"]);
     expect(report?.mainFindings[0].conflictingEvidence[0].sourceIds).toEqual(["source-1"]);
+    expect(report?.evidence[1].kind).toBe("unclassified");
+    expect(report?.sources[0].retrievedAt).toBe("2026-03-03T12:00:00Z");
     expect(report?.unlinkedReferenceCount).toBe(1);
     expect(report?.exports).toEqual([{ format: "pdf", label: "Download PDF", url: "/api/v1/research/task-1/exports/export-1" }]);
   });
@@ -67,15 +72,18 @@ describe("research report experience", () => {
 
     expect(screen.getByRole("heading", { name: reportResponse.question })).toBeDefined();
     expect(screen.getByRole("heading", { name: "Executive summary" })).toBeDefined();
+    expect(screen.getByText(/research-service output, not publisher source text/i)).toBeDefined();
     expect(screen.getByRole("heading", { name: "Main findings" })).toBeDefined();
-    expect(screen.getAllByText("Evidence", { selector: "p" })).toHaveLength(2);
+    expect(screen.getAllByText("Evidence", { selector: "p" })).toHaveLength(1);
     expect(screen.getByText("Interpretation", { selector: "p" })).toBeDefined();
     expect(screen.getByText("Confidence reported by the service: Moderate")).toBeDefined();
     expect(screen.getByText("Uncertainty reported by the service")).toBeDefined();
     expect(screen.getByText("Conflicting evidence")).toBeDefined();
     expect(screen.getByText(reportResponse.mainFindings[0].finding).className).toContain("type-body");
     expect(screen.getAllByLabelText("Supporting citations")[0].className).toContain("type-citation");
-    expect(screen.getByText("Published Mar 1, 2026")).toBeDefined();
+    expect(screen.getByText("Mar 1, 2026")).toBeDefined();
+    expect(screen.getByText("Mar 3, 2026")).toBeDefined();
+    expect(screen.getByText("Evidence type not reported or recognized")).toBeDefined();
     const citationLinks = screen.getAllByRole("link", { name: /\[1\] Transit Budget Report \(source details\)/ });
     expect(citationLinks.length).toBeGreaterThan(1);
     const sourceLink = screen.getAllByRole("link").find((link) => link.getAttribute("href") === "https://agency.example/reports/transit");
@@ -88,6 +96,34 @@ describe("research report experience", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Write a follow-up research question" }));
     expect(onFollowUp).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses collision-free anchors for returned source records", () => {
+    const report = parseResearchReport({
+      mainFindings: [{ finding: "A claim supported by two returned records.", sourceIds: ["src:a", "src/a"] }],
+      sources: [
+        { id: "src:a", title: "Colon source", url: "https://example.test/colon" },
+        { id: "src/a", title: "Slash source", url: "https://example.test/slash" },
+      ],
+    });
+    expect(report).not.toBeNull();
+    render(<ResearchReportView report={report!} reportId="task-anchors" partial={false} onFollowUp={() => undefined} />);
+
+    const sourceRecords = screen.getAllByRole("link").filter((link) => link.getAttribute("href")?.startsWith("https://example.test/"));
+    const sourceIds = sourceRecords.map((link) => link.closest("li")?.id);
+    expect(new Set(sourceIds).size).toBe(2);
+    const citationLinks = screen.getAllByRole("link", { name: /source details/ });
+    expect(new Set(citationLinks.map((link) => link.getAttribute("href"))).size).toBe(2);
+    expect(citationLinks.map((link) => link.getAttribute("href"))).toEqual(sourceIds.map((id) => `#${id}`));
+  });
+
+  it("makes unreported finding uncertainty and report limitations explicit", () => {
+    const report = parseResearchReport({ mainFindings: [{ finding: "A service-provided finding." }] });
+    expect(report).not.toBeNull();
+    render(<ResearchReportView report={report!} reportId="task-missing-limits" partial={false} onFollowUp={() => undefined} />);
+
+    expect(screen.getByText("No finding-specific uncertainty was reported by the service.")).toBeDefined();
+    expect(screen.getByText(/No limitations or report-level uncertainty were reported by the service/)).toBeDefined();
   });
 
   it("does not render a citation or source link when no matching source record is returned", () => {

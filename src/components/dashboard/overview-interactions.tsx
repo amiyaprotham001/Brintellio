@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import {
@@ -20,6 +21,7 @@ import { GlobalSearchShortcutButton } from "@/components/shell/global-search";
 import { PageHeader } from "@/components/shell/page-header";
 import { useShellAccountProfile } from "@/components/shell/application-shell";
 import { formatDiscoverDate, isRecord, parseDiscoverStory, validDate, type DiscoverStory } from "@/lib/discover/contracts";
+import { StoryDates, StorySourceLink } from "@/components/discover/story-provenance";
 import { parseAlertWorkspace, type AlertItem } from "@/lib/alerts/contracts";
 import { parseAudioLibrary, type AudioAsset } from "@/lib/audio/contracts";
 import { parseDocumentList, type DocumentItem } from "@/lib/documents/contracts";
@@ -239,7 +241,7 @@ export function OverviewInteractions({ developmentFixtures }: { developmentFixtu
     <div className="mt-6 grid items-start gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(18rem,0.85fr)] lg:gap-5">
       <div className="min-w-0 space-y-4">
         <DashboardSection id="information-feed-title" title="Latest information" icon={BookOpen} state={data.feed} endpoint="GET /api/v1/discover" action={{ href: "/app/discover", label: "Discover" }} emptyMessage="The discovery service returned no recent stories.">
-          {(items) => <ul className="divide-y divide-border">{items.slice(0, 5).map((item) => <li key={item.id} className="py-3 first:pt-1 last:pb-1"><article><div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><p className="text-xs text-muted-foreground">{item.sourceName ?? "Source not provided"}{item.publishedAt ? ` · Published ${formatDiscoverDate(item.publishedAt)}` : ""}</p>{item.topicName && (item.topicId ? <Link href={`/app/topics/${encodeURIComponent(item.topicId)}`} className="text-xs text-primary underline decoration-primary/30 underline-offset-2">{item.topicName}</Link> : <span className="text-xs text-muted-foreground">{item.topicName}</span>)}</div><h3 className="text-sm font-medium leading-snug"><Link href={`/app/articles/${encodeURIComponent(item.id)}`} className="underline decoration-border underline-offset-4 hover:text-primary">{item.title}</Link></h3>{item.excerpt && <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-muted-foreground">{item.excerpt}</p>}</article></li>)}</ul>}
+          {(items) => <ul className="divide-y divide-border">{items.slice(0, 5).map((item) => <li key={item.id} className="py-3 first:pt-1 last:pb-1"><article><div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"><p className="text-xs text-muted-foreground"><StorySourceLink name={item.sourceName} sourceId={item.sourceId} /></p>{item.topicName && (item.topicId ? <Link href={`/app/topics/${encodeURIComponent(item.topicId)}`} className="text-xs text-primary underline decoration-primary/30 underline-offset-2">{item.topicName}</Link> : <span className="text-xs text-muted-foreground">{item.topicName}</span>)}</div><div className="text-muted-foreground"><StoryDates publishedAt={item.publishedAt} retrievedAt={item.retrievedAt} /></div>{item.sourceUrl ? <a href={item.sourceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs underline decoration-border underline-offset-2">Visit source website</a> : <p className="mt-1 text-xs text-muted-foreground">Source website URL not provided</p>}{item.articleUrl ? <a href={item.articleUrl} target="_blank" rel="noreferrer" className="ml-3 mt-1 inline-block text-xs underline decoration-border underline-offset-2">Read original</a> : <p className="mt-1 text-xs text-muted-foreground">Original story URL not provided</p>}<p className="mt-1 text-xs text-muted-foreground">Freshness: {item.freshnessLabel ?? "not provided"}</p><h3 className="mt-1 text-sm font-medium leading-snug"><Link href={`/app/articles/${encodeURIComponent(item.id)}`} className="underline decoration-border underline-offset-4 hover:text-primary">{item.title}</Link></h3>{item.excerpt && <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-muted-foreground">{item.excerpt}</p>}</article></li>)}</ul>}
         </DashboardSection>
 
         <DashboardSection id="recent-research-title" title="Recent research" icon={Microscope} state={data.research} endpoint="GET /api/v1/research" action={{ href: "/app/research", label: "All research" }} emptyMessage="No research tasks have been returned yet. Start a research task when you are ready.">

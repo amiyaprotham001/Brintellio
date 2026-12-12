@@ -18,6 +18,7 @@ const topicStory = {
   articleUrl: "https://publisher.example.test/report",
   publishedAt: null,
   retrievedAt: "2026-12-10T12:00:00.000Z",
+  freshnessLabel: "Recently found",
 };
 
 function topicResponse(overrides: Record<string, unknown> = {}) {
@@ -52,6 +53,9 @@ describe("topic details", () => {
     expect(within(stories).getByRole("link", { name: "A publisher" }).getAttribute("href")).toBe("/app/sources?q=A%20publisher#source-source-1");
     expect(within(stories).getByText((_, element) => element?.tagName === "DD" && element.textContent === "not provided")).toBeDefined();
     expect(within(stories).getByText("Dec 10, 2026, 12:00 PM UTC")).toBeDefined();
+    expect(within(stories).getByText("Freshness: Recently found")).toBeDefined();
+    expect(within(stories).getByRole("link", { name: "Visit source website" }).getAttribute("href")).toBe("https://publisher.example.test/");
+    expect(within(stories).getByRole("link", { name: "Read original" }).getAttribute("href")).toBe("https://publisher.example.test/report");
     expect(screen.getByText("Monitoring information is not available for this topic.")).toBeDefined();
     expect(screen.getByRole("link", { name: "Public transit" }).getAttribute("href")).toBe("/app/topics/topic-2");
   });

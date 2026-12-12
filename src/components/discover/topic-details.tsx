@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Bell, Bookmark, LoaderCircle, RefreshCw } from "lucide-react";
@@ -61,6 +62,7 @@ function feedError(error: unknown) {
   const message = error instanceof Error ? error.message : "request";
   if (message === "unavailable") return "Topic details are not connected yet.";
   if (message === "session") return "Your session could not be verified. Sign in again to view this topic.";
+  if (message === "permission") return "Your account is not permitted to access this topic.";
   if (message === "response") return "Topic details could not be read. Try refreshing.";
   return "Topic details could not be loaded. Try again.";
 }
@@ -90,8 +92,10 @@ function TopicStory({ story, saving, onSave }: { story: DiscoverStory; saving: b
           </h3>
           <p className="mt-1 text-sm font-medium text-muted-foreground">{story.sourceName ? <Link href={sourceDirectoryHref(story.sourceName, story.sourceId)} className="underline decoration-border underline-offset-2">{story.sourceName}</Link> : "Source not provided"}</p>
           <div className="mt-2 text-muted-foreground"><StoryDates publishedAt={story.publishedAt} retrievedAt={story.retrievedAt} /></div>
+          <p className="mt-1 text-sm text-muted-foreground">Freshness: {story.freshnessLabel ?? "not provided"}</p>
+          {story.sourceUrl ? <a href={story.sourceUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm underline decoration-border underline-offset-2">Visit source website</a> : <p className="mt-2 text-sm text-muted-foreground">Source website URL not provided</p>}
           {story.excerpt && <p className="mt-2 max-w-reading text-sm leading-relaxed text-muted-foreground">{story.excerpt}</p>}
-          {story.articleUrl && <a href={story.articleUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm underline decoration-border underline-offset-2">Read at source</a>}
+          {story.articleUrl ? <a href={story.articleUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm underline decoration-border underline-offset-2">Read original</a> : <p className="mt-2 text-sm text-muted-foreground">Original story URL not provided</p>}
         </div>
         {story.savedItemId ? <ConfirmationDialog trigger={saveButton} title="Remove saved story?" description="This removes the story from your private library. The source article is not deleted." confirmLabel="Remove saved story" onConfirm={() => onSave(story)} /> : saveButton}
       </div>
@@ -160,7 +164,7 @@ export function TopicDetails({ topicId }: { topicId: string }) {
     setMoreError("");
     void fetchCursorPages(urlPage.page, async (cursor) => {
       const response = await fetch(topicUrl(topicId, filters.query, filters.source, filters.from, filters.to, filters.sort, cursor), { headers: { Accept: "application/json" }, signal: controller.signal });
-      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
       const result = parseTopicResponse(await response.json());
       if (!result) throw new Error("response");
       return result;
@@ -255,7 +259,7 @@ export function TopicDetails({ topicId }: { topicId: string }) {
     try {
       if (story.savedItemId) {
         const response = await fetch(`/api/v1/library/saved-items/${encodeURIComponent(story.savedItemId)}`, { method: "DELETE", headers: { Accept: "application/json" } });
-        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
         setStories((current) => current.map((item) => item.id === story.id ? { ...item, savedItemId: null } : item));
       } else {
         const response = await fetch("/api/v1/library/saved-items", {
@@ -292,7 +296,7 @@ export function TopicDetails({ topicId }: { topicId: string }) {
         headers: { Accept: "application/json", ...(topic.followed ? {} : { "Content-Type": "application/json" }) },
         ...(!topic.followed ? { body: "{}" } : {}),
       });
-      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
       if (topic.followed) {
         setTopic((current) => current ? { ...current, followed: false } : current);
       } else {
