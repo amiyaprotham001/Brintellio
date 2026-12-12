@@ -1,0 +1,224 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AlertsWorkspace } from "./alerts-workspace";
+
+beforeEach(() => {
+  class TestResizeObserver implements ResizeObserver {
+    constructor(_callback: ResizeObserverCallback) {}
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal("ResizeObserver", TestResizeObserver);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function httpResponse(body: unknown, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
+}
+
+function installFetch(implementation: (input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>) {
+  const fetchMock = vi.fn(implementation);
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const initialAlert = {
+  id: "alert-1",
+  name: "Transit watch",
+  status: "active",
+  topic: "Public transit",
+  keywords: ["funding"],
+  sourceIds: ["source-a"],
+  scheduleId: "daily",
+  nextRunAt: "2026-10-20T14:30:00Z",
+  actions: { edit: true, pause: true, resume: false, delete: true },
+  history: [{ id: "event-1", occurredAt: "2026-10-19T10:00:00Z", message: "A matching report was received." }],
+};
+
+function workspaceResponse(alerts = [initialAlert]) {
+  return { data: {
+    alerts,
+    capabilities: { create: true, topic: true, keywords: true, sourceFilters: [{ id: "source-a", label: "Agency sources" }], schedules: [{ id: "daily", label: "Daily" }], history: true, notificationPreferences: true },
+    preferences: [{ id: "email", label: "Email notifications", enabled: true, editable: true }, { id: "inApp", label: "In-app notifications", enabled: true, editable: false }],
+  } };
+}
+
+describe("Alerts workspace", () => {
+  it("shows no controls or fictional status when the monitoring service is unavailable", async () => {
+    const fetchMock = installFetch(async () => httpResponse({ error: {} }, 404));
+    render(<AlertsWorkspace />);
+
+    expect(screen.getByRole("status").textContent).toContain("Loading backend monitoring configuration");
+    expect((await screen.findByRole("alert")).textContent).toContain("monitoring service is not connected");
+    expect(screen.queryByRole("button", { name: "Create alert" })).toBeNull();
+    expect(screen.queryByText("Active")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/alerts", expect.objectContaining({ headers: { Accept: "application/json" } }));
+  });
+
+  it("shows the service-backed empty state when no alerts are returned", async () => {
+    installFetch(async () => httpResponse(workspaceResponse([])));
+    render(<AlertsWorkspace />);
+
+    expect(await screen.findByRole("heading", { name: "No alerts returned" })).toBeDefined();
+    expect(screen.getByText(/does not imply that unreported monitoring is running/)).toBeDefined();
+  });
+
+  it("creates an alert using only backend-supplied source and schedule options", async () => {
+    const user = userEvent.setup();
+    const created = { ...initialAlert, id: "alert-new", name: "Coastal watch", topic: "Coastal flooding", keywords: ["surge", "flood"], status: "active" };
+    const fetchMock = installFetch(async (input, init) => {
+      if (String(input) === "/api/v1/alerts" && init?.method === "POST") return httpResponse({ data: { alert: created } }, 201);
+      return httpResponse(workspaceResponse());
+    });
+    render(<AlertsWorkspace />);
+
+    await screen.findByRole("heading", { name: "Transit watch" });
+    await user.click(screen.getByRole("button", { name: "Create alert" }));
+    await user.type(screen.getByRole("textbox", { name: "Alert name" }), "Coastal watch");
+    await user.type(screen.getByRole("textbox", { name: "Monitoring topic" }), "Coastal flooding");
+    await user.type(screen.getByRole("textbox", { name: "Alert keywords" }), "surge, flood");
+    await user.click(screen.getByRole("checkbox", { name: "Agency sources" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Alert frequency" }), "daily");
+    await user.click(screen.getByRole("button", { name: "Create alert" }));
+
+    expect(await screen.findByRole("heading", { name: "Coastal watch" })).toBeDefined();
+    const createCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({ name: "Coastal watch", topic: "Coastal flooding", keywords: ["surge", "flood"], sourceIds: ["source-a"], scheduleId: "daily" });
+  });
+
+  it("does not infer a monitoring schedule when none is advertised", async () => {
+    const user = userEvent.setup();
+    const body = workspaceResponse([]);
+    body.data.capabilities.keywords = false;
+    body.data.capabilities.sourceFilters = [];
+    body.data.capabilities.schedules = [];
+    const fetchMock = installFetch(async (input, init) => {
+      if (String(input) === "/api/v1/alerts" && init?.method === "POST") return httpResponse({ data: { alert: { ...initialAlert, scheduleId: null, name: "Coastal watch" } } }, 201);
+      return httpResponse(body);
+    });
+    render(<AlertsWorkspace />);
+
+    await user.click((await screen.findAllByRole("button", { name: "Create alert" }))[0] as HTMLElement);
+    expect(screen.getByRole("note").textContent).toContain("does not select or imply a monitoring frequency");
+    await user.type(screen.getByRole("textbox", { name: "Alert name" }), "Coastal watch");
+    await user.type(screen.getByRole("textbox", { name: "Monitoring topic" }), "Coastal flooding");
+    await user.click(screen.getByRole("button", { name: "Create alert" }));
+
+    const createCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({ name: "Coastal watch", topic: "Coastal flooding" });
+  });
+
+  it("validates alert fields and saves changes only after backend confirmation", async () => {
+    const user = userEvent.setup();
+    let current = initialAlert;
+    const fetchMock = installFetch(async (input, init) => {
+      if (String(input) === "/api/v1/alerts/alert-1" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        current = { ...current, ...body, actions: current.actions };
+        return httpResponse({ data: { alert: current } });
+      }
+      return httpResponse(workspaceResponse([current]));
+    });
+    render(<AlertsWorkspace />);
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.clear(screen.getByRole("textbox", { name: "Alert name" }));
+    await user.click(screen.getByRole("button", { name: "Save alert" }));
+    expect(screen.getByRole("alert").textContent).toContain("Enter an alert name");
+    expect(screen.getByRole("textbox", { name: "Alert name" }).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("textbox", { name: "Alert name" }).getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
+
+    await user.type(screen.getByRole("textbox", { name: "Alert name" }), "Transit funding watch");
+    await user.click(screen.getByRole("button", { name: "Save alert" }));
+    expect(await screen.findByRole("heading", { name: "Transit funding watch" })).toBeDefined();
+    const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ name: "Transit funding watch", topic: "Public transit", keywords: ["funding"], sourceIds: ["source-a"], scheduleId: "daily" });
+  });
+
+  it("lets users remove a source filter no longer advertised by the backend", async () => {
+    const user = userEvent.setup();
+    let current = { ...initialAlert, sourceIds: ["retired-source"] };
+    const getWorkspace = () => {
+      const response = workspaceResponse([current]);
+      response.data.capabilities.sourceFilters = [{ id: "source-a", label: "Agency sources" }];
+      return response;
+    };
+    const fetchMock = installFetch(async (input, init) => {
+      if (String(input) === "/api/v1/alerts/alert-1" && init?.method === "PATCH") {
+        current = { ...current, ...JSON.parse(String(init.body)) };
+        return httpResponse({ data: { alert: current } });
+      }
+      return httpResponse(getWorkspace());
+    });
+    render(<AlertsWorkspace />);
+
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("checkbox", { name: "Unavailable source filter retired-source (remove)" }));
+    await user.click(screen.getByRole("button", { name: "Save alert" }));
+
+    const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({ sourceIds: [] });
+    expect(await screen.findByRole("heading", { name: "Transit watch" })).toBeDefined();
+  });
+
+  it("pauses, resumes, and deletes only after service confirmation and shows returned history", async () => {
+    const user = userEvent.setup();
+    let current = initialAlert;
+    const fetchMock = installFetch(async (input, init) => {
+      if (String(input) === "/api/v1/alerts/alert-1" && init?.method === "PATCH") {
+        const body = JSON.parse(String(init.body));
+        current = body.status === "paused"
+          ? { ...current, status: "paused", actions: { edit: true, pause: false, resume: true, delete: true } }
+          : { ...current, status: "active", actions: { edit: true, pause: true, resume: false, delete: true } };
+        return httpResponse({ data: { alert: current } });
+      }
+      if (String(input) === "/api/v1/alerts/alert-1" && init?.method === "DELETE") return httpResponse(null, 204);
+      return httpResponse(workspaceResponse([current]));
+    });
+    render(<AlertsWorkspace />);
+
+    const card = await screen.findByRole("article", { name: /Transit watch/ });
+    expect(within(card).getByText(/Next scheduled check reported by service \(local time\)/)).toBeDefined();
+    expect(screen.getByRole("region", { name: "Alert history" }).textContent).toContain("A matching report was received.");
+    await user.click(within(card).getByRole("button", { name: "Pause" }));
+    expect(await within(card).findByText("paused")).toBeDefined();
+    await user.click(within(card).getByRole("button", { name: "Resume" }));
+    expect(await within(card).findByText("active")).toBeDefined();
+    await user.click(within(card).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("dialog")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Delete alert" }));
+    await waitFor(() => expect(screen.queryByRole("article", { name: /Transit watch/ })).toBeNull());
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(2);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(true);
+  });
+
+  it("saves editable backend-provided notification preferences and leaves managed channels disabled", async () => {
+    const user = userEvent.setup();
+    let preferences = workspaceResponse().data.preferences;
+    const fetchMock = installFetch(async (input, init) => {
+      if (String(input) === "/api/v1/alerts/preferences" && init?.method === "PATCH") {
+        const payload = JSON.parse(String(init.body)) as { preferences: Array<{ id: string; enabled: boolean }> };
+        preferences = preferences.map((item) => ({ ...item, enabled: payload.preferences.find((candidate) => candidate.id === item.id)?.enabled ?? item.enabled }));
+        return httpResponse({ data: { preferences } });
+      }
+      return httpResponse({ ...workspaceResponse(), data: { ...workspaceResponse().data, preferences } });
+    });
+    render(<AlertsWorkspace />);
+
+    const email = await screen.findByRole("checkbox", { name: /Email notifications/ });
+    const inApp = screen.getByRole("checkbox", { name: /In-app notifications/ });
+    expect((inApp as HTMLInputElement).disabled).toBe(true);
+    await user.click(email);
+    await user.click(screen.getByRole("button", { name: "Save notification preferences" }));
+    expect((await screen.findByRole("status")).textContent).toContain("Notification preferences were saved by the service.");
+    const call = fetchMock.mock.calls.find(([input]) => input === "/api/v1/alerts/preferences");
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ preferences: [{ id: "email", enabled: false }, { id: "inApp", enabled: true }] });
+  });
+});

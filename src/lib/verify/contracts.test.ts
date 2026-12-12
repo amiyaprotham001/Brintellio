@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { parseVerificationHistory, parseVerificationTask, verificationTaskUrl } from "./contracts";
+
+describe("verification contracts", () => {
+  it("parses assessment, evidence, quality, and only linked HTTPS sources", () => {
+    const result = parseVerificationTask({ data: {
+      id: "verify-1",
+      claim: "A returned claim from the service.",
+      status: "completed_with_limitations",
+      result: {
+        assessment: "mixed",
+        summary: "Evidence is mixed and does not establish certainty.",
+        evidence: [
+          { kind: "supporting", statement: "A source supports part of the claim.", quality: "Primary source", sourceIds: ["source-1"] },
+          { kind: "conflicting", statement: "Another source disagrees.", sourceIds: ["missing", "source-1"] },
+          { kind: "insufficient", statement: "The time period is not covered." },
+        ],
+        sources: [
+          { id: "source-1", title: "Agency report", url: "https://agency.example/report", publishedAt: "2026-01-03T00:00:00Z", quality: "Primary", qualityMethod: "Original dataset" },
+          { id: "source-2", title: "Unsafe source", url: "javascript:alert(1)" },
+        ],
+        uncertainty: ["Coverage is incomplete."],
+        limitations: ["Only the returned sources were assessed."],
+      },
+    } });
+
+    expect(result?.assessment).toBe("mixed");
+    expect(result?.evidence.map(({ kind }) => kind)).toEqual(["supporting", "conflicting", "insufficient"]);
+    expect(result?.evidence[1].sourceIds).toEqual(["source-1"]);
+    expect(result?.unlinkedReferenceCount).toBe(1);
+    expect(result?.sources).toHaveLength(1);
+    expect(result?.sources[0].qualityMethod).toBe("Original dataset");
+    expect(result?.uncertainty).toEqual(["Coverage is incomplete."]);
+  });
+
+  it("does not invent an assessment when one is absent or unknown", () => {
+    const result = parseVerificationTask({ id: "verify-2", claim: "Returned claim", status: "completed", assessment: "certain" });
+    expect(result?.assessment).toBeNull();
+  });
+
+  it("rejects malformed task status and returns only valid history entries", () => {
+    expect(parseVerificationTask({ id: "verify-3", claim: "Claim", status: "true" })).toBeNull();
+    const history = parseVerificationHistory({ data: { items: [
+      { id: "verify-4", claim: "A historical claim", status: "completed", createdAt: "2026-04-02T10:00:00Z" },
+      { id: "bad", claim: "Invalid date", status: "completed", createdAt: "yesterday" },
+    ] }, page: { nextCursor: null } });
+    expect(history?.items).toHaveLength(1);
+    expect(verificationTaskUrl("id/with space")).toBe("/api/v1/verify/id%2Fwith%20space");
+  });
+});

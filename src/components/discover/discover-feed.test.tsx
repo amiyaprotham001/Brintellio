@@ -1,0 +1,213 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DiscoverFeed } from "./discover-feed";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+});
+
+const leadStory = {
+  id: "story-a",
+  title: "A reported story",
+  excerpt: "A short publisher-provided excerpt.",
+  sourceName: "Example Publisher",
+  sourceUrl: "https://publisher.example.test/about",
+  articleUrl: "https://publisher.example.test/story-a",
+  publishedAt: "2026-12-10T09:00:00.000Z",
+  retrievedAt: "2026-12-11T07:00:00.000Z",
+  savedItemId: null,
+};
+
+function feedResponse(data: unknown[], nextCursor: string | null = null, meta: Record<string, unknown> = {}) {
+  return { data, page: { nextCursor }, meta: { requestId: "test-request", ...meta } };
+}
+
+function httpResponse(body: unknown, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
+}
+
+function installFetch(implementation: (input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>) {
+  const fetchMock = vi.fn(implementation);
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("Discover feed", () => {
+  it("shows publisher and publication/retrieval dates separately and only renders backend-related coverage", async () => {
+    const user = userEvent.setup();
+    installFetch(async () => httpResponse(feedResponse([{
+      ...leadStory,
+      relatedStories: [{
+        id: "story-b",
+        title: "Related publisher coverage",
+        sourceName: "Another Publisher",
+        sourceUrl: "https://another.example.test",
+        articleUrl: "https://another.example.test/story-b",
+        publishedAt: null,
+      }],
+    }])));
+    render(<DiscoverFeed />);
+
+    const card = await screen.findByRole("article");
+    expect(within(card).getByRole("link", { name: "Example Publisher" }).getAttribute("href")).toBe("/app/sources?q=Example%20Publisher");
+    expect(within(card).getAllByRole("link", { name: "Visit source website" })[0].getAttribute("href")).toBe("https://publisher.example.test/about");
+    expect(within(card).getByRole("link", { name: "A reported story" }).getAttribute("href")).toBe("/app/articles/story-a");
+    expect(within(card).getByText("Dec 10, 2026, 9:00 AM UTC")).toBeDefined();
+    expect(within(card).getByText("Dec 11, 2026, 7:00 AM UTC")).toBeDefined();
+    await user.click(within(card).getByText(/Other stories grouped by Discover/));
+    expect(within(card).getByRole("link", { name: "Another Publisher" })).toBeDefined();
+    expect(within(card).getByText((_, element) => element?.tagName === "DD" && element.textContent === "not provided")).toBeDefined();
+    expect(within(card).getByText(/does not establish independent confirmation of the same claim/i)).toBeDefined();
+  });
+
+  it("applies search, topic, source, date, and sorting filters to the feed request", async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch(async () => httpResponse(feedResponse([])));
+    render(<DiscoverFeed />);
+    await screen.findByText("No stories found");
+
+    await user.type(screen.getByLabelText("Search stories"), "water policy");
+    await user.type(screen.getByLabelText("Topic"), "climate");
+    await user.type(screen.getByLabelText("Source"), "Journal");
+    await user.type(screen.getByLabelText("From"), "2026-12-01");
+    await user.type(screen.getByLabelText("To"), "2026-12-11");
+    await user.selectOptions(screen.getByLabelText("Sort stories"), "relevance");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    const requestedUrl = String(fetchMock.mock.calls[1][0]);
+    const params = new URL(requestedUrl, "https://brintellio.example.test").searchParams;
+    expect(params.get("q")).toBe("water policy");
+    expect(params.get("topic")).toBe("climate");
+    expect(params.get("source")).toBe("Journal");
+    expect(params.get("from")).toBe("2026-12-01");
+    expect(params.get("to")).toBe("2026-12-11");
+    expect(params.get("sort")).toBe("relevance");
+  });
+
+  it("rejects reversed date ranges without issuing another request", async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch(async () => httpResponse(feedResponse([])));
+    render(<DiscoverFeed />);
+    await screen.findByText("No stories found");
+
+    await user.type(screen.getByLabelText("From"), "2026-12-12");
+    await user.type(screen.getByLabelText("To"), "2026-12-01");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+
+    expect(screen.getByRole("alert").textContent).toContain("Start date must be on or before the end date");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops malformed deep-link dates before loading and associates the error with date fields", async () => {
+    window.history.replaceState(null, "", "/?from=2026-02-31&to=2026-02-01");
+    const fetchMock = installFetch(async () => httpResponse(feedResponse([])));
+    render(<DiscoverFeed />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Enter a valid start date.");
+    const from = screen.getByLabelText("From");
+    expect(from.getAttribute("aria-invalid")).toBe("true");
+    expect(from.getAttribute("aria-describedby")).toBe("discover-date-error");
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const requested = new URL(String(fetchMock.mock.calls.at(-1)?.[0]), "https://brintellio.example.test");
+    expect(requested.searchParams.has("from")).toBe(false);
+    expect(requested.searchParams.has("to")).toBe(false);
+  });
+
+  it("supports cursor pagination and only exposes relevance tuning when returned by the feed", async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch(async (input) => {
+      const url = new URL(String(input), "https://brintellio.example.test");
+      if (url.searchParams.has("cursor")) return httpResponse(feedResponse([{ ...leadStory, id: "story-next", title: "Next page story" }]));
+      return httpResponse(feedResponse([leadStory], "cursor-next", { relevanceControl: { min: 10, max: 90, value: 50 } }));
+    });
+    render(<DiscoverFeed />);
+
+    expect(await screen.findByLabelText("Minimum relevance")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Load more stories" }));
+    expect(await screen.findByRole("heading", { name: "Next page story" })).toBeDefined();
+    expect(new URLSearchParams(window.location.search).get("page")).toBe("2");
+    expect(String(fetchMock.mock.calls[2][0])).toContain("cursor=cursor-next");
+  });
+
+  it("persists save and unsave only after successful server responses", async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch(async (input, init) => {
+      if (String(input).includes("/api/v1/discover")) return httpResponse(feedResponse([leadStory]));
+      if (init?.method === "POST") return httpResponse({ data: { id: "saved-1" } }, 201);
+      return httpResponse(null, 204);
+    });
+    render(<DiscoverFeed />);
+
+    await user.click(await screen.findByRole("button", { name: "Save A reported story" }));
+    expect(await screen.findByRole("button", { name: "Remove A reported story from saved items" })).toBeDefined();
+    expect(fetchMock.mock.calls[1][1]?.body).toBe(JSON.stringify({ resourceType: "article", resourceId: "story-a" }));
+    await user.click(screen.getByRole("button", { name: "Remove A reported story from saved items" }));
+    const removeDialog = screen.getByRole("dialog", { name: "Remove saved story?" });
+    await user.click(within(removeDialog).getByRole("button", { name: "Remove saved story" }));
+    await waitFor(() => expect(fetchMock.mock.calls[2][1]?.method).toBe("DELETE"));
+    expect(String(fetchMock.mock.calls[2][0])).toBe("/api/v1/library/saved-items/saved-1");
+    expect(await screen.findByRole("button", { name: "Save A reported story" })).toBeDefined();
+  });
+
+  it("guards same-tick repeated save actions from creating duplicate requests", async () => {
+    let resolveSave!: (value: unknown) => void;
+    const saveResponse = new Promise<unknown>((resolve) => { resolveSave = resolve; });
+    const fetchMock = installFetch(async (input, init) => {
+      if (String(input).includes("/api/v1/discover")) return httpResponse(feedResponse([leadStory]));
+      if (init?.method === "POST") return saveResponse;
+      return httpResponse(null, 204);
+    });
+    render(<DiscoverFeed />);
+    const save = await screen.findByRole("button", { name: "Save A reported story" });
+
+    act(() => {
+      save.click();
+      save.click();
+    });
+
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    resolveSave(httpResponse({ data: { id: "saved-1" } }, 201));
+    expect(await screen.findByRole("button", { name: "Remove A reported story from saved items" })).toBeDefined();
+  });
+
+  it("preserves loaded stories and retries a failed next page without skipping a cursor", async () => {
+    const user = userEvent.setup();
+    let failNextPage = true;
+    const fetchMock = installFetch(async (input) => {
+      const url = new URL(String(input), "https://brintellio.example.test");
+      if (url.searchParams.has("cursor")) {
+        if (failNextPage) {
+          failNextPage = false;
+          return httpResponse({}, 500);
+        }
+        return httpResponse(feedResponse([{ ...leadStory, id: "story-next", title: "Next page story" }]));
+      }
+      return httpResponse(feedResponse([leadStory], "cursor-next"));
+    });
+    render(<DiscoverFeed />);
+
+    expect(await screen.findByRole("heading", { name: "A reported story" })).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Load more stories" }));
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.getByRole("heading", { name: "A reported story" })).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Retry loading stories" }));
+    expect(await screen.findByRole("heading", { name: "Next page story" })).toBeDefined();
+    expect(new URL(String(fetchMock.mock.calls[4][0]), "https://brintellio.example.test").searchParams.get("cursor")).toBe("cursor-next");
+  });
+
+  it("shows unavailable, empty, loading, and retry states without substituting stories", async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch(async () => httpResponse({ error: { message: "not implemented" } }, 404));
+    render(<DiscoverFeed />);
+
+    expect(screen.getByRole("status").textContent).toContain("Loading Discover stories");
+    expect((await screen.findByRole("alert")).textContent).toContain("Discover is not connected yet");
+    expect(screen.queryByRole("article")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+});
