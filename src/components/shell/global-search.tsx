@@ -41,18 +41,17 @@ export function GlobalSearchShortcutButton({
     <Button
       type="button"
       variant={variant}
-      aria-label={label}
       aria-haspopup="dialog"
       aria-keyshortcuts="Control+K Meta+K"
       onClick={() => window.dispatchEvent(new Event(openGlobalSearchEvent))}
       className={cn(
-        "h-control-lg",
-        compactOnMobile && "w-control-lg justify-center px-0 text-muted-foreground sm:w-44 sm:justify-start sm:px-3 lg:w-56",
+        compactOnMobile ? "!h-[44px]" : "h-control-lg",
+        compactOnMobile && "!w-[44px] justify-center px-0 text-muted-foreground sm:!w-[176px] sm:justify-start sm:px-3 lg:!w-[224px]",
         className,
       )}
     >
       <Search aria-hidden="true" />
-      <span className={cn(compactOnMobile && "hidden sm:inline")}>{label}</span>
+      <span className={cn(compactOnMobile && "sr-only sm:not-sr-only")}>{label}</span>
       {showHint && <kbd className="ml-auto hidden rounded border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground xl:inline">Ctrl+K / Cmd+K</kbd>}
     </Button>
   );

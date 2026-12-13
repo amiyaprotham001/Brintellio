@@ -182,6 +182,46 @@ describe("Discover feed", () => {
     expect(await screen.findByRole("button", { name: "Save A reported story" })).toBeDefined();
   });
 
+  it("keeps saved state on failed save and removal, then lets the user retry", async () => {
+    const user = userEvent.setup();
+    let saveAttempts = 0;
+    let removeAttempts = 0;
+    const fetchMock = installFetch(async (input, init) => {
+      if (String(input).includes("/api/v1/discover")) return httpResponse(feedResponse([leadStory]));
+      if (init?.method === "POST") {
+        saveAttempts += 1;
+        return saveAttempts === 1 ? httpResponse({}, 503) : httpResponse({ data: { id: "saved-1" } }, 201);
+      }
+      if (init?.method === "DELETE") {
+        removeAttempts += 1;
+        return removeAttempts === 1 ? httpResponse({}, 503) : httpResponse(null, 204);
+      }
+      return httpResponse({}, 404);
+    });
+    render(<DiscoverFeed />);
+
+    await user.click(await screen.findByRole("button", { name: "Save A reported story" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("This story could not be saved");
+    expect(screen.getByRole("button", { name: "Save A reported story" })).toBeDefined();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Save A reported story" }));
+    await screen.findByRole("button", { name: "Remove A reported story from saved items" });
+    await user.click(screen.getByRole("button", { name: "Remove A reported story from saved items" }));
+    const removeDialog = screen.getByRole("dialog", { name: "Remove saved story?" });
+    await user.click(within(removeDialog).getByRole("button", { name: "Remove saved story" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("This story could not be removed from saved items");
+    expect(screen.getByRole("button", { name: "Remove A reported story from saved items" })).toBeDefined();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1);
+
+    await user.click(screen.getByRole("button", { name: "Remove A reported story from saved items" }));
+    const retryDialog = screen.getByRole("dialog", { name: "Remove saved story?" });
+    await user.click(within(retryDialog).getByRole("button", { name: "Remove saved story" }));
+    expect(await screen.findByRole("button", { name: "Save A reported story" })).toBeDefined();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(2);
+  });
+
   it("guards same-tick repeated save actions from creating duplicate requests", async () => {
     let resolveSave!: (value: unknown) => void;
     const saveResponse = new Promise<unknown>((resolve) => { resolveSave = resolve; });

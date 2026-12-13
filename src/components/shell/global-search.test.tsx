@@ -43,7 +43,7 @@ describe("global workspace search", () => {
   it("supports Command+K and restores focus to the launcher after Escape", async () => {
     const user = userEvent.setup();
     render(<GlobalSearch />);
-    const launcher = screen.getByRole("button", { name: "Search workspace" });
+    const launcher = screen.getByRole("button", { name: /^Search workspace/ });
 
     await user.click(launcher);
     expect(await screen.findByRole("dialog")).toBeDefined();
@@ -60,7 +60,7 @@ describe("global workspace search", () => {
     fetchMock.mockImplementation(() => new Promise((resolve) => { resolveFetch = resolve; }));
     render(<GlobalSearch />);
 
-    await user.click(screen.getByRole("button", { name: "Search workspace" }));
+    await user.click(screen.getByRole("button", { name: /^Search workspace/ }));
     const input = await screen.findByRole("textbox", { name: "Search workspace resources" });
     await user.type(input, "astronomy");
     await user.keyboard("{Enter}");
@@ -78,7 +78,7 @@ describe("global workspace search", () => {
     ], page: { nextCursor: null } }) });
     render(<GlobalSearch />);
 
-    await user.click(screen.getByRole("button", { name: "Search workspace" }));
+    await user.click(screen.getByRole("button", { name: /^Search workspace/ }));
     await user.type(await screen.findByRole("textbox", { name: "Search workspace resources" }), "climate");
     await user.keyboard("{Enter}");
 
@@ -89,7 +89,7 @@ describe("global workspace search", () => {
     await user.click(result);
     document.removeEventListener("click", preventNavigation, true);
     expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search workspace" })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Search workspace/ })));
   });
 
   it("opens the selected research task from search results", async () => {
@@ -99,7 +99,7 @@ describe("global workspace search", () => {
     ], page: { nextCursor: null } }) });
     render(<GlobalSearch />);
 
-    await user.click(screen.getByRole("button", { name: "Search workspace" }));
+    await user.click(screen.getByRole("button", { name: /^Search workspace/ }));
     await user.type(await screen.findByRole("textbox", { name: "Search workspace resources" }), "research");
     await user.keyboard("{Enter}");
 
@@ -119,7 +119,7 @@ describe("global workspace search", () => {
       return { ok: true, json: async () => ({ data: [{ id: "doc-1", type: "document", title: "First result" }], page: { nextCursor: "next-page" } }) };
     });
     render(<GlobalSearch />);
-    await user.click(screen.getByRole("button", { name: "Search workspace" }));
+    await user.click(screen.getByRole("button", { name: /^Search workspace/ }));
     await user.type(await screen.findByRole("textbox", { name: "Search workspace resources" }), "planning");
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("link", { name: "First result" })).toBeDefined();

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
 import { AudioPlayer, AudioProvider } from "@/components/audio";
 import { ApplicationShell, type ShellAccountProfile } from "@/components/shell/application-shell";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -30,8 +31,10 @@ export default async function ProductLayout({ children }: { children: ReactNode 
   if (!authenticated) redirect("/login?next=%2Fapp");
 
   return (
-    <AudioProvider>
-      <ApplicationShell player={<AudioPlayer />} userEmail={userEmail} accountProfile={accountProfile}>{children}</ApplicationShell>
-    </AudioProvider>
+    <TooltipProvider delayDuration={300} skipDelayDuration={200}>
+      <AudioProvider>
+        <ApplicationShell player={<AudioPlayer />} userEmail={userEmail} accountProfile={accountProfile}>{children}</ApplicationShell>
+      </AudioProvider>
+    </TooltipProvider>
   );
 }

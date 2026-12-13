@@ -201,7 +201,7 @@ export function ArticleReader({ articleId }: { articleId: string }) {
       <div className="mb-5"><HistoryBackButton /></div>
 
       {status === "loading" && <p role="status" className="rounded-md border border-border px-4 py-9 text-center text-ui leading-relaxed text-muted-foreground">Loading article...</p>}
-      {status === "error" && <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-8 text-center"><p className="text-body">{error}</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((key) => key + 1)}><RefreshCw aria-hidden="true" /> Try again</Button></div>}
+      {status === "error" && <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-8 text-center"><h1 className="font-editorial text-xl">Article could not be loaded</h1><p className="text-body mt-2">{error}</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((key) => key + 1)}><RefreshCw aria-hidden="true" /> Try again</Button></div>}
 
       {status === "ready" && article && <>
         <article className="reading-column mx-auto">

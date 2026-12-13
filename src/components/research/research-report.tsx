@@ -42,7 +42,7 @@ function SourceCitations({
         <a
           key={source.id}
           href={`#${reportAnchorId(reportId, `source-${source.id}`)}`}
-          className="break-words underline decoration-border underline-offset-2 hover:text-primary"
+          className="min-w-0 max-w-full break-words underline decoration-border underline-offset-2 hover:text-primary [overflow-wrap:anywhere]"
         >
           [{number}] {source.title} (source details)
         </a>
@@ -375,7 +375,7 @@ export function ResearchReportView({
                       href={source.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="type-citation mt-1 inline-block break-words font-medium leading-relaxed underline decoration-border underline-offset-4 hover:text-primary"
+                      className="type-citation mt-1 block max-w-full break-words font-medium leading-relaxed underline decoration-border underline-offset-4 hover:text-primary [overflow-wrap:anywhere]"
                     >
                       {source.title}
                     </a>

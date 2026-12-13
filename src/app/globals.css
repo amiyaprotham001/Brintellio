@@ -221,18 +221,22 @@
 
   .type-display {
     @apply font-editorial text-display;
+    overflow-wrap: anywhere;
   }
 
   .type-title {
     @apply font-editorial text-title;
+    overflow-wrap: anywhere;
   }
 
   .type-heading {
     @apply font-editorial text-heading;
+    overflow-wrap: anywhere;
   }
 
   .type-subheading {
     @apply font-sans text-subheading;
+    overflow-wrap: anywhere;
   }
 
   .type-reading {
@@ -247,18 +251,22 @@
 
   .type-body {
     @apply font-sans text-body;
+    overflow-wrap: anywhere;
   }
 
   .type-ui {
     @apply font-sans text-ui;
+    overflow-wrap: anywhere;
   }
 
   .type-caption {
     @apply font-sans text-caption text-muted-foreground;
+    overflow-wrap: anywhere;
   }
 
   .type-metadata {
     @apply font-sans text-metadata text-muted-foreground;
+    overflow-wrap: anywhere;
   }
 
   .type-citation {
@@ -268,6 +276,7 @@
 
   .type-table {
     @apply font-sans text-table;
+    overflow-wrap: anywhere;
   }
 }
 
@@ -461,5 +470,11 @@ details[open] > :not(summary) {
   :focus-visible {
     outline: 2px solid Highlight !important;
     outline-offset: 2px;
+  }
+}
+
+@media (max-width: 1023px) {
+  :is(input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea) {
+    font-size: 16px;
   }
 }

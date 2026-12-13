@@ -3,7 +3,10 @@ import Link from "next/link";
 
 export default function AuthLayout({ children }: { children: ReactNode }) {
   return (
-    <main id="main-content" className="min-h-screen bg-background">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-background">
+      <a href="#auth-content" className="sr-only fixed left-4 top-4 z-[100] rounded-md bg-background px-4 py-2 text-sm font-medium shadow-popover focus:not-sr-only">
+        Skip to sign in form
+      </a>
       <div className="grid min-h-screen lg:grid-cols-[0.88fr_1.12fr]">
         <aside className="relative hidden overflow-hidden bg-primary text-primary-foreground lg:flex lg:flex-col lg:justify-between lg:px-12 lg:py-10 xl:px-20 xl:py-14">
           <div aria-hidden="true" className="absolute -right-36 top-1/4 size-[34rem] rounded-full border border-primary-foreground/15" />
@@ -28,7 +31,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
             <span aria-hidden="true" className="flex size-8 items-center justify-center rounded-md bg-primary font-editorial text-lg text-primary-foreground">B</span>
             Brintellio
           </Link>
-          <div className="flex flex-1 items-center justify-center py-10 sm:py-14">
+          <div id="auth-content" tabIndex={-1} className="flex flex-1 items-center justify-center py-10 sm:py-14">
             <div className="w-full max-w-md">{children}</div>
           </div>
           <p className="text-center text-xs leading-5 text-muted-foreground">Legal pages are drafts, not effective terms or a privacy policy. See the <Link className="underline underline-offset-4 hover:text-foreground" href="/terms">terms outline</Link> and <Link className="underline underline-offset-4 hover:text-foreground" href="/privacy">privacy outline</Link>.</p>

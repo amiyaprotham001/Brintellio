@@ -13,7 +13,7 @@ export function NotificationCenter() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" aria-label="Notifications">
+        <Button type="button" variant="ghost" size="icon" aria-label="Notifications" className="!h-[44px] !w-[44px]">
           <Bell aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>

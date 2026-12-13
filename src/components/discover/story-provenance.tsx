@@ -8,7 +8,7 @@ export function sourceDirectoryHref(name: string, sourceId?: string | null) {
 
 export function StorySourceLink({ name, sourceId }: { name: string | null; sourceId?: string | null }) {
   if (!name) return <>Source not provided</>;
-  return <Link href={sourceDirectoryHref(name, sourceId)} className="underline decoration-border underline-offset-2 hover:decoration-foreground">{name}</Link>;
+  return <Link href={sourceDirectoryHref(name, sourceId)} className="min-w-0 max-w-full break-words underline decoration-border underline-offset-2 hover:decoration-foreground [overflow-wrap:anywhere]">{name}</Link>;
 }
 
 export function StoryDates({ publishedAt, retrievedAt }: { publishedAt: string | null; retrievedAt?: string | null }) {
@@ -37,7 +37,7 @@ export function RelatedStoryGroup({ stories }: { stories: RelatedStory[] }) {
         <ul className="mt-2 divide-y divide-border pl-3" aria-label="Other stories grouped by Discover">
           {stories.map((story) => (
             <li key={story.id} className="py-3 first:pt-1 last:pb-1">
-              <p className="text-sm leading-snug"><Link href={`/app/articles/${encodeURIComponent(story.id)}`} className="font-medium text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground">{story.title}</Link></p>
+              <p className="text-sm leading-snug"><Link href={`/app/articles/${encodeURIComponent(story.id)}`} className="min-w-0 max-w-full break-words font-medium text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground [overflow-wrap:anywhere]">{story.title}</Link></p>
               <p className="mt-1 text-sm text-muted-foreground"><StorySourceLink name={story.sourceName} sourceId={story.sourceId} /></p>
               <div className="mt-1 text-sm text-muted-foreground"><StoryDates publishedAt={story.publishedAt} retrievedAt={story.retrievedAt} /></div>
               <p className="mt-1 text-sm text-muted-foreground">Freshness: {story.freshnessLabel ?? "not provided"}</p>

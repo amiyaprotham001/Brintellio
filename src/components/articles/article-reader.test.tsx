@@ -70,10 +70,10 @@ describe("article reader", () => {
     vi.spyOn(content, "getBoundingClientRect").mockImplementation(() => ({ top: contentTop } as DOMRect));
     const readingProgress = screen.getByRole("progressbar", { name: "Reading progress" }) as HTMLProgressElement;
     fireEvent.scroll(window);
-    expect(readingProgress.value).toBe(50);
+    await waitFor(() => expect(readingProgress.value).toBe(50));
     contentTop = window.innerHeight - 1000;
     fireEvent.scroll(window);
-    expect(readingProgress.value).toBe(100);
+    await waitFor(() => expect(readingProgress.value).toBe(100));
 
     const summary = screen.getByRole("region", { name: "Summary" });
     expect(within(summary).getByRole("heading", { name: /AI-generated summary/ })).toBeDefined();

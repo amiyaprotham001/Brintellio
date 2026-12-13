@@ -34,6 +34,8 @@ const config: Config = {
       },
       width: {
         control: "var(--control-height)",
+        "control-sm": "var(--control-height-sm)",
+        "control-lg": "var(--control-height-lg)",
         content: "var(--content-width)",
         reading: "var(--reading-width)",
       },

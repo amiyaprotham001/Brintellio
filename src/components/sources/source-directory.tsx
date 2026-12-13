@@ -74,12 +74,12 @@ function errorMessage(error: unknown) {
 function SourceRecentItem({ story, sourceName, sourceId }: { story: DiscoverStory; sourceName: string; sourceId: string }) {
   return (
     <li className="py-2 first:pt-0 last:pb-0">
-      <p className="text-sm leading-snug"><Link href={`/app/articles/${encodeURIComponent(story.id)}`} className="underline decoration-border underline-offset-4">{story.title}</Link></p>
+      <p className="min-w-0 max-w-full break-words text-sm leading-snug [overflow-wrap:anywhere]"><Link href={`/app/articles/${encodeURIComponent(story.id)}`} className="min-w-0 max-w-full break-words underline decoration-border underline-offset-4 [overflow-wrap:anywhere]">{story.title}</Link></p>
       <p className="mt-1 text-sm text-muted-foreground">Source: <StorySourceLink name={story.sourceName ?? sourceName} sourceId={story.sourceId ?? sourceId} /></p>
       <div className="mt-1 text-muted-foreground"><StoryDates publishedAt={story.publishedAt} retrievedAt={story.retrievedAt} /></div>
       <p className="mt-1 text-sm text-muted-foreground">Freshness: {story.freshnessLabel ?? "not provided"}</p>
-      {story.sourceUrl ? <a href={story.sourceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm underline decoration-border underline-offset-2">Visit source website</a> : <p className="mt-1 text-sm text-muted-foreground">Source website URL not provided</p>}
-      {story.articleUrl ? <a href={story.articleUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-sm underline decoration-border underline-offset-2">Read original</a> : <p className="mt-1 text-sm text-muted-foreground">Original story URL not provided</p>}
+      {story.sourceUrl ? <a href={story.sourceUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block max-w-full break-words text-sm underline decoration-border underline-offset-2 [overflow-wrap:anywhere]">Visit source website</a> : <p className="mt-1 text-sm text-muted-foreground">Source website URL not provided</p>}
+      {story.articleUrl ? <a href={story.articleUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block max-w-full break-words text-sm underline decoration-border underline-offset-2 [overflow-wrap:anywhere]">Read original</a> : <p className="mt-1 text-sm text-muted-foreground">Original story URL not provided</p>}
       {story.topicId && story.topicName && <Link href={`/app/topics/${encodeURIComponent(story.topicId)}`} className="mt-1 inline-block text-sm underline decoration-border underline-offset-2">Topic: {story.topicName}</Link>}
     </li>
   );

@@ -97,7 +97,7 @@ function getFeedError(error: unknown) {
 }
 
 function StoryCard({ story, onSave, saving }: { story: DiscoverStory; onSave: (story: DiscoverStory) => void; saving: boolean }) {
-  const title = <Link href={`/app/articles/${encodeURIComponent(story.id)}`} className="rounded-sm underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{story.title}</Link>;
+  const title = <Link href={`/app/articles/${encodeURIComponent(story.id)}`} className="min-w-0 max-w-full break-words rounded-sm underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [overflow-wrap:anywhere]">{story.title}</Link>;
   const saveButton = <Button type="button" variant="outline" size="sm" aria-label={saving ? `${story.savedItemId ? "Removing" : "Saving"} ${story.title}` : story.savedItemId ? `Remove ${story.title} from saved items` : `Save ${story.title}`} onClick={story.savedItemId ? undefined : () => onSave(story)} disabled={saving}>
     {saving ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Bookmark aria-hidden="true" className={story.savedItemId ? "fill-current" : undefined} />}
     {saving ? "Saving..." : story.savedItemId ? "Saved" : "Save"}
@@ -107,7 +107,7 @@ function StoryCard({ story, onSave, saving }: { story: DiscoverStory; onSave: (s
     <article className="rounded-lg border border-border bg-card px-4 py-4 text-card-foreground sm:px-5 sm:py-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-muted-foreground">{story.sourceName ? <Link href={sourceDirectoryHref(story.sourceName, story.sourceId)} className="underline decoration-border underline-offset-2 hover:decoration-foreground">{story.sourceName}</Link> : "Source not provided"}</p>
+           <p className="min-w-0 break-words text-sm font-medium text-muted-foreground [overflow-wrap:anywhere]">{story.sourceName ? <Link href={sourceDirectoryHref(story.sourceName, story.sourceId)} className="min-w-0 max-w-full break-words underline decoration-border underline-offset-2 hover:decoration-foreground [overflow-wrap:anywhere]">{story.sourceName}</Link> : "Source not provided"}</p>
           <h2 className="mt-2 font-editorial text-xl leading-snug tracking-tight sm:text-2xl">{title}</h2>
           <div className="mt-2 text-muted-foreground"><StoryDates publishedAt={story.publishedAt} retrievedAt={story.retrievedAt} /></div>
           {story.sourceUrl ? <a href={story.sourceUrl} target="_blank" rel="noreferrer" className="mt-2 inline-block text-sm underline decoration-border underline-offset-2">Visit source website</a> : <p className="mt-2 text-sm text-muted-foreground">Source website URL not provided</p>}
@@ -117,7 +117,7 @@ function StoryCard({ story, onSave, saving }: { story: DiscoverStory; onSave: (s
         </div>
         {story.savedItemId ? <ConfirmationDialog trigger={saveButton} title="Remove saved story?" description="This removes the story from your private library. The source article is not deleted." confirmLabel="Remove saved story" onConfirm={() => onSave(story)} /> : saveButton}
       </div>
-      {story.excerpt && <p className="mt-3 max-w-reading text-sm leading-relaxed text-muted-foreground">{story.excerpt}</p>}
+       {story.excerpt && <p className="mt-3 max-w-reading break-words text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{story.excerpt}</p>}
       <RelatedStoryGroup stories={story.relatedStories} />
     </article>
   );
@@ -288,15 +288,16 @@ export function DiscoverFeed() {
       }
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : "request";
+      const action = story.savedItemId ? "removed from saved items" : "saved";
       setSaveErrors((current) => ({
         ...current,
         [story.id]: reason === "unavailable"
-          ? "Saving stories is not connected yet. No changes were made."
+          ? "Updating saved stories is not connected yet. No changes were made."
           : reason === "session"
             ? "Your session could not be verified. Sign in again to save stories."
             : reason === "response"
               ? "The save service returned an unreadable response. No changes were made."
-              : "This story could not be saved. No changes were made.",
+              : `This story could not be ${action}. No changes were made.`,
       }));
     } finally {
       setSavingIds((current) => {

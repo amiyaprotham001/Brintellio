@@ -143,12 +143,12 @@ describe("authenticated application shell", () => {
 
     const header = screen.getByRole("banner");
     expect(within(header).getByRole("navigation", { name: "Breadcrumb" })).toBeDefined();
-    expect(within(header).getByRole("button", { name: "Search workspace" })).toBeDefined();
-    expect(within(header).getByRole("button", { name: "Search workspace" }).getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
+    expect(within(header).getByRole("button", { name: /^Search workspace/ })).toBeDefined();
+    expect(within(header).getByRole("button", { name: /^Search workspace/ }).getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
     expect(within(header).getByRole("button", { name: "Notifications" })).toBeDefined();
     expect(within(header).getByRole("button", { name: "Account menu" })).toBeDefined();
     expect(within(header).getByRole("button", { name: "Choose theme" })).toBeDefined();
-    expect(within(header).getByRole("button", { name: "Search workspace" }).className).toContain("h-control-lg");
+    expect(within(header).getByRole("button", { name: /^Search workspace/ }).className).toContain("!h-[44px]");
     expect(header.className).toContain("h-[var(--header-height)]");
     expect(header.className).toContain("sm:px-6");
     expect(screen.getByRole("main").className).toContain("overflow-x-hidden");

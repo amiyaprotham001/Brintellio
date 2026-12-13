@@ -51,7 +51,7 @@ function Brand({ collapsed = false, onNavigate }: { collapsed?: boolean; onNavig
     <Link
       href="/app"
       onClick={onNavigate}
-      aria-label="Brintellio overview"
+      aria-label={collapsed ? "Brintellio overview" : undefined}
       className={cn("flex min-h-[var(--control-height-lg)] min-w-0 items-center gap-3 rounded-md", collapsed && "justify-center")}
     >
       <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-md bg-primary font-editorial text-xl font-semibold text-primary-foreground">
@@ -156,7 +156,7 @@ function ThemeMenu() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" aria-label="Choose theme">
+        <Button type="button" variant="ghost" size="icon" aria-label="Choose theme" className="!h-[44px] !w-[44px]">
           <Sun aria-hidden="true" className="dark:hidden" />
           <Moon aria-hidden="true" className="hidden dark:block" />
         </Button>
@@ -186,7 +186,7 @@ function AccountMenu({ userEmail, accountProfile }: { userEmail: string | null; 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" aria-label="Account menu" className="rounded-full border border-border bg-card">
+        <Button type="button" variant="ghost" size="icon" aria-label="Account menu" className="!h-[44px] !w-[44px] rounded-full border border-border bg-card">
           <UserRound aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
@@ -237,15 +237,15 @@ function Breadcrumbs() {
     ?? (/^[\da-f-]{12,}$/i.test(decodedLastSegment) ? "Details" : decodedLastSegment.replace(/[-_]/g, " "));
 
   return (
-    <nav aria-label="Breadcrumb" className="min-w-0">
-      <ol className="flex min-w-0 items-center gap-2 overflow-hidden text-sm">
+    <nav aria-label="Breadcrumb" className="min-w-0 flex-1 overflow-hidden">
+      <ol className="flex w-full min-w-0 items-center gap-2 overflow-hidden text-sm">
         <li className="hidden text-muted-foreground sm:block">Brintellio</li>
         <li aria-hidden="true" className="hidden text-muted-foreground/60 sm:block"><ChevronRight className="size-3.5" /></li>
-        <li className="shrink-0">{isOverview ? <span aria-current="page" className="font-medium">Overview</span> : <Link href="/app" className="rounded-sm text-muted-foreground hover:text-foreground">Overview</Link>}</li>
+        <li className="shrink-0">{isOverview ? <span aria-current="page" className="font-medium">Overview</span> : <Link href="/app" className="inline-flex min-h-6 items-center rounded-sm text-muted-foreground hover:text-foreground">Overview</Link>}</li>
         {currentItem && currentItem.href !== "/app" && <>
           <li aria-hidden="true" className="shrink-0 text-muted-foreground/60"><ChevronRight className="size-3.5" /></li>
-          <li className={cn("min-w-0 truncate", currentIsNested ? "shrink-0" : "font-medium")}>
-            {currentIsNested && currentItem.href ? <Link href={currentItem.href} className="text-muted-foreground hover:text-foreground">{currentItem.label}</Link> : <span aria-current="page">{currentItem.label}</span>}
+          <li className={cn("min-w-0 truncate", !currentIsNested && "font-medium")}>
+            {currentIsNested && currentItem.href ? <Link href={currentItem.href} className="inline-flex min-h-6 min-w-0 max-w-full items-center truncate text-muted-foreground hover:text-foreground">{currentItem.label}</Link> : <span aria-current="page">{currentItem.label}</span>}
           </li>
         </>}
         {currentIsNested && <>
@@ -269,13 +269,13 @@ export function ApplicationShell({ children, player, userEmail = null, accountPr
   return (
     <ShellAccountProfileContext.Provider value={currentAccountProfile}><ShellAccountProfileSetterContext.Provider value={setCurrentAccountProfile}><div className="flex min-h-dvh bg-background text-foreground lg:h-dvh lg:overflow-hidden">
       <a href="#main-content" className="sr-only fixed left-4 top-4 z-[100] rounded-md bg-background px-4 py-2 text-sm font-medium shadow-popover focus:not-sr-only">Skip to content</a>
-      <aside className={cn("hidden h-full min-h-0 shrink-0 border-r border-border bg-card transition-[width] duration-normal ease-brand motion-reduce:transition-none lg:block", collapsed ? "w-[var(--sidebar-collapsed-width)]" : "w-[var(--sidebar-width)]")}>
+      <aside aria-label="Application sidebar" className={cn("hidden h-full min-h-0 shrink-0 border-r border-border bg-card transition-[width] duration-normal ease-brand motion-reduce:transition-none lg:block", collapsed ? "w-[var(--sidebar-collapsed-width)]" : "w-[var(--sidebar-width)]")}>
         <Sidebar collapsed={collapsed} />
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-[var(--header-height)] shrink-0 items-center gap-1 border-b border-border bg-background px-4 sm:gap-2 sm:px-6 lg:static lg:px-8">
+        <header className="sticky top-0 z-30 flex h-[var(--header-height)] shrink-0 items-center gap-1 border-b border-border bg-background px-2 sm:gap-2 sm:px-6 lg:static lg:px-8">
           <Dialog open={mobileOpen} onOpenChange={setMobileOpen}>
-            <DialogTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label="Open navigation" className="-ml-2 lg:hidden"><Menu aria-hidden="true" /></Button></DialogTrigger>
+            <DialogTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label="Open navigation" className="-ml-2 !h-[44px] !w-[44px] shrink-0 lg:hidden"><Menu aria-hidden="true" /></Button></DialogTrigger>
             <DialogContent data-motion="drawer" data-side="left" className="left-0 top-0 h-dvh max-h-none w-[min(20rem,calc(100%-2rem))] max-w-none translate-x-0 translate-y-0 gap-0 rounded-none border-y-0 border-l-0 bg-card p-0">
               <DialogTitle className="sr-only">Main navigation</DialogTitle>
               <DialogDescription className="sr-only">Navigate your Brintellio space.</DialogDescription>
@@ -287,7 +287,7 @@ export function ApplicationShell({ children, player, userEmail = null, accountPr
           </Button>
           <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-border lg:block" />
           <Breadcrumbs />
-          <div className="ml-auto flex shrink-0 items-center gap-0 sm:gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-2">
             <GlobalSearch />
             <NotificationCenter />
             <ThemeMenu />

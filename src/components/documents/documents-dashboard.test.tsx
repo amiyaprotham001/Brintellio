@@ -74,6 +74,7 @@ class MockUploadXhr {
     this.status = status;
     this.listeners.get("load")?.(new Event("load"));
   }
+  fail() { this.listeners.get("error")?.(new Event("error")); }
 }
 
 describe("documents dashboard", () => {
@@ -153,6 +154,53 @@ describe("documents dashboard", () => {
     expect(await screen.findAllByText("Queued")).toHaveLength(2);
     expect(screen.queryByText(/Service-reported processing progress/)).toBeNull();
     expect(fetchMock.mock.calls.some(([input, init]) => String(input) === "/api/v1/documents/doc-1/complete-upload" && init?.method === "POST")).toBe(true);
+  });
+
+  it("keeps the document unprocessed after a transfer failure and supports retry", async () => {
+    const user = userEvent.setup();
+    vi.stubEnv("NEXT_PUBLIC_UPLOAD_ORIGINS", "https://storage.example");
+    vi.stubGlobal("XMLHttpRequest", MockUploadXhr);
+    let grants = 0;
+    let finalizations = 0;
+    const fetchMock = installFetch(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/v1/documents/capabilities") return httpResponse(capabilities);
+      if (url === "/api/v1/documents?") return httpResponse(documentList());
+      if (url === "/api/v1/documents/upload" && init?.method === "POST") {
+        grants += 1;
+        return httpResponse({ data: {
+          id: `doc-${grants}`,
+          uploadToken: `token-${grants}`,
+          upload: { method: "PUT", url: `https://storage.example/signed-${grants}`, headers: { "content-type": "text/plain" }, expiresAt: new Date(Date.now() + 60_000).toISOString() },
+        } }, 201);
+      }
+      if (url === `/api/v1/documents/doc-${grants}/complete-upload` && init?.method === "POST") {
+        finalizations += 1;
+        return httpResponse({ data: { id: `doc-${grants}`, status: "queued" } }, 202);
+      }
+      return httpResponse({}, 404);
+    });
+    render(<DocumentsDashboard />);
+    const fileInput = await screen.findByLabelText("Choose one file or drag and drop here");
+    await user.upload(fileInput, new File(["synthetic document"], "retry.txt", { type: "text/plain" }));
+    await user.click(screen.getByRole("button", { name: "Upload document" }));
+    await waitFor(() => expect(MockUploadXhr.latest).not.toBeNull());
+
+    const firstTransfer = MockUploadXhr.latest as MockUploadXhr;
+    await act(async () => firstTransfer.fail());
+    expect((await screen.findByRole("alert")).textContent).toContain("private storage transfer failed");
+    expect(finalizations).toBe(0);
+    expect(screen.getByRole("button", { name: "Upload document" }).hasAttribute("disabled")).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Upload document" }));
+    await waitFor(() => expect(MockUploadXhr.latest).not.toBe(firstTransfer));
+    const retryTransfer = MockUploadXhr.latest as MockUploadXhr;
+    expect(retryTransfer.url).toBe("https://storage.example/signed-2");
+    await act(async () => retryTransfer.finish(200));
+
+    expect(await screen.findByText("Upload finalized. Service-reported status: queued.")).toBeDefined();
+    expect(finalizations).toBe(1);
+    expect(fetchMock.mock.calls.filter(([input, init]) => String(input) === "/api/v1/documents/upload" && init?.method === "POST")).toHaveLength(2);
   });
 
   it("reports duplicate outcomes without starting a storage transfer", async () => {
