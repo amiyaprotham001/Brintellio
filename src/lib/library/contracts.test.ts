@@ -24,7 +24,24 @@ describe("personal library contracts", () => {
     expect(parsePersonalLibrary({ data: { items: [], collections: [], capabilities: { createCollection: false } } })).toBeNull();
   });
 
+  it("accepts a missing save date without inventing one", () => {
+    const payload = { data: { items: [{ ...savedItem, savedAt: null }], collections: [collection], capabilities: { createCollection: false } }, page: { nextCursor: null } };
+    expect(parsePersonalLibrary(payload)?.items[0].savedAt).toBeNull();
+    expect(parsePersonalLibrary({ ...payload, data: { ...payload.data, items: [{ ...savedItem, savedAt: "invalid" }] } })).toBeNull();
+  });
+
   it("encodes server-side library search, filters, sort, collection and pagination", () => {
     expect(libraryItemsUrl({ query: " report ", resourceType: "document", sort: "title", collectionId: "collection/1" }, "next cursor")).toBe("/api/v1/library?q=report&type=document&sort=title&collectionId=collection%2F1&cursor=next+cursor");
+  });
+
+  it("rejects unsafe resource, save and collection identifiers before rendering links or actions", () => {
+    const response = (item: unknown, group: unknown) => ({ data: { items: [item], collections: [group], capabilities: { createCollection: false } }, page: { nextCursor: null } });
+    for (const id of [".", "..", "\u0000", "\ud800", "   "]) {
+      expect(parsePersonalLibrary(response({ ...savedItem, id }, collection))).toBeNull();
+      expect(parsePersonalLibrary(response({ ...savedItem, resourceId: id }, collection))).toBeNull();
+      expect(parsePersonalLibrary(response({ ...savedItem, collectionId: id }, collection))).toBeNull();
+      expect(parsePersonalLibrary(response(savedItem, { ...collection, id }))).toBeNull();
+    }
+    expect(parsePersonalLibrary(response({ ...savedItem, collectionId: " collection-1 " }, { ...collection, id: " collection-1 " }))?.items[0].collectionId).toBe(" collection-1 ");
   });
 });

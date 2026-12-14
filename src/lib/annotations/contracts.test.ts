@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { annotationListUrl, annotationResourceSearchUrl, parseAnnotationLibrary } from "./contracts";
+import { annotationListUrl, annotationResourceSearchUrl, parseAnnotationLibrary, parseAnnotationResourceResults } from "./contracts";
 
 const annotation = {
   id: "annotation-1",
@@ -36,6 +36,15 @@ describe("notes and highlights contracts", () => {
     expect(parseAnnotationLibrary({ ...base, data: { ...base.data, annotations: [{ ...annotation, sourceReference: { pageNumber: -1 } }] } })).toBeNull();
     expect(parseAnnotationLibrary({ ...base, data: { ...base.data, annotations: [{ ...annotation, highlightedText: "  " }] } })).toBeNull();
     expect(parseAnnotationLibrary({ ...base, data: { ...base.data, annotations: [{ ...annotation, collectionId: "foreign" }] } })).toBeNull();
+  });
+
+  it("rejects unsafe resource and annotation route identifiers", () => {
+    const base = { data: { annotations: [annotation], collections: [{ id: "collection-1", name: "Reports" }], capabilities: { createNote: true, createHighlight: true, associateCollection: true } }, page: { nextCursor: null } };
+    for (const id of [".", "..", "\ud800", "bad\nvalue", "   "]) {
+      expect(parseAnnotationLibrary({ ...base, data: { ...base.data, annotations: [{ ...annotation, id }] } })).toBeNull();
+      expect(parseAnnotationLibrary({ ...base, data: { ...base.data, annotations: [{ ...annotation, resource: { ...annotation.resource, id } }] } })).toBeNull();
+      expect(parseAnnotationResourceResults({ data: [{ ...annotation.resource, id }], page: { nextCursor: null } })).toBeNull();
+    }
   });
 
   it("builds authenticated list and accessible resource-search query strings", () => {

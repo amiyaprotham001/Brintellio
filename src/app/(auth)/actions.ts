@@ -4,11 +4,13 @@ import { redirect } from "next/navigation";
 import { getSafeNextPath } from "@/lib/auth/schemas";
 import { emailOnlySchema, passwordUpdateSchema, profileUpdateSchema, signInSchema, signUpSchema } from "@/lib/auth/schemas";
 import { createSupabaseServerClient, getAuthCallbackUrl } from "@/lib/supabase/server";
+import { isPublicRegistrationOpen, registrationClosedMessage } from "@/lib/auth/registration-readiness";
 
 export type AuthActionResult = { error?: string; success?: string };
 
 const unavailableMessage = "Authentication is not configured for this deployment. Add the public Supabase URL and anon key to enable accounts.";
 const serviceError = "Authentication could not be completed. Please try again.";
+const verificationPending = "If registration is available for this address and email delivery is configured, a verification link may be sent. Check your inbox and spam folder.";
 
 export async function signIn(values: unknown, nextPath?: string): Promise<AuthActionResult> {
   const parsed = signInSchema.safeParse(values);
@@ -18,9 +20,9 @@ export async function signIn(values: unknown, nextPath?: string): Promise<AuthAc
     const supabase = await createSupabaseServerClient();
     if (!supabase) return { error: unavailableMessage };
     const { error } = await supabase.auth.signInWithPassword(parsed.data);
-    if (error) {
-      return { error: "Email or password is incorrect. Check your details and try again." };
-    }
+    if (error) return { error: error.code === "invalid_credentials" || error.code === "email_not_confirmed" || (!error.code && error.status === 400)
+      ? "Email or password is incorrect. Check your details and try again."
+      : serviceError };
   } catch {
     return { error: serviceError };
   }
@@ -42,6 +44,7 @@ export async function signOut(): Promise<AuthActionResult> {
 }
 
 export async function signUp(values: unknown, nextPath?: string): Promise<AuthActionResult> {
+  if (!isPublicRegistrationOpen()) return { error: registrationClosedMessage };
   const parsed = signUpSchema.safeParse(values);
   if (!parsed.success) return { error: "Check the details and password requirements, then try again." };
 
@@ -56,21 +59,25 @@ export async function signUp(values: unknown, nextPath?: string): Promise<AuthAc
       password: parsed.data.password,
       options: { emailRedirectTo, data: { full_name: parsed.data.name } },
     });
-    if (error) return { error: "Account registration is temporarily unavailable. Please try again." };
+    if (error) {
+      if (error.code === "email_exists" || error.code === "user_already_exists") return { success: verificationPending };
+      if (error.code === "weak_password") return { error: "The account service did not accept this password. Choose a different password and try again." };
+      return { error: "Account registration is temporarily unavailable. Please try again." };
+    }
     if (data.session) redirect(getSafeNextPath(nextPath));
   } catch (error) {
     if (error && typeof error === "object" && "digest" in error) throw error;
     return { error: serviceError };
   }
 
-  return { success: "If registration is available for this address, a verification link will arrive by email. Check your inbox and spam folder." };
+  return { success: verificationPending };
 }
 
-export async function resendVerification(values: unknown): Promise<AuthActionResult> {
+export async function resendVerification(values: unknown, nextPath?: string): Promise<AuthActionResult> {
   const parsed = emailOnlySchema.safeParse(values);
   if (!parsed.success) return { error: "Enter a valid email address." };
 
-  const emailRedirectTo = getAuthCallbackUrl("/app");
+  const emailRedirectTo = getAuthCallbackUrl(getSafeNextPath(nextPath));
   if (!emailRedirectTo) return { error: "Email verification needs a valid server-side APP_BASE_URL configuration." };
 
   try {
@@ -82,14 +89,15 @@ export async function resendVerification(values: unknown): Promise<AuthActionRes
     return { error: serviceError };
   }
 
-  return { success: "If this address has a pending account, a new verification link will arrive shortly." };
+  return { success: "If this address has a pending account and email delivery is configured, a verification link may be sent." };
 }
 
-export async function requestPasswordReset(values: unknown): Promise<AuthActionResult> {
+export async function requestPasswordReset(values: unknown, nextPath?: string): Promise<AuthActionResult> {
   const parsed = emailOnlySchema.safeParse(values);
   if (!parsed.success) return { error: "Enter a valid email address." };
 
-  const redirectTo = getAuthCallbackUrl("/reset-password");
+  const destination = getSafeNextPath(nextPath);
+  const redirectTo = getAuthCallbackUrl(destination === "/app" ? "/reset-password" : `/reset-password?next=${encodeURIComponent(destination)}`);
   if (!redirectTo) return { error: "Password reset needs a valid server-side APP_BASE_URL configuration." };
 
   try {
@@ -101,7 +109,7 @@ export async function requestPasswordReset(values: unknown): Promise<AuthActionR
     return { error: serviceError };
   }
 
-  return { success: "If an account matches this address, a password reset link will arrive shortly. Check your inbox and spam folder." };
+  return { success: "If an eligible account exists and email delivery is configured, a reset link may be sent. Check your inbox and spam folder." };
 }
 
 export async function updatePassword(values: unknown): Promise<AuthActionResult> {
@@ -112,7 +120,7 @@ export async function updatePassword(values: unknown): Promise<AuthActionResult>
     const supabase = await createSupabaseServerClient();
     if (!supabase) return { error: unavailableMessage };
     const { data: { user }, error: sessionError } = await supabase.auth.getUser();
-    if (sessionError || !user) return { error: "This reset link is invalid or expired. Request a new password reset link." };
+    if (sessionError || !user) return { error: "Your session is unavailable. Open a password reset link or sign in again." };
     const { error } = await supabase.auth.updateUser({ password: parsed.data.password });
     if (error) return { error: "The password could not be updated. Request a new reset link and try again." };
   } catch {

@@ -9,12 +9,12 @@ export const dynamic = "force-dynamic";
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; notice?: string }> }) {
   const params = await searchParams;
-  await redirectSignedInUser(params.next);
+  if (params.notice !== "verification-failed" && params.notice !== "auth-unavailable") await redirectSignedInUser(params.next);
   const nextPath = getSafeNextPath(params.next);
   const notice = params.notice === "verification-failed"
     ? "That verification link could not be confirmed. Request a new link or try signing in again."
     : params.notice === "auth-unavailable"
-      ? "This authentication link could not be completed. Try again after the account service is available."
+      ? "The account service is unavailable. Try again when it is available."
       : params.notice === "signed-out"
         ? "You have been signed out."
         : undefined;

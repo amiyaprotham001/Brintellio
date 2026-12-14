@@ -53,6 +53,17 @@ describe("browser URL state", () => {
     }, (current, incoming) => ({ items: [...current.items, ...incoming.items], nextCursor: incoming.nextCursor }));
 
     expect(cursors).toEqual([null, "cursor-1", "cursor-2"]);
-    expect(result).toEqual({ result: { items: [1, 2, 3], nextCursor: null }, loadedPages: 3 });
+    expect(result).toEqual({ result: { items: [1, 2, 3], nextCursor: null }, loadedPages: 3, cursorLoop: false });
+  });
+
+  it("identifies a repeated service cursor without fetching it indefinitely", async () => {
+    const cursors: Array<string | null> = [];
+    const result = await fetchCursorPages(3, async (cursor) => {
+      cursors.push(cursor);
+      return { items: [cursor], nextCursor: "same" };
+    }, (current, incoming) => ({ items: [...current.items, ...incoming.items], nextCursor: incoming.nextCursor }));
+    expect(cursors).toEqual([null, "same"]);
+    expect(result.loadedPages).toBe(2);
+    expect(result.cursorLoop).toBe(true);
   });
 });

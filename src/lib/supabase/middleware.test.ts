@@ -61,4 +61,45 @@ describe("Supabase route middleware", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("location")).toBeNull();
   });
+
+  it("fails closed with a safe unavailable notice when session lookup throws", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.example.test";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon-key";
+    supabase.getUser.mockRejectedValue(new Error("provider details"));
+    supabase.createServerClient.mockReturnValue({ auth: { getUser: supabase.getUser } });
+    const response = await updateSupabaseSession(new NextRequest("https://brintellio.example/app/library?type=document&page=2"));
+    const location = new URL(response.headers.get("location") as string);
+    expect(location.pathname).toBe("/login");
+    expect(location.searchParams.get("notice")).toBe("auth-unavailable");
+    expect(location.searchParams.get("next")).toBe("/app/library?type=document&page=2");
+    expect(location.toString()).not.toContain("provider details");
+    const publicResponse = await updateSupabaseSession(new NextRequest("https://brintellio.example/login"));
+    expect(publicResponse.status).toBe(200);
+  });
+
+  it("distinguishes service errors from an expired or missing session", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.example.test";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon-key";
+    supabase.createServerClient.mockReturnValue({ auth: { getUser: supabase.getUser } });
+    supabase.getUser.mockResolvedValueOnce({ data: { user: null }, error: { status: 503 } })
+      .mockResolvedValueOnce({ data: { user: null }, error: { status: 429 } })
+      .mockResolvedValueOnce({ data: { user: null }, error: { status: 401 } });
+    const unavailable = await updateSupabaseSession(new NextRequest("https://brintellio.example/app"));
+    const limited = await updateSupabaseSession(new NextRequest("https://brintellio.example/app"));
+    const expired = await updateSupabaseSession(new NextRequest("https://brintellio.example/app"));
+    expect(new URL(unavailable.headers.get("location") as string).searchParams.get("notice")).toBe("auth-unavailable");
+    expect(new URL(limited.headers.get("location") as string).searchParams.get("notice")).toBe("auth-unavailable");
+    expect(new URL(expired.headers.get("location") as string).searchParams.get("notice")).toBeNull();
+  });
+
+  it("overwrites the internal return header for authenticated protected routes", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.example.test";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon-key";
+    supabase.getUser.mockResolvedValue({ data: { user: { id: "user-1" } }, error: null });
+    supabase.createServerClient.mockReturnValue({ auth: { getUser: supabase.getUser } });
+    const request = new NextRequest("https://brintellio.example/app/library?type=document&page=2", { headers: { "x-brintellio-return-path": "//attacker.example" } });
+    const response = await updateSupabaseSession(request);
+    expect(response.headers.get("x-middleware-request-x-brintellio-return-path")).toBe("/app/library?type=document&page=2");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
 });

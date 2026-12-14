@@ -44,6 +44,7 @@ export function ProjectDetailView({ workspaceId, projectId }: { workspaceId: str
   const [deleteError, setDeleteError] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState(false);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
   const projectDirty = Boolean(draft && project && (draft.name.trim() !== project.name || draft.description.trim() !== (project.description ?? "").trim()));
 
   useEffect(() => {
@@ -55,7 +56,10 @@ export function ProjectDetailView({ workspaceId, projectId }: { workspaceId: str
       try {
         if (!workspaceId.trim()) throw new ApiError("Missing workspace identifier.", 404, "PROJECT_NOT_FOUND");
         const detail = await getProject(workspaceId, projectId, controller.signal);
+        if (controller.signal.aborted) return;
         setProject(detail);
+        setNeedsRefresh(false);
+        setDeleteError("");
         setStatus("ready");
       } catch (error) {
         if (controller.signal.aborted) return;
@@ -68,7 +72,7 @@ export function ProjectDetailView({ workspaceId, projectId }: { workspaceId: str
 
   async function saveProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !workspaceId || !project?.actions.edit || !draft) return;
+    if (saving || needsRefresh || !workspaceId || !project?.actions.edit || !draft) return;
     if (!draft.name.trim()) {
       setFormError("Enter a project name.");
       return;
@@ -85,21 +89,23 @@ export function ProjectDetailView({ workspaceId, projectId }: { workspaceId: str
       setDraft(null);
       setProjectMessage("Project changes saved and confirmed by the workspace service.");
     } catch (error) {
-      setFormError(error instanceof ApiError && error.code === "INVALID_RESPONSE" ? "The service did not confirm this project update. No changes were applied." : `${requestError(error)} No changes were applied.`);
+      setNeedsRefresh(true);
+      setFormError(`${requestError(error)} The result could not be confirmed. Cancel editing and reload the project to check its current state.`);
     } finally {
       setSaving(false);
     }
   }
 
   async function deleteProject() {
-    if (deleting || !workspaceId || !project?.actions.delete) return;
+    if (deleting || needsRefresh || !workspaceId || !project?.actions.delete) return;
     setDeleting(true);
     setDeleteError("");
     try {
       await deleteWorkspaceProject(workspaceId, project.id);
       setDeleted(true);
     } catch (error) {
-      setDeleteError(error instanceof ApiError && error.code === "INVALID_RESPONSE" ? "The service did not confirm deletion. The project remains available." : `${requestError(error)} The project remains available.`);
+      setNeedsRefresh(true);
+      setDeleteError(`${requestError(error)} The result could not be confirmed. Reload the project or return to the workspace to check its current state.`);
     } finally {
       setDeleting(false);
     }
@@ -112,10 +118,12 @@ export function ProjectDetailView({ workspaceId, projectId }: { workspaceId: str
     {status === "loading" && <p role="status" className="mt-6 rounded-lg border border-border px-4 py-8 text-center text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />Loading project details...</p>}
     {status === "error" && <div role="alert" className="mt-6 rounded-xl border border-border px-4 py-7 text-center"><p className="text-sm">{loadError}</p><p className="mt-2 text-xs text-muted-foreground">Access is checked against the authenticated personal workspace.</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((value) => value + 1)}><RefreshCw aria-hidden="true" />Retry project</Button></div>}
     {status === "ready" && project && <>
-      <section aria-label="Project overview" className="mt-7 rounded-xl border border-border bg-card p-5 shadow-soft sm:p-7"><div className="flex flex-wrap items-start justify-between gap-4"><div className="min-w-0"><p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Personal project</p><h2 className="mt-2 break-words font-editorial text-2xl tracking-tight sm:text-3xl">{project.name}</h2>{project.description ? <p className="mt-3 max-w-reading whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{project.description}</p> : <p className="mt-3 text-sm text-muted-foreground">No project description was provided.</p>}<p className="mt-4 text-xs text-muted-foreground">{project.createdAt ? `Created ${formatDiscoverDate(project.createdAt)}` : "Creation date not provided"}{project.updatedAt ? ` · Updated ${formatDiscoverDate(project.updatedAt)}` : ""}</p></div><div className="flex flex-wrap gap-2">{project.actions.edit && !draft && <Button type="button" variant="outline" onClick={() => { setProjectMessage(""); setFormError(""); setDraft({ name: project.name, description: project.description ?? "" }); }}><Pencil aria-hidden="true" />Edit project</Button>}{project.actions.delete && <ConfirmationDialog trigger={<Button type="button" variant="destructive" disabled={deleting}><Trash2 aria-hidden="true" />Delete project</Button>} title="Delete this project?" description="This removes the project from your personal workspace. Related resources are not deleted. The change occurs only after the backend confirms deletion." confirmLabel="Delete project" onConfirm={() => void deleteProject()} />}</div></div>
+      <section aria-label="Project overview" className="mt-7 rounded-xl border border-border bg-card p-5 shadow-soft sm:p-7"><div className="flex flex-wrap items-start justify-between gap-4"><div className="min-w-0"><p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Personal project</p><h2 className="mt-2 break-words font-editorial text-2xl tracking-tight sm:text-3xl">{project.name}</h2>{project.description ? <p className="mt-3 max-w-reading whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{project.description}</p> : <p className="mt-3 text-sm text-muted-foreground">No project description was provided.</p>}<p className="mt-4 text-xs text-muted-foreground">{project.createdAt ? `Created ${formatDiscoverDate(project.createdAt)}` : "Creation date not provided"}{project.updatedAt ? ` · Updated ${formatDiscoverDate(project.updatedAt)}` : ""}</p></div><div className="flex flex-wrap gap-2">{project.actions.edit && !draft && <Button type="button" variant="outline" disabled={deleting} onClick={() => { setProjectMessage(""); setFormError(""); setDraft({ name: project.name, description: project.description ?? "" }); }}><Pencil aria-hidden="true" />Edit project</Button>}{project.actions.delete && <ConfirmationDialog trigger={<Button type="button" variant="destructive" disabled={deleting || draft !== null}><Trash2 aria-hidden="true" />Delete project</Button>} title="Delete this project?" description="This requests removal of the project from your personal workspace. The removal will be shown only after the service confirms deletion." confirmLabel="Delete project" onConfirm={() => void deleteProject()} />}</div></div>
+        {(!project.actions.edit || !project.actions.delete) && <p className="mt-4 text-sm text-muted-foreground">{!project.actions.edit && !project.actions.delete ? "Editing and deletion are not available for this project." : !project.actions.edit ? "Editing is not available for this project." : "Deletion is not available for this project."}</p>}
         {projectMessage && <p role="status" className="mt-4 rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary">{projectMessage}</p>}
-        {draft && <div className="mt-6"><ProjectForm draft={draft} busy={saving} error={formError} canSubmit={projectDirty} submitLabel={saving ? "Saving project..." : "Save changes"} onChange={(nextDraft) => { setDraft(nextDraft); setFormError(""); }} onSubmit={(event) => void saveProject(event)} onCancel={() => { setDraft(null); setFormError(""); }} /></div>}
+        {draft && <div className="mt-6"><ProjectForm draft={draft} busy={saving} error={formError} canSubmit={projectDirty && !needsRefresh} submitLabel={saving ? "Saving project..." : "Save changes"} onChange={(nextDraft) => { setDraft(nextDraft); if (!needsRefresh) setFormError(""); }} onSubmit={(event) => void saveProject(event)} onCancel={() => { setDraft(null); setFormError(""); }} /></div>}
         {deleteError && <p role="alert" className="mt-4 text-sm text-destructive">{deleteError}</p>}
+        {needsRefresh && <Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((value) => value + 1)}><RefreshCw aria-hidden="true" />Reload project</Button>}
       </section>
 
       <div className="mt-8 grid gap-4 xl:grid-cols-2"><ProjectResourceList title="Related research" items={project.relatedResearch} emptyText="No research items were returned for this project." /><ProjectResourceList title="Related documents" items={project.relatedDocuments} emptyText="No documents were returned for this project." /><ProjectResourceList title="Saved resources" items={project.savedResources} emptyText="No saved resources were returned for this project." /></div>

@@ -2,11 +2,10 @@
 
 import { fetchApi as fetch } from "@/lib/api/client";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { Bookmark, Headphones, LoaderCircle, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Headphones, RefreshCw } from "lucide-react";
 import { useAudioPlayerActions } from "@/components/audio";
 import { Button } from "@/components/ui/button";
-import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { HistoryBackButton } from "@/components/shell/history-back-button";
 import { PageHeader } from "@/components/shell/page-header";
 import { formatDiscoverTimestamp, isRecord, optionalText, parseRelatedStory, safeHttpUrl, validDate, type RelatedStory } from "@/lib/discover/contracts";
@@ -108,12 +107,6 @@ export function ArticleReader({ articleId }: { articleId: string }) {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const saveInFlight = useRef(false);
-  const [saveError, setSaveError] = useState("");
-  const [saveNotice, setSaveNotice] = useState("");
-  const [readingProgress, setReadingProgress] = useState(0);
-  const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -124,7 +117,8 @@ export function ArticleReader({ articleId }: { articleId: string }) {
       .then(async (response) => {
         if (!response.ok) throw new Error(response.status === 404 || response.status === 403 ? "unavailable" : response.status === 401 ? "session" : "request");
         const result = parseArticle(await response.json());
-        if (!result) throw new Error("response");
+        if (!result || result.id !== articleId) throw new Error("response");
+        if (controller.signal.aborted) return;
         setArticle(result);
         setStatus("ready");
       })
@@ -136,60 +130,6 @@ export function ArticleReader({ articleId }: { articleId: string }) {
     return () => controller.abort();
   }, [articleId, refreshKey]);
 
-  useEffect(() => {
-    if (!article?.content) return;
-    const updateProgress = () => {
-      const body = bodyRef.current;
-      if (!body) return;
-      const height = body.offsetHeight;
-      const progress = height > 0
-        ? Math.min(100, Math.max(0, ((window.innerHeight - body.getBoundingClientRect().top) / height) * 100))
-        : 0;
-      setReadingProgress(Math.round(progress));
-    };
-    updateProgress();
-    window.addEventListener("scroll", updateProgress, { passive: true });
-    window.addEventListener("resize", updateProgress);
-    return () => {
-      window.removeEventListener("scroll", updateProgress);
-      window.removeEventListener("resize", updateProgress);
-    };
-  }, [article?.content]);
-
-  async function toggleSave() {
-    if (!article || saveInFlight.current) return;
-    saveInFlight.current = true;
-    setSaving(true);
-    setSaveError("");
-    setSaveNotice("");
-    try {
-      if (article.savedItemId) {
-        const response = await fetch(`/api/v1/library/saved-items/${encodeURIComponent(article.savedItemId)}`, { method: "DELETE", headers: { Accept: "application/json" } });
-        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : "request");
-        setArticle((current) => current ? { ...current, savedItemId: null } : current);
-        setSaveNotice("Article removed from saved items.");
-      } else {
-        const response = await fetch("/api/v1/library/saved-items", {
-          method: "POST",
-          headers: { Accept: "application/json", "Content-Type": "application/json" },
-          body: JSON.stringify({ resourceType: "article", resourceId: article.id }),
-        });
-        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : "request");
-        const result: unknown = await response.json();
-        const data = isRecord(result) && isRecord(result.data) ? result.data : null;
-        if (!data || typeof data.id !== "string") throw new Error("response");
-        setArticle((current) => current ? { ...current, savedItemId: data.id as string } : current);
-        setSaveNotice("Article saved.");
-      }
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : "request";
-      setSaveError(reason === "unavailable" ? "Saving is not connected yet. No changes were made." : reason === "response" ? "The save service returned an unreadable response. No changes were made." : "This article could not be saved. No changes were made.");
-    } finally {
-      saveInFlight.current = false;
-      setSaving(false);
-    }
-  }
-
   function listen() {
     if (!article?.audioUrl) return;
     load({ url: article.audioUrl, title: article.title });
@@ -200,7 +140,7 @@ export function ArticleReader({ articleId }: { articleId: string }) {
     <div className="page-container py-page">
       <div className="mb-5"><HistoryBackButton /></div>
 
-      {status === "loading" && <p role="status" className="rounded-md border border-border px-4 py-9 text-center text-ui leading-relaxed text-muted-foreground">Loading article...</p>}
+      {status === "loading" && <div className="reading-column mx-auto" role="status"><span className="sr-only">Loading article...</span><div aria-hidden="true" className="motion-safe:animate-pulse"><div className="h-3 w-28 rounded bg-muted" /><div className="mt-5 h-10 w-4/5 rounded bg-muted" /><div className="mt-4 h-4 w-1/2 rounded bg-muted" /><div className="mt-8 border-t border-border pt-7"><div className="h-4 w-full rounded bg-muted" /><div className="mt-4 h-4 w-full rounded bg-muted" /><div className="mt-4 h-4 w-3/4 rounded bg-muted" /></div></div></div>}
       {status === "error" && <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-8 text-center"><h1 className="font-editorial text-xl">Article could not be loaded</h1><p className="text-body mt-2">{error}</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((key) => key + 1)}><RefreshCw aria-hidden="true" /> Try again</Button></div>}
 
       {status === "ready" && article && <>
@@ -209,14 +149,9 @@ export function ArticleReader({ articleId }: { articleId: string }) {
             <div className="flex flex-wrap gap-2">
               {article.articleUrl ? <Button asChild variant="outline"><a href={article.articleUrl} target="_blank" rel="noreferrer">Read original</a></Button> : <span className="self-center text-xs text-muted-foreground">Original article URL not provided</span>}
               {article.audioUrl && <Button type="button" variant="outline" onClick={listen}><Headphones aria-hidden="true" /> Listen</Button>}
-              {article.savedItemId ? <ConfirmationDialog trigger={<Button type="button" variant="outline" aria-label={saving ? "Removing article" : "Remove article from saved items"} disabled={saving}><Bookmark aria-hidden="true" className="fill-current" />{saving ? "Removing..." : "Saved"}</Button>} title="Remove article from your library?" description="This removes the saved reference from your private library. The article itself is not deleted." confirmLabel="Remove saved article" onConfirm={() => void toggleSave()} /> : <Button type="button" variant="outline" aria-label={saving ? "Saving article" : "Save article"} onClick={() => void toggleSave()} disabled={saving}>{saving ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Bookmark aria-hidden="true" />}{saving ? "Saving..." : "Save"}</Button>}
             </div>
           )} />
-
-          {article.content && <div className="sticky top-[var(--header-height)] z-20 -mx-4 mb-5 border-b border-border bg-background/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6 lg:top-0 lg:mx-0 lg:px-0">
-            <div className="flex items-center justify-between gap-3 text-xs font-medium text-muted-foreground"><span>Reading progress</span><span>{readingProgress}%</span></div>
-            <progress className="mt-1 block h-1.5 w-full overflow-hidden rounded-full accent-primary" aria-label="Reading progress" value={readingProgress} max={100} />
-          </div>}
+          {article.savedItemId && <p className="mt-3 text-sm text-muted-foreground">The article service reports this item as saved. Saving cannot be managed here until the library service is verified.</p>}
 
           <dl className="mt-5 grid gap-x-6 gap-y-3 border-b border-border pb-5 text-sm sm:grid-cols-2">
             <div><dt className="font-medium text-muted-foreground">Source</dt><dd className="mt-0.5">{article.publisher ? <Link href={sourceDirectoryHref(article.publisher)} className="break-words underline decoration-border underline-offset-2">{article.publisher}</Link> : "Not provided"}</dd></div>
@@ -229,7 +164,7 @@ export function ArticleReader({ articleId }: { articleId: string }) {
 
           {article.content ? <section aria-label="Article text" className="mt-7">
             <p className="mb-4 text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground">{article.content.kind === "authorized_full_text" ? "Authorized article text" : "Permitted excerpt"}</p>
-            <div ref={bodyRef} dir="auto" className="type-article whitespace-pre-wrap text-foreground">{article.content.text}</div>
+            <div dir="auto" className="type-article whitespace-pre-wrap text-foreground">{article.content.text}</div>
             {article.content.kind === "permitted_excerpt" && <aside aria-label="Excerpt access limitation" className="type-caption mt-5 rounded-md border border-border bg-muted/20 px-4 py-3">This is a permitted excerpt, not the complete article. The original publisher retains the full content.</aside>}
           </section> : <section aria-label="Article text" className="mt-7 rounded-md border border-border px-4 py-6">
             <h2 className="font-editorial text-lg">Article text unavailable</h2>
@@ -238,7 +173,7 @@ export function ArticleReader({ articleId }: { articleId: string }) {
 
           <section aria-labelledby="article-annotations-heading" className="mt-8 rounded-lg border border-border bg-muted/20 p-4 sm:p-5">
             <h2 id="article-annotations-heading" className="font-editorial text-lg tracking-tight">Notes and highlights</h2>
-            <p className="type-ui mt-2 leading-relaxed text-muted-foreground">Create a personal note or preserve an exact source excerpt with its reference. Annotation changes appear only after the service confirms them.</p>
+            <p className="type-ui mt-2 leading-relaxed text-muted-foreground">Saving and annotations require a connected library service. Open Notes &amp; Highlights to check its availability.</p>
             <Button asChild type="button" variant="outline" className="mt-3"><Link href={`/app/notes?resourceType=article&resourceId=${encodeURIComponent(article.id)}`}>Open Notes &amp; Highlights</Link></Button>
           </section>
 
@@ -250,7 +185,7 @@ export function ArticleReader({ articleId }: { articleId: string }) {
                 <p className="type-body mt-2 leading-relaxed">{summary.text}</p>
                 {summary.origin === "ai_generated" && <p className="type-caption mt-3 border-t border-primary/15 pt-3">Generated interpretation, separate from the source’s original content.</p>}
                 {summary.generatedAt && <p className="type-metadata mt-2">Generated {formatDiscoverTimestamp(summary.generatedAt)}</p>}
-              </div>) : <p className="mt-2 text-sm text-muted-foreground">No summary is available for this article.</p>}
+              </div>) : <p className="mt-2 text-sm text-muted-foreground">No summary was returned. Summary generation is not available from this reader.</p>}
             </section>
 
             <section aria-labelledby="article-keypoints-heading">
@@ -268,8 +203,6 @@ export function ArticleReader({ articleId }: { articleId: string }) {
               {article.relatedStories.length ? <div className="mt-2"><RelatedStoryGroup stories={article.relatedStories} /></div> : <p className="text-ui mt-2 text-muted-foreground">No related stories are available.</p>}
             </section>
           </div>
-          {saveError && <p role="alert" className="mt-5 text-sm text-destructive">{saveError}</p>}
-          {saveNotice && <p className="sr-only" role="status">{saveNotice}</p>}
         </article>
       </>}
     </div>

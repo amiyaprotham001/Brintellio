@@ -6,7 +6,7 @@ import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "./button";
 import { ConfirmationDialog } from "./confirmation-dialog";
-import { EmptyState } from "./empty-state";
+import { EmptyState, UnavailableState } from "./empty-state";
 import { ErrorState } from "./error-state";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "./form";
 import { FormSubmitButton, FormSuccess } from "./form-feedback";
@@ -19,7 +19,11 @@ const profileSchema = z.object({
   email: z.string().email("Enter a valid email address."),
 });
 
-function ProfileForm({ onSubmit = vi.fn() }: { onSubmit?: (values: z.infer<typeof profileSchema>) => void }) {
+function ProfileForm({ onSubmit = vi.fn(), controlId, includeDescription = true }: {
+  onSubmit?: (values: z.infer<typeof profileSchema>) => void;
+  controlId?: string;
+  includeDescription?: boolean;
+}) {
   const form = useForm<z.infer<typeof profileSchema>>({
     resolver: zodResolver(profileSchema),
     defaultValues: { email: "" },
@@ -34,8 +38,8 @@ function ProfileForm({ onSubmit = vi.fn() }: { onSubmit?: (values: z.infer<typeo
           render={({ field }) => (
             <FormItem>
               <FormLabel>Email address</FormLabel>
-              <FormControl><Input id="overridden-child-id" aria-describedby="extra-email-hint" type="email" autoComplete="email" {...field} /></FormControl>
-              <FormDescription>Use the address where we can reach you.</FormDescription>
+              <FormControl id={controlId}><Input id="overridden-child-id" aria-describedby="extra-email-hint" type="email" autoComplete="email" {...field} /></FormControl>
+              {includeDescription && <FormDescription>Use the address where we can reach you.</FormDescription>}
               <span id="extra-email-hint" className="sr-only">Additional email hint.</span>
               <FormMessage />
             </FormItem>
@@ -77,6 +81,15 @@ describe("reusable form patterns", () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({ email: "person@example.com" }, expect.anything()));
   });
 
+  it("connects an explicit control ID and omits a missing description", async () => {
+    render(<ProfileForm controlId="custom-email" includeDescription={false} />);
+    const input = await screen.findByRole("textbox", { name: "Email address" });
+    expect(input.id).toBe("custom-email");
+    expect(screen.getByText("Email address").getAttribute("for")).toBe("custom-email");
+    expect(input.getAttribute("aria-describedby")).toBe("extra-email-hint");
+    expect(screen.queryByText("Use the address where we can reach you.")).toBeNull();
+  });
+
   it("communicates a pending submit state and a successful result", () => {
     render(<>
       <FormSubmitButton isLoading>Save changes</FormSubmitButton>
@@ -99,6 +112,17 @@ describe("reusable form patterns", () => {
     expect(screen.getByRole("region", { name: "No saved items" })).toBeDefined();
     expect(screen.getByRole("alert").textContent).toContain("Items could not be loaded");
     expect(screen.getByTestId("loading-skeleton").getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("distinguishes compact unavailable and error states from empty results", () => {
+    render(<>
+      <UnavailableState variant="compact" title="Search unavailable" description="The search service is not connected." />
+      <ErrorState variant="compact" title="Search failed" description="Try again." />
+    </>);
+    expect(screen.getByRole("region", { name: "Search unavailable" }).textContent).toContain("not connected");
+    expect(screen.getByRole("region", { name: "Search unavailable" }).className).toContain("border-y");
+    expect(screen.getByRole("alert").textContent).toContain("Search failed");
+    expect(screen.getByRole("alert").className).toContain("border-y");
   });
 });
 

@@ -3,11 +3,12 @@
 import { fetchApi as fetch } from "@/lib/api/client";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { LoaderCircle, Search } from "lucide-react";
+import { LoaderCircle, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { isNavigableResearchTaskId } from "@/lib/research-task-id";
 
 const openGlobalSearchEvent = "brintellio:open-global-search";
 
@@ -19,6 +20,12 @@ interface SearchResult {
 }
 
 type SearchStatus = "idle" | "loading" | "results" | "empty" | "error";
+const searchGroups: { type: SearchResult["type"]; label: string }[] = [
+  { type: "article", label: "Articles" },
+  { type: "research", label: "Research" },
+  { type: "document", label: "Documents" },
+  { type: "topic", label: "Topics" },
+];
 interface SearchPage {
   results: SearchResult[];
   nextCursor: string | null;
@@ -46,12 +53,12 @@ export function GlobalSearchShortcutButton({
       onClick={() => window.dispatchEvent(new Event(openGlobalSearchEvent))}
       className={cn(
         compactOnMobile ? "!h-[44px]" : "h-control-lg",
-        compactOnMobile && "!w-[44px] justify-center px-0 text-muted-foreground sm:!w-[176px] sm:justify-start sm:px-3 lg:!w-[224px]",
+        compactOnMobile && "!w-[44px] justify-center px-0 text-muted-foreground sm:!w-[176px] sm:justify-start sm:px-3 lg:!w-[260px]",
         className,
       )}
     >
       <Search aria-hidden="true" />
-      <span className={cn(compactOnMobile && "sr-only sm:not-sr-only")}>{label}</span>
+      <span className={cn(compactOnMobile && "sr-only sm:not-sr-only sm:whitespace-nowrap")}>{label}</span>
       {showHint && <kbd className="ml-auto hidden rounded border bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground xl:inline">Ctrl+K / Cmd+K</kbd>}
     </Button>
   );
@@ -61,12 +68,21 @@ function isSearchResult(value: unknown): value is SearchResult {
   if (!value || typeof value !== "object") return false;
   const result = value as Record<string, unknown>;
   const supportedTypes = ["article", "document", "research", "topic"];
-  return (
+  const valid = (
     typeof result.id === "string" && result.id.trim().length > 0 &&
     typeof result.type === "string" && supportedTypes.includes(result.type) &&
     typeof result.title === "string" && result.title.trim().length > 0 &&
     (result.snippet === undefined || typeof result.snippet === "string")
   );
+  if (!valid || typeof result.id !== "string") return false;
+  if (result.type === "research" && !isNavigableResearchTaskId(result.id)) return false;
+  if (result.type !== "research" && (result.id === "." || result.id === "..")) return false;
+  try {
+    encodeURIComponent(result.id);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function getSearchResultHref(result: SearchResult) {
@@ -100,17 +116,23 @@ export function GlobalSearch() {
   const [status, setStatus] = useState<SearchStatus>("idle");
   const [errorMessage, setErrorMessage] = useState("");
   const controllerRef = useRef<AbortController | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const openRef = useRef(false);
 
   useEffect(() => {
     function rememberFocusAndOpen() {
+      if (openRef.current) return;
       const activeElement = document.activeElement;
       returnFocusRef.current = activeElement instanceof HTMLElement ? activeElement : null;
+      openRef.current = true;
       setOpen(true);
     }
 
     function handleShortcut(event: KeyboardEvent) {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      const target = event.target;
+      const editing = target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest("input, textarea, select, [contenteditable='true']")));
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k" && !editing) {
         event.preventDefault();
         rememberFocusAndOpen();
       }
@@ -126,6 +148,7 @@ export function GlobalSearch() {
   }, []);
 
   function handleOpenChange(nextOpen: boolean) {
+    openRef.current = nextOpen;
     setOpen(nextOpen);
     if (!nextOpen) {
       controllerRef.current?.abort();
@@ -145,6 +168,7 @@ export function GlobalSearch() {
     const normalizedQuery = term.trim();
     if (!normalizedQuery || normalizedQuery.length > 200) return;
 
+    inputRef.current?.focus();
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -177,7 +201,9 @@ export function GlobalSearch() {
         throw new Error("request");
       }
 
-      const page = getSearchPage(await response.json());
+      const payload: unknown = await response.json();
+      if (controller.signal.aborted) return;
+      const page = getSearchPage(payload);
       if (!page) throw new Error("response");
       setResults((current) => cursor ? [...current, ...page.results] : page.results);
       setNextCursor(page.nextCursor);
@@ -187,7 +213,7 @@ export function GlobalSearch() {
       const reason = error instanceof Error ? error.message : "request";
       const message =
         reason === "unavailable"
-          ? cursor ? "Workspace search is not connected yet. More results could not be loaded." : "Workspace search is not connected yet. No results were returned."
+          ? cursor ? "Workspace search is unavailable. More results could not be loaded." : "Workspace search is unavailable. Try again when the service is available."
            : reason === "session"
              ? "Your session could not be verified. Sign in again before searching."
              : reason === "permission"
@@ -223,6 +249,7 @@ export function GlobalSearch() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (status === "loading") return;
     void search(query);
   }
 
@@ -235,6 +262,7 @@ export function GlobalSearch() {
     if (value.trim() !== submittedQuery) {
       controllerRef.current?.abort();
       controllerRef.current = null;
+      if (status === "loading") setStatus("idle");
       setNextCursor(null);
       setLoadingMore(false);
       setMoreError("");
@@ -245,26 +273,31 @@ export function GlobalSearch() {
     <>
       <GlobalSearchShortcutButton compactOnMobile className="truncate" />
       <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent onCloseAutoFocus={handleCloseAutoFocus} className="top-[8vh] max-h-[84vh] w-[calc(100%-1rem)] max-w-2xl translate-y-0 gap-0 overflow-hidden p-0 sm:w-[calc(100%-2rem)]">
+        <DialogContent showClose={false} onCloseAutoFocus={handleCloseAutoFocus} className="top-[8vh] max-h-[84vh] w-[calc(100%-1rem)] max-w-2xl translate-y-0 gap-0 overflow-hidden p-0 sm:w-[calc(100%-2rem)]">
           <DialogTitle className="sr-only">Search your workspace</DialogTitle>
           <DialogDescription className="sr-only">Search resources available to your account. Press Control K or Command K to open search.</DialogDescription>
           <form role="search" aria-label="Workspace search" onSubmit={handleSubmit}>
-            <div className="flex items-center gap-3 border-b border-border px-4 sm:px-5">
-              <Search aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-              <label className="sr-only" htmlFor="workspace-search-query">Search workspace resources</label>
-              <Input
-                id="workspace-search-query"
-                autoFocus
-                value={query}
-                onChange={(event) => handleQueryChange(event.target.value)}
-                placeholder="Search your workspace..."
-                maxLength={200}
-                disabled={status === "loading"}
-                className="h-14 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
-              />
+            <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2 sm:px-5">
+              <div className="flex min-w-0 flex-[1_1_12rem] items-center gap-3">
+                <Search aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+                <label className="sr-only" htmlFor="workspace-search-query">Search workspace resources</label>
+                <Input
+                  ref={inputRef}
+                  id="workspace-search-query"
+                  autoFocus
+                  value={query}
+                  onChange={(event) => handleQueryChange(event.target.value)}
+                  placeholder="Search workspace"
+                  maxLength={200}
+                  className="h-control-lg min-w-0 border-0 bg-transparent px-2 shadow-none focus-visible:ring-inset"
+                />
+              </div>
               <Button type="submit" size="sm" disabled={!query.trim() || status === "loading"}>
                 {status === "loading" ? <LoaderCircle aria-label="Searching" className="animate-spin" /> : "Search"}
               </Button>
+              <DialogClose asChild>
+                <Button type="button" variant="ghost" size="icon" className="!h-[44px] !w-[44px]" aria-label="Close search"><X aria-hidden="true" /></Button>
+              </DialogClose>
             </div>
           </form>
           <div className="max-h-[60vh] overflow-y-auto px-4 py-4 sm:px-5" aria-live="polite" aria-busy={status === "loading" || loadingMore}>
@@ -280,17 +313,21 @@ export function GlobalSearch() {
              {status === "results" && (
                <>
                   <p role="status" className="mb-3 text-xs text-muted-foreground">{results.length} {results.length === 1 ? "result" : "results"} for &ldquo;{submittedQuery}&rdquo;.</p>
-                <ul aria-label="Search results" className="space-y-2">
-                   {results.map((result) => (
-                     <li key={`${result.type}:${result.id}`} data-motion="content" className="rounded-md border border-border px-3 py-3 transition-colors hover:bg-muted/30">
-                      <article>
-                        <h2 className="text-sm font-medium"><Link href={getSearchResultHref(result)} onClick={() => handleOpenChange(false)} className="rounded-sm underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{result.title}</Link></h2>
-                        <p className="mt-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{result.type}</p>
-                        {result.snippet && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{result.snippet}</p>}
-                      </article>
-                    </li>
-                  ))}
-                 </ul>
+                <ul aria-label="Search results" className="space-y-5">
+                  {searchGroups.map(({ type, label }) => {
+                    const group = results.filter((result) => result.type === type);
+                    if (!group.length) return null;
+                    const headingId = `search-results-${type}`;
+                    return <li key={type}><section aria-labelledby={headingId}>
+                      <h2 id={headingId} className="type-metadata mb-2 font-semibold">{label}</h2>
+                      <ul className="divide-y divide-border border-y border-border">
+                        {group.map((result) => <li key={`${result.type}:${result.id}`} data-motion="content" className="px-2 py-3 transition-colors hover:bg-muted/30">
+                          <article><h3 className="text-sm font-medium"><Link href={getSearchResultHref(result)} onClick={() => handleOpenChange(false)} className="rounded-sm underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{result.title}</Link></h3>{result.snippet && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{result.snippet}</p>}</article>
+                        </li>)}
+                      </ul>
+                    </section></li>;
+                  })}
+                </ul>
                  {loadingMore && <p role="status" className="mt-4 text-center text-sm text-muted-foreground">Loading more search results...</p>}
                  {moreError && <div role="alert" className="mt-4 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-center"><p className="text-sm text-destructive">{moreError}</p><Button type="button" variant="outline" size="sm" className="mt-3" disabled={loadingMore} onClick={() => void search(submittedQuery, nextCursor ?? undefined)}>Retry loading more results</Button></div>}
                  {nextCursor && <div className="mt-4 text-center"><Button type="button" variant="outline" disabled={loadingMore} onClick={loadMore}>{loadingMore && <LoaderCircle aria-hidden="true" className="animate-spin" />}{loadingMore ? "Loading more results..." : "Load more results"}</Button></div>}

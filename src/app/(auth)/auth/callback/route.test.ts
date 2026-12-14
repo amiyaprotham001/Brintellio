@@ -36,4 +36,58 @@ describe("Supabase auth callback", () => {
     expect(verified.headers.get("location")).toBe("https://brintellio.example/app");
     expect(expired.headers.get("location")).toBe("https://brintellio.example/forgot-password?notice=reset-link-expired");
   });
+
+  it("preserves a safe recovery destination when a link expires", async () => {
+    auth.verifyOtp.mockResolvedValue({ error: new Error("expired") });
+    auth.createSupabaseServerClient.mockResolvedValue({ auth: { exchangeCodeForSession: auth.exchangeCodeForSession, verifyOtp: auth.verifyOtp } });
+    const requested = "/app/library?type=document&page=2";
+    const reset = `/reset-password?next=${encodeURIComponent(requested)}`;
+    const response = await GET(new NextRequest(`https://brintellio.example/auth/callback?token_hash=expired&type=recovery&next=${encodeURIComponent(reset)}`));
+    const location = new URL(response.headers.get("location") as string);
+    expect(location.pathname).toBe("/forgot-password");
+    expect(location.searchParams.get("notice")).toBe("reset-link-expired");
+    expect(location.searchParams.get("next")).toBe(requested);
+  });
+
+  it("retains the safe requested path when auth configuration is unavailable", async () => {
+    auth.createSupabaseServerClient.mockResolvedValue(null);
+    const next = "/app/library?type=document&page=2";
+    const response = await GET(new NextRequest(`https://brintellio.example/auth/callback?next=${encodeURIComponent(next)}`));
+    const location = new URL(response.headers.get("location") as string);
+    expect(location.pathname).toBe("/login");
+    expect(location.searchParams.get("notice")).toBe("auth-unavailable");
+    expect(location.searchParams.get("next")).toBe(next);
+  });
+
+  it("sends an unavailable recovery callback to recovery with the original destination", async () => {
+    auth.createSupabaseServerClient.mockResolvedValue(null);
+    const next = "/app/library?type=document&page=2";
+    const reset = `/reset-password?next=${encodeURIComponent(next)}`;
+    const response = await GET(new NextRequest(`https://brintellio.example/auth/callback?next=${encodeURIComponent(reset)}`));
+    const location = new URL(response.headers.get("location") as string);
+    expect(location.pathname).toBe("/forgot-password");
+    expect(location.searchParams.get("notice")).toBe("auth-unavailable");
+    expect(location.searchParams.get("next")).toBe(next);
+  });
+
+  it("handles provider failures without treating them as expired links or leaking details", async () => {
+    auth.createSupabaseServerClient.mockRejectedValueOnce(new Error("private provider details"));
+    const failedClient = await GET(new NextRequest("https://brintellio.example/auth/callback?next=%2Fapp%2Flibrary"));
+    expect(new URL(failedClient.headers.get("location") as string).searchParams.get("notice")).toBe("auth-unavailable");
+    auth.createSupabaseServerClient.mockResolvedValue({ auth: { exchangeCodeForSession: auth.exchangeCodeForSession } });
+    auth.exchangeCodeForSession.mockResolvedValue({ error: { status: 503, message: "private provider details" } });
+    const failedExchange = await GET(new NextRequest("https://brintellio.example/auth/callback?code=example&next=%2Freset-password"));
+    expect(failedExchange.headers.get("location")).toBe("https://brintellio.example/forgot-password?notice=auth-unavailable");
+    expect(failedExchange.headers.get("location")).not.toContain("private provider details");
+  });
+
+  it("treats rate limits as unavailable for both code and recovery OTP callbacks", async () => {
+    auth.createSupabaseServerClient.mockResolvedValue({ auth: { exchangeCodeForSession: auth.exchangeCodeForSession, verifyOtp: auth.verifyOtp } });
+    auth.exchangeCodeForSession.mockResolvedValue({ error: { status: 429 } });
+    auth.verifyOtp.mockResolvedValue({ error: { status: 429 } });
+    const code = await GET(new NextRequest("https://brintellio.example/auth/callback?code=example&next=%2Fapp"));
+    const otp = await GET(new NextRequest("https://brintellio.example/auth/callback?token_hash=example&type=recovery&next=%2Freset-password"));
+    expect(new URL(code.headers.get("location") as string).searchParams.get("notice")).toBe("auth-unavailable");
+    expect(new URL(otp.headers.get("location") as string).searchParams.get("notice")).toBe("auth-unavailable");
+  });
 });

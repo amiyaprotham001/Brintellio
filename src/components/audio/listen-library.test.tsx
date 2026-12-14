@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ListenLibrary } from "./listen-library";
@@ -19,12 +19,14 @@ const audioMocks = vi.hoisted(() => ({
   isPlaying: false,
   isBuffering: false,
   unavailable: false,
+  progressSaveVersion: 0,
+  progressPending: false,
 }));
 
 vi.mock("@/components/audio", () => ({
   useAudioPlayer: () => ({ ...audioMocks, item: audioMocks.item }),
   useAudioPlayerActions: () => audioMocks,
-  useAudioPlayerState: () => ({ item: audioMocks.item, isPlaying: audioMocks.isPlaying, isBuffering: audioMocks.isBuffering, unavailable: audioMocks.unavailable, queue: audioMocks.queue }),
+  useAudioPlayerState: () => ({ item: audioMocks.item, isPlaying: audioMocks.isPlaying, isBuffering: audioMocks.isBuffering, unavailable: audioMocks.unavailable, queue: audioMocks.queue, progressSaveVersion: audioMocks.progressSaveVersion, progressPending: audioMocks.progressPending }),
 }));
 
 afterEach(() => {
@@ -39,6 +41,8 @@ afterEach(() => {
   audioMocks.isPlaying = false;
   audioMocks.isBuffering = false;
   audioMocks.unavailable = false;
+  audioMocks.progressSaveVersion = 0;
+  audioMocks.progressPending = false;
 });
 
 function httpResponse(payload: unknown, status = 200) {
@@ -72,6 +76,52 @@ describe("Listen library", () => {
     expect(audioMocks.play).toHaveBeenCalledOnce();
     expect(screen.getAllByRole("link", { name: "Morning briefing" })[0]?.getAttribute("href")).toBe("/app/articles/article-1");
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/audio/library?", expect.objectContaining({ headers: { Accept: "application/json" } }));
+  });
+
+  it("hides stale resume points until a refresh begun after the latest save completes", async () => {
+    const user = userEvent.setup();
+    let resolveRefresh!: (value: unknown) => void;
+    const fetchMock = installFetch(async () => fetchMock.mock.calls.length === 2
+      ? new Promise((resolve) => { resolveRefresh = resolve; })
+      : httpResponse(library));
+    const view = render(<ListenLibrary />);
+    await screen.findByRole("button", { name: "Continue Morning briefing" });
+    audioMocks.progressSaveVersion = 1;
+    view.rerender(<ListenLibrary />);
+    expect(screen.getByText(/Listening progress changed/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Continue Morning briefing" })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Refresh library" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    audioMocks.progressSaveVersion = 2;
+    view.rerender(<ListenLibrary />);
+    await act(async () => resolveRefresh(httpResponse(library)));
+    expect(await screen.findByText(/Listening progress changed/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Continue Morning briefing" })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole("button", { name: "Refresh library" }));
+    expect(await screen.findByRole("button", { name: "Continue Morning briefing" })).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not expose a resume point during a pending save or a refresh started during it", async () => {
+    const user = userEvent.setup();
+    installFetch(async () => httpResponse(library));
+    const view = render(<ListenLibrary />);
+    await screen.findByRole("button", { name: "Continue Morning briefing" });
+    audioMocks.progressPending = true;
+    audioMocks.progressSaveVersion = 1;
+    view.rerender(<ListenLibrary />);
+    expect(screen.queryByRole("button", { name: "Continue Morning briefing" })).toBeNull();
+    expect(screen.getByText(/progress is being saved/i)).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Refresh library" }));
+    expect(await screen.findByText(/progress is being saved/i)).toBeDefined();
+    audioMocks.progressPending = false;
+    audioMocks.progressSaveVersion = 2;
+    view.rerender(<ListenLibrary />);
+    expect(screen.queryByRole("button", { name: "Continue Morning briefing" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Refresh library" }));
+    expect(await screen.findByRole("button", { name: "Continue Morning briefing" })).toBeDefined();
   });
 
   it("uses the active media state to pause and resume audio from library cards", async () => {
@@ -123,7 +173,7 @@ describe("Listen library", () => {
     render(<ListenLibrary />);
     await screen.findByRole("heading", { name: "Audio library" });
     expect(screen.getAllByText("Transcript text from the service.").length).toBeGreaterThan(0);
-    await user.click(screen.getByRole("button", { name: "Add to queue" }));
+    await user.click(screen.getByRole("button", { name: "Add to queue: Morning briefing" }));
     expect(audioMocks.enqueue).toHaveBeenCalledWith(expect.objectContaining({ id: "audio-1", queueSupported: true }));
   });
 
@@ -159,5 +209,17 @@ describe("Listen library", () => {
     await user.click(screen.getByRole("button", { name: "Retry loading more audio" }));
     expect(await screen.findByRole("heading", { name: "Second briefing" })).toBeDefined();
     expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it("does not retain a previous query's audio when a different paginated query fails", async () => {
+    installFetch(async (input) => String(input).includes("q=other") ? httpResponse({}, 500) : httpResponse(library));
+    render(<ListenLibrary />);
+    await screen.findByRole("heading", { name: "Audio library" });
+    act(() => {
+      window.history.pushState(null, "", "/app/listen?q=other&page=2");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect((await screen.findByRole("alert")).textContent).toContain("Your audio library could not be loaded");
+    expect(screen.queryByRole("heading", { name: "Morning briefing" })).toBeNull();
   });
 });

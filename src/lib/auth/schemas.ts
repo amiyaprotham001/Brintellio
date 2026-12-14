@@ -29,7 +29,7 @@ export type EmailOnlyValues = z.infer<typeof emailOnlySchema>;
 export type PasswordUpdateValues = z.infer<typeof passwordUpdateSchema>;
 
 export function isSafeNextPath(value: unknown): value is string {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) {
+  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("\\") || /[\u0000-\u001f\u007f]/.test(value)) {
     return false;
   }
 

@@ -10,7 +10,8 @@ describe("public header", () => {
     render(<PublicHeader />);
 
     expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/login");
-    expect(screen.getByRole("link", { name: "Create account" }).getAttribute("href")).toBe("/register");
+    expect(screen.getByRole("link", { name: "Registration status" }).getAttribute("href")).toBe("/register");
+    expect(screen.queryByRole("link", { name: "Create account" })).toBeNull();
   });
 
   it("opens the mobile navigation and closes it with Escape, returning focus", async () => {
@@ -21,8 +22,8 @@ describe("public header", () => {
 
     const mobileNavigation = screen.getByRole("navigation", { name: "Mobile navigation" });
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
-    expect(within(mobileNavigation).getByRole("link", { name: "Create account" }).getAttribute("href")).toBe("/register");
-    fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(within(mobileNavigation).getByRole("link", { name: "Registration status" }).getAttribute("href")).toBe("/register");
+    fireEvent.keyDown(document.body, { key: "Escape" });
 
     expect(screen.getByRole("button", { name: "Open navigation" }).getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(trigger);

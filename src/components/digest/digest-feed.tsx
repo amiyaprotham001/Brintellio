@@ -103,7 +103,7 @@ async function requestDigest(filters: DigestFilters, cursor: string | null, sign
 
 function requestError(error: unknown) {
   const reason = error instanceof Error ? error.message : "request";
-  if (reason === "unavailable") return "Digest is not connected yet. No digest content was returned.";
+  if (reason === "unavailable") return "Digest is unavailable or could not be found. No digest content was returned.";
   if (reason === "session") return "Your session could not be verified. Sign in again to view your digest.";
   if (reason === "permission") return "Your account is not permitted to access this digest.";
   if (reason === "rate-limit") return "Digest is temporarily rate-limited. Try again shortly.";
@@ -140,11 +140,12 @@ function DigestCard({
     {busy ? story.savedItemId ? "Removing..." : "Saving..." : story.savedItemId ? "Saved" : "Save"}
   </Button>;
   return (
-    <article className="rounded-lg border border-border bg-card p-4 text-card-foreground sm:p-5">
+    <article className="py-6 sm:py-8">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-muted-foreground">{story.sourceName ? <Link href={sourceDirectoryHref(story.sourceName, story.sourceId)} className="underline decoration-border underline-offset-2">{story.sourceName}</Link> : "Source not provided"}</p>
-          <h3 className="mt-2 font-editorial text-xl leading-snug tracking-tight sm:text-2xl">
+          <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Source article</p>
+          <p className="mt-2 break-words text-sm font-medium text-muted-foreground [overflow-wrap:anywhere]">{story.sourceName ? <Link href={sourceDirectoryHref(story.sourceName, story.sourceId)} className="underline decoration-border underline-offset-2">{story.sourceName}</Link> : "Source not provided"}</p>
+          <h3 className="mt-2 break-words font-editorial text-xl leading-snug tracking-tight [overflow-wrap:anywhere] sm:text-2xl">
             <Link href={`/app/articles/${encodeURIComponent(story.id)}`} className="underline decoration-transparent underline-offset-4 hover:decoration-current">{story.title}</Link>
           </h3>
           <div className="mt-2 text-muted-foreground"><StoryDates publishedAt={story.publishedAt} retrievedAt={story.retrievedAt} /></div>
@@ -160,11 +161,11 @@ function DigestCard({
         </div>
       </div>
 
-      {summary && <section aria-label={`${summary.origin === "ai_generated" ? "AI-generated" : "Source-provided"} summary for ${story.title}`} className={`mt-5 rounded-lg border p-4 sm:p-5 ${summary.origin === "ai_generated" ? "border-primary/20 bg-primary/5" : "border-border bg-muted/20"}`}>
+      {summary && <section aria-label={`${summary.origin === "ai_generated" ? "AI-generated" : "Source-provided"} summary for ${story.title}`} className="mt-5 border-l-2 border-border pl-4 sm:pl-5">
         <h4 className="text-sm font-semibold tracking-wide">{summary.origin === "ai_generated" ? "AI-generated summary" : "Summary from source"}</h4>
         <p className="type-body mt-2 max-w-reading leading-relaxed">{summary.text}</p>
         {summary.origin === "ai_generated" && <p className="type-caption mt-3 border-t border-primary/15 pt-3">Generated interpretation, separate from the original publisher content.</p>}
-        {summary.generatedAt && <p className="type-metadata mt-2">Generated {formatDiscoverTimestamp(summary.generatedAt)}</p>}
+        {summary.generatedAt && <p className="type-metadata mt-2">{summary.origin === "ai_generated" ? "Generated" : "Summary date"} {formatDiscoverTimestamp(summary.generatedAt)}</p>}
       </section>}
 
       {keyPoints && keyPoints.items.length > 0 && <section aria-label={`Key points for ${story.title}`} className="mt-4 border-t border-border pt-4">
@@ -201,13 +202,18 @@ export function DigestFeed() {
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [filterError, setFilterError] = useState("");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState("");
   const [savingIds, setSavingIds] = useState<Set<string>>(() => new Set());
   const savingIdsRef = useRef(new Set<string>());
   const [saveErrors, setSaveErrors] = useState<Record<string, string>>({});
-  const hasLoadedSections = useRef(false);
+  const loadedContext = useRef<{ key: string; page: number } | null>(null);
+  const saveRevision = useRef(0);
+  const confirmedSaves = useRef(new Map<string, { revision: number; savedItemId: string | null }>());
+  const reconciledRefresh = useRef(0);
+  useEffect(() => { if (filterError) setAdvancedOpen(true); }, [filterError]);
   useEffect(() => {
     if (ready) {
       setFilters(JSON.parse(urlFilterKey) as DigestFilters);
@@ -219,11 +225,16 @@ export function DigestFeed() {
     if (!ready) return;
     const activeFilters = JSON.parse(urlFilterKey) as DigestFilters;
     const controller = new AbortController();
-    const continuing = urlPage.page > 1 && hasLoadedSections.current;
+    const continuing = loadedContext.current?.key === urlFilterKey && urlPage.page > loadedContext.current.page;
+    const requestSaveRevision = saveRevision.current;
     if (!continuing) {
+      loadedContext.current = null;
       setSections([]);
       setNextCursor(null);
       setStatus("loading");
+      setLoadingMore(false);
+    } else {
+      setLoadingMore(true);
     }
     setMoreError("");
     setError("");
@@ -231,10 +242,23 @@ export function DigestFeed() {
       sections: mergeSections(current.sections, incoming.sections),
       nextCursor: incoming.nextCursor,
     }))
-      .then(({ result, loadedPages }) => {
-        setSections(result.sections);
-        hasLoadedSections.current = true;
-        setNextCursor(result.nextCursor);
+      .then(({ result, loadedPages, cursorLoop }) => {
+        if (controller.signal.aborted) return;
+        const explicitRefresh = refreshKey !== reconciledRefresh.current;
+        reconciledRefresh.current = refreshKey;
+        const saves = new Map(confirmedSaves.current);
+        setSections(result.sections.map((section) => ({ ...section, entries: section.entries.map((entry) => {
+          const saved = saves.get(entry.story.id);
+          if (!saved) return entry;
+          if (saved.revision <= requestSaveRevision && (explicitRefresh || entry.story.savedItemId === saved.savedItemId)) {
+            confirmedSaves.current.delete(entry.story.id);
+            return entry;
+          }
+          return { ...entry, story: { ...entry.story, savedItemId: saved.savedItemId } };
+        }) })));
+        loadedContext.current = { key: urlFilterKey, page: loadedPages };
+        setNextCursor(cursorLoop ? null : result.nextCursor);
+        if (cursorLoop) setMoreError("The digest service returned a repeated pagination cursor. Refresh to try again.");
         setStatus("ready");
         setLoadingMore(false);
         if (loadedPages < urlPage.page) {
@@ -318,6 +342,8 @@ export function DigestFeed() {
       if (story.savedItemId) {
         const response = await fetch(`/api/v1/library/saved-items/${encodeURIComponent(story.savedItemId)}`, { method: "DELETE", headers: { Accept: "application/json" } });
         if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
+        if (response.status !== 204) throw new Error("unconfirmed");
+        confirmedSaves.current.set(story.id, { revision: ++saveRevision.current, savedItemId: null });
         setSections((current) => current.map((section) => ({ ...section, entries: section.entries.map((item) => item.story.id === story.id ? { ...item, story: { ...item.story, savedItemId: null } } : item) })));
       } else {
         const response = await fetch("/api/v1/library/saved-items", {
@@ -326,14 +352,16 @@ export function DigestFeed() {
           body: JSON.stringify({ resourceType: "article", resourceId: story.id }),
         });
         if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
+        if (response.status !== 200 && response.status !== 201) throw new Error("unconfirmed");
         const payload: unknown = await response.json();
         const data = isRecord(payload) && isRecord(payload.data) ? payload.data : null;
-        if (!data || typeof data.id !== "string") throw new Error("response");
+        if (!data || typeof data.id !== "string" || !data.id.trim()) throw new Error("response");
+        confirmedSaves.current.set(story.id, { revision: ++saveRevision.current, savedItemId: data.id });
         setSections((current) => current.map((section) => ({ ...section, entries: section.entries.map((item) => item.story.id === story.id ? { ...item, story: { ...item.story, savedItemId: data.id as string } } : item) })));
       }
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : "request";
-      const message = reason === "unavailable" ? "Saving stories is not connected yet. No changes were made." : reason === "response" ? "The save service returned an unreadable response. No changes were made." : "This story could not be updated. No changes were made.";
+      const message = reason === "unavailable" ? "Saving stories is unavailable." : "The change could not be confirmed. Refresh the digest to check its saved state.";
       setSaveErrors((current) => ({ ...current, [story.id]: message }));
     } finally {
       setSavingIds((current) => {
@@ -356,22 +384,25 @@ export function DigestFeed() {
       <PageHeader eyebrow="Intelligence" title="Digest" description="A concise view of sourced stories and clearly attributed summaries." actions={<Button type="button" variant="outline" onClick={() => setRefreshKey((key) => key + 1)} disabled={status === "loading"}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />} Refresh digest</Button>} />
 
       <form onSubmit={applyFilters} aria-label="Digest filters" className="mt-7 rounded-lg border border-border bg-card p-4 sm:p-5">
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
-          <label className="space-y-1.5 sm:col-span-2 xl:col-span-2"><span className="text-xs font-medium">Search digest</span><span className="relative block"><Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input value={filters.query} onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))} maxLength={200} placeholder="Search stories and summaries" className="pl-9" /></span></label>
+        <label className="block space-y-1.5"><span className="text-xs font-medium">Search digest</span><span className="relative block"><Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input value={filters.query} onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))} maxLength={200} placeholder="Search stories and summaries" className="pl-9" /></span></label>
+        <details open={advancedOpen} onToggle={(event) => setAdvancedOpen(event.currentTarget.open)} className="mt-4 border-t border-border pt-4">
+          <summary className="cursor-pointer rounded-sm text-sm font-medium text-primary">More filters: topic, source, dates and grouping</summary>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className="space-y-1.5"><span className="text-xs font-medium">Topic</span><Input value={filters.topic} onChange={(event) => setFilters((current) => ({ ...current, topic: event.target.value }))} maxLength={100} placeholder="Any topic" /></label>
           <label className="space-y-1.5"><span className="text-xs font-medium">Source</span><Input value={filters.source} onChange={(event) => setFilters((current) => ({ ...current, source: event.target.value }))} maxLength={120} placeholder="Any source" /></label>
           <label className="space-y-1.5"><span className="text-xs font-medium">From</span><Input type="date" value={filters.from} aria-invalid={Boolean(filterError) || undefined} aria-describedby={filterError ? "digest-date-error" : undefined} onChange={(event) => { setFilterError(""); setFilters((current) => ({ ...current, from: event.target.value })); }} /></label>
           <label className="space-y-1.5"><span className="text-xs font-medium">To</span><Input type="date" value={filters.to} aria-invalid={Boolean(filterError) || undefined} aria-describedby={filterError ? "digest-date-error" : undefined} onChange={(event) => { setFilterError(""); setFilters((current) => ({ ...current, to: event.target.value })); }} /></label>
         </div>
-        <div className="mt-4 flex flex-col gap-4 border-t border-border pt-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="mt-4">
           <label className="w-full space-y-1.5 sm:max-w-xs"><span className="text-xs font-medium">Group by</span><select value={filters.groupBy} onChange={(event) => setFilters((current) => ({ ...current, groupBy: event.target.value as DigestFilters["groupBy"] }))} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="none">No grouping</option><option value="day">Day</option><option value="week">Week</option></select></label>
-          <div className="flex flex-wrap gap-2"><Button type="button" variant="ghost" onClick={clearFilters}>Clear filters</Button><Button type="submit" disabled={status === "loading"}>Apply filters</Button></div>
         </div>
+        </details>
+        <div className="mt-4 flex flex-wrap gap-2"><Button type="button" variant="ghost" onClick={clearFilters}>Clear filters</Button><Button type="submit" disabled={status === "loading"}>Apply filters</Button></div>
         {filterError && <p id="digest-date-error" role="alert" className="mt-3 text-sm text-destructive">{filterError}</p>}
       </form>
 
       <section aria-label="Personalized digest" aria-busy={status === "loading"} className="mt-7">
-        {status === "loading" && <p role="status" className="rounded-md border border-border px-4 py-8 text-center text-sm text-muted-foreground">Loading your digest...</p>}
+        {status === "loading" && <div role="status" className="py-6"><span className="sr-only">Loading your digest...</span><div aria-hidden="true" className="space-y-5 motion-safe:animate-pulse"><div className="h-3 w-28 rounded bg-muted" /><div className="h-7 w-3/4 rounded bg-muted" /><div className="h-4 w-full rounded bg-muted" /><div className="h-4 w-2/3 rounded bg-muted" /></div></div>}
         {status === "error" && <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-7 text-center"><p className="text-sm">{error}</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button></div>}
         {status === "ready" && sections.every((section) => section.entries.length === 0) && <div className="rounded-md border border-border px-4 py-9 text-center"><h2 className="font-editorial text-lg">No digest items found</h2><p className="mt-2 text-sm text-muted-foreground">There are no digest items for these filters. No schedule or generation status is inferred.</p></div>}
         {status === "ready" && sections.some((section) => section.entries.length > 0) && <div className="space-y-8">
@@ -380,7 +411,7 @@ export function DigestFeed() {
               <h2 className="font-editorial text-lg tracking-tight">{section.label ?? "Stories"}</h2>
               <p className="text-sm text-muted-foreground">{section.entries.length} {section.entries.length === 1 ? "story" : "stories"}</p>
             </div>
-            <div className="space-y-3">{section.entries.map((entry) => <DigestCard key={entry.story.id} entry={entry} onToggleSave={(item) => void toggleSave(item)} onListen={playAudio} busy={savingIds.has(entry.story.id)} saveError={saveErrors[entry.story.id] ?? ""} />)}</div>
+            <ul className="divide-y divide-border">{section.entries.map((entry) => <li key={entry.story.id}><DigestCard entry={entry} onToggleSave={(item) => void toggleSave(item)} onListen={playAudio} busy={savingIds.has(entry.story.id)} saveError={saveErrors[entry.story.id] ?? ""} /></li>)}</ul>
           </section>)}
           {moreError && <p role="alert" className="text-sm text-destructive">{moreError}</p>}
           {nextCursor && urlPage.page < MAX_URL_PAGE && <div className="text-center"><Button type="button" variant="outline" onClick={loadNextPage} disabled={loadingMore}>{loadingMore && <LoaderCircle aria-hidden="true" className="animate-spin" />}{loadingMore ? "Loading more..." : moreError ? "Retry loading digest items" : "Load more digest items"}</Button></div>}

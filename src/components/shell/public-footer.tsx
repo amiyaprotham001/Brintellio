@@ -4,17 +4,17 @@ import { publicFooterGroups } from "./public-navigation";
 export function PublicFooter() {
   return (
     <footer className="border-t border-border bg-card">
-      <div className="page-container grid gap-12 py-12 sm:py-16 md:grid-cols-[minmax(0,1.5fr)_minmax(15rem,1fr)] lg:gap-20 lg:py-20">
+      <div className="page-container grid gap-10 py-12 md:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] lg:gap-16 lg:py-14">
         <div className="max-w-xl">
           <Link href="/" className="inline-flex items-center gap-3 rounded-sm">
             <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-md bg-primary font-editorial text-lg font-semibold text-primary-foreground">B</span>
             <span className="text-sm font-semibold tracking-tight">Brintellio</span>
           </Link>
-          <p className="mt-7 font-editorial text-2xl leading-snug tracking-tight sm:text-3xl">Make space for a more thoughtful way forward.</p>
-          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">A calmer home for the ideas and information that matter.</p>
+          <p className="mt-7 max-w-sm font-editorial text-2xl leading-snug tracking-tight sm:text-3xl">A clearer path from information to understanding.</p>
+          <p className="mt-3 max-w-sm text-sm leading-relaxed text-muted-foreground">An information, research and knowledge intelligence platform in development.</p>
         </div>
 
-        <div className="grid grid-cols-2 gap-8 md:grid-cols-3">
+        <div className="grid grid-cols-2 gap-8 lg:grid-cols-3">
           {publicFooterGroups.map(({ label, links }) => (
             <nav key={label} aria-label={label}>
               <h2 className="text-[11px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">{label}</h2>

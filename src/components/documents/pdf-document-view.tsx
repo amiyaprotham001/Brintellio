@@ -25,6 +25,8 @@ export function PdfDocumentView({ url, pageNumber, zoom, fitToWidth, textSelecti
   const [renderError, setRenderError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [renderAttempt, setRenderAttempt] = useState(0);
+  const [renderedPage, setRenderedPage] = useState("");
+  const renderKey = `${pageNumber}:${zoom}:${fitToWidth}:${containerWidth}:${renderAttempt}`;
 
   useEffect(() => {
     let disposed = false;
@@ -38,7 +40,9 @@ export function PdfDocumentView({ url, pageNumber, zoom, fitToWidth, textSelecti
     }, PDF_LOAD_TIMEOUT_MS);
     setPdfDocument(null);
     setLoadError("");
-    void import("pdfjs-dist").then((pdfjs) => {
+    setRenderError("");
+    setRenderedPage("");
+    void import("pdfjs-dist/build/pdf.min.mjs").then((pdfjs) => {
       if (disposed || timedOut) return;
       pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
       loadingTask = pdfjs.getDocument({ url, disableAutoFetch: true, disableStream: true, rangeChunkSize: 65536, isEvalSupported: false });
@@ -82,6 +86,7 @@ export function PdfDocumentView({ url, pageNumber, zoom, fitToWidth, textSelecti
 
     async function renderPage() {
       setRenderError("");
+      setRenderedPage("");
       const page = await activeDocument!.getPage(pageNumber);
       if (cancelled) return;
       const baseViewport = page.getViewport({ scale: 1 });
@@ -108,9 +113,10 @@ export function PdfDocumentView({ url, pageNumber, zoom, fitToWidth, textSelecti
       if (cancelled) return;
       const textContent = await page.getTextContent();
       if (cancelled) return;
-      const pdfjs = await import("pdfjs-dist");
+      const pdfjs = await import("pdfjs-dist/build/pdf.min.mjs");
       textLayer = new pdfjs.TextLayer({ textContentSource: textContent, container: textContainer, viewport });
       await textLayer.render();
+      if (!cancelled) setRenderedPage(renderKey);
     }
 
     void renderPage().catch((error: unknown) => {
@@ -123,11 +129,14 @@ export function PdfDocumentView({ url, pageNumber, zoom, fitToWidth, textSelecti
       textLayer?.cancel();
       textContainer.replaceChildren();
     };
-  }, [containerWidth, fitToWidth, pageNumber, pdfDocument, renderAttempt, zoom]);
+  }, [containerWidth, fitToWidth, pageNumber, pdfDocument, renderKey, zoom]);
 
-  return <div ref={containerRef} aria-busy={!loadError && !pdfDocument} className="min-h-40 overflow-auto rounded-md bg-muted/40 p-3 sm:p-5">
+  const rendering = Boolean(pdfDocument && renderedPage !== renderKey && !renderError);
+
+  return <div ref={containerRef} role="region" aria-label="PDF page viewport" tabIndex={0} aria-busy={!loadError && (!pdfDocument || rendering)} className="min-h-40 overflow-auto rounded-md bg-muted/40 p-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:p-5">
     {loadError ? <div role="alert" className="mx-auto max-w-reading py-12 text-center text-sm text-destructive"><p>{loadError}</p><Button type="button" variant="outline" className="mt-3" onClick={() => setLoadAttempt((value) => value + 1)}>Retry PDF preview</Button></div> : !pdfDocument ? <p role="status" className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">Loading secure PDF preview...</p> : <div className="mx-auto w-fit max-w-none shadow-lg ring-1 ring-border-strong">
-      <div className="document-pdf-page relative bg-document-page" style={{ width: "fit-content", minWidth: 1 }}>
+      {rendering && <p role="status" className="p-4 text-center text-sm text-muted-foreground">Rendering page {pageNumber}...</p>}
+      <div aria-hidden={renderedPage !== renderKey || undefined} className={`document-pdf-page relative bg-document-page ${renderedPage !== renderKey ? "invisible" : ""}`} style={{ width: "fit-content", minWidth: 1 }}>
         <canvas ref={canvasRef} className="block" aria-label={`PDF page ${pageNumber}`} />
         <div ref={textLayerRef} role="document" aria-label={`Text content for PDF page ${pageNumber}`} className={`textLayer ${textSelection ? "" : "pointer-events-none select-none"}`} />
       </div>

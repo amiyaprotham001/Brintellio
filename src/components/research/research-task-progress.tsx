@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { LoaderCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { createRequestId, fetchApi as fetch } from "@/lib/api/client";
 import { isRecord, optionalText } from "@/lib/discover/contracts";
+import { isNavigableResearchTaskId } from "@/lib/research-task-id";
 import { parseResearchReport, parseResearchSources, type ResearchReport, type ResearchSource } from "@/lib/research/report-contract";
 import { parseResearchTaskStatus, researchStatusLabels, researchStatusVariant, researchWorkflowStages, type ResearchTaskStatus, type ResearchWorkflowStage } from "@/lib/research/lifecycle";
 import { ResearchReportView } from "./research-report";
@@ -34,13 +35,17 @@ export function isResearchTaskActive(status: string) {
   return parsed !== null && activeStatuses.has(parsed);
 }
 
+export function researchTaskElementId(taskId: string) {
+  return `research-task-${encodeURIComponent(taskId)}`;
+}
+
 function parseTaskDetail(value: unknown, expectedId: string): ResearchTaskDetail | null {
   if (!isRecord(value)) return null;
   const data = isRecord(value.data) ? value.data : value;
   if (typeof data.id !== "string" && typeof data.taskId !== "string") return null;
   const id = typeof data.id === "string" ? data.id : data.taskId as string;
   const status = parseStatus(data.status);
-  if (id !== expectedId || !status) return null;
+  if (!isNavigableResearchTaskId(id) || id !== expectedId || !status) return null;
 
   let progress: TaskProgress | undefined;
   if (isRecord(data.progress)) {
@@ -71,7 +76,7 @@ function parseTaskDetail(value: unknown, expectedId: string): ResearchTaskDetail
 
 function taskErrorMessage(error: unknown) {
   const reason = error instanceof Error ? error.message : "request";
-  if (reason === "unavailable") return "Task status is not connected yet. The accepted task remains in your session and can be checked again later.";
+  if (reason === "unavailable") return "Task status is unavailable or could not be found.";
   if (reason === "session") return "Your session could not be verified. Sign in again to view this task.";
   if (reason === "permission") return "The research service denied access to this task. Its current state is not available.";
   if (reason === "response") return "The research service returned an unreadable task status.";
@@ -81,6 +86,7 @@ function taskErrorMessage(error: unknown) {
 type ResearchTaskProgressProps = { taskId: string; initialQuestion?: string; onFollowUp: () => void };
 
 export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: ResearchTaskProgressProps) {
+  const sourceHeadingId = useId();
   const [task, setTask] = useState<ResearchTaskDetail | null>(null);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -88,11 +94,29 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
   const [actionBusy, setActionBusy] = useState<"retry" | "cancel" | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const retryRequestKey = useRef<string | null>(null);
+  const stopPolling = useRef<() => void>(() => {});
+  const actionInFlight = useRef(false);
+  const generation = useRef(0);
+  const currentTaskId = useRef(taskId);
+  currentTaskId.current = taskId;
+  const lastStatus = useRef<ResearchTaskStatus | null>(null);
+
+  useEffect(() => {
+    setTask(null);
+    setLoadError("");
+    setActionError("");
+    setActionBusy(null);
+    actionInFlight.current = false;
+    retryRequestKey.current = null;
+    lastStatus.current = null;
+    return () => { generation.current += 1; };
+  }, [taskId]);
 
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | undefined;
+    let unknownStatusRetries = 0;
 
     const poll = async () => {
       controller = new AbortController();
@@ -105,32 +129,49 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
         const detail = parseTaskDetail(await response.json(), taskId);
         if (!detail) throw new Error("response");
         if (stopped) return;
+        lastStatus.current = detail.status;
         setTask(detail);
         setLoadError("");
+        setActionError("");
         setLoading(false);
         if (activeStatuses.has(detail.status)) timer = setTimeout(() => void poll(), 5000);
       } catch (error) {
         if (stopped || controller?.signal.aborted) return;
-        setLoadError(taskErrorMessage(error));
-        setLoading(false);
         const reason = error instanceof Error ? error.message : "request";
-        if (reason !== "unavailable" && reason !== "session" && reason !== "permission" && reason !== "response") {
+        setLoadError(!lastStatus.current && !["unavailable", "session", "permission", "response"].includes(reason) ? "Task status could not be loaded. Its current state is unknown." : taskErrorMessage(error));
+        setLoading(false);
+        if (reason === "session" || reason === "permission" || reason === "unavailable") {
+          lastStatus.current = null;
+          setTask(null);
+        }
+        if (reason !== "unavailable" && reason !== "session" && reason !== "permission" && reason !== "response" && (lastStatus.current ? activeStatuses.has(lastStatus.current) : unknownStatusRetries++ < 3)) {
           timer = setTimeout(() => void poll(), 10000);
         }
       }
     };
 
-    setLoading(true);
-    void poll();
-    return () => {
+    const stop = () => {
       stopped = true;
       controller?.abort();
       if (timer) clearTimeout(timer);
     };
+    stopPolling.current = stop;
+    if (!isNavigableResearchTaskId(taskId)) {
+      setLoading(false);
+      setLoadError("This task ID is not valid for navigation.");
+      return stop;
+    }
+    setLoading(true);
+    void poll();
+    return stop;
   }, [taskId, refreshToken]);
 
   async function runAction(action: "retry" | "cancel") {
-    if (!task) return;
+    if (!isNavigableResearchTaskId(taskId) || !task || task.id !== taskId || task.actions?.[action] !== true || actionInFlight.current) return;
+    actionInFlight.current = true;
+    stopPolling.current();
+    setLoading(false);
+    const actionGeneration = generation.current;
     const idempotencyKey = action === "retry" ? (retryRequestKey.current ??= createRequestId()) : null;
     setActionBusy(action);
     setActionError("");
@@ -144,13 +185,22 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
       if (response.status !== 200 && response.status !== 202) throw new Error("response");
       const detail = parseTaskDetail(await response.json(), taskId);
       if (!detail) throw new Error("response");
+      if (currentTaskId.current !== taskId || generation.current !== actionGeneration) return;
       if (action === "retry") retryRequestKey.current = null;
+      lastStatus.current = detail.status;
       setTask(detail);
-      setRefreshToken((value) => value + 1);
+      setLoadError("");
+      if (activeStatuses.has(detail.status)) setRefreshToken((value) => value + 1);
     } catch (error) {
-      setActionError(taskErrorMessage(error));
+      if (currentTaskId.current !== taskId || generation.current !== actionGeneration) return;
+      const reason = error instanceof Error ? error.message : "request";
+      setActionError(["unavailable", "session", "permission", "response"].includes(reason) ? taskErrorMessage(error) : "The research action could not be confirmed. Refresh status before trying again.");
+      if (lastStatus.current && activeStatuses.has(lastStatus.current)) setRefreshToken((value) => value + 1);
     } finally {
-      setActionBusy(null);
+      if (currentTaskId.current === taskId && generation.current === actionGeneration) {
+        actionInFlight.current = false;
+        setActionBusy(null);
+      }
     }
   }
 
@@ -165,11 +215,11 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
   const reportComplete = task?.status === "completed" || task?.status === "completed_with_limitations";
 
   return (
-    <article id={`research-task-${taskId}`} aria-label={`Research task ${taskId}`} className="scroll-mt-8 overflow-hidden rounded-lg border border-border bg-card">
-      <header className="border-b border-border bg-muted/20 p-4 sm:p-5">
+    <article id={isNavigableResearchTaskId(taskId) ? researchTaskElementId(taskId) : undefined} tabIndex={-1} aria-label={`Research task ${taskId}`} className="scroll-mt-8 overflow-hidden rounded-lg border border-border bg-card">
+      <header className="border-b border-border bg-muted/30 p-4 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-muted-foreground">Research task · {taskId}</p>
+            <p className="break-all text-xs font-medium text-muted-foreground"><span className="font-semibold uppercase tracking-[0.08em]">Research task</span> · {taskId}</p>
             {taskQuestion && <h3 className="mt-2 break-words font-editorial text-lg leading-snug sm:text-xl">{taskQuestion}</h3>}
             <p className={`${taskQuestion ? "mt-2" : "mt-1"} text-sm font-medium`} aria-live="polite">{status}</p>
           </div>
@@ -177,12 +227,12 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
         </div>
       </header>
 
-      <div className="p-4 sm:p-5">
+      <div className="p-4 sm:p-6">
         {loading && !task && <div aria-hidden="true" className="mb-5 space-y-4">
           <div className="grid gap-2 sm:grid-cols-3">{researchWorkflowStages.map((stage) => <div key={stage.id} className="rounded-md border border-border p-3"><Skeleton className="h-4 w-2/3" /><Skeleton className="mt-2 h-3 w-full" /></div>)}</div>
           <div className="rounded-md border border-border bg-background p-4"><Skeleton className="h-5 w-1/3" /><Skeleton className="mt-4 h-3 w-full" /><Skeleton className="mt-2 h-3 w-5/6" /></div>
         </div>}
-        {activeStatuses.has(task?.status ?? "failed") && <section aria-label="Research workflow stages" className="mb-5 rounded-lg border border-border bg-background p-3 sm:p-4">
+        {activeStatuses.has(task?.status ?? "failed") && <section role="group" aria-label="Research workflow stages" className="mb-5 rounded-lg border border-border bg-background p-3 sm:p-4">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h4 className="text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">Research workflow</h4>
             <p className="text-xs text-muted-foreground">The highlighted stage is reported by the service.</p>
@@ -211,8 +261,8 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
       {reportComplete && task.report && <ResearchReportView report={{ ...task.report, question: task.report.question ?? task.question ?? initialQuestion ?? null }} reportId={taskId} partial={task.status === "completed_with_limitations"} onFollowUp={onFollowUp} />}
       {reportComplete && !task.report && <p className="rounded-md border border-border bg-muted/30 px-3 py-3 text-sm text-muted-foreground">The research service marked this task {task.status === "completed_with_limitations" ? "partially complete" : "complete"} but did not return a report.</p>}
 
-      {task && task.sources.length > 0 && !(reportComplete && task.report) && <section aria-labelledby={`research-task-sources-${taskId}`} className="mt-5 rounded-lg border border-border bg-background p-4">
-        <h4 id={`research-task-sources-${taskId}`} className="text-sm font-semibold">Sources returned by the service</h4>
+      {task && task.sources.length > 0 && !(reportComplete && task.report) && <section role="group" aria-labelledby={sourceHeadingId} className="mt-5 rounded-lg border border-border bg-background p-4">
+        <h4 id={sourceHeadingId} className="text-sm font-semibold">Sources returned by the service</h4>
         <p className="mt-1 text-xs text-muted-foreground">These source records may change as research continues.</p>
         <ol className="mt-2 divide-y divide-border">
           {task.sources.map((source, index) => <li key={source.id} className="flex min-w-0 flex-col gap-1 py-3 first:pt-2 last:pb-0 sm:flex-row sm:items-baseline sm:gap-3"><span className="shrink-0 text-xs text-muted-foreground">[{index + 1}]</span><a href={source.url} target="_blank" rel="noreferrer" className="min-w-0 break-words text-sm font-medium underline decoration-border underline-offset-4 hover:text-primary">{source.title}</a>{source.publisher && <span className="break-words text-xs text-muted-foreground">{source.publisher}</span>}</li>)}
@@ -220,13 +270,13 @@ export function ResearchTaskProgress({ taskId, initialQuestion, onFollowUp }: Re
       </section>}
 
       {loading && <p role="status" className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />Loading status from the research service...</p>}
-      {loadError && <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><p role="alert" className="text-sm text-destructive">{loadError}</p><Button type="button" variant="outline" size="sm" onClick={refreshStatus}><RefreshCw aria-hidden="true" />Refresh status</Button></div>}
+      {loadError && <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><p role="alert" className="text-sm text-destructive">{loadError}</p>{isNavigableResearchTaskId(taskId) && <Button type="button" variant="outline" size="sm" onClick={refreshStatus}><RefreshCw aria-hidden="true" />Refresh status</Button>}</div>}
       {task && activeStatuses.has(task.status) && !loadError && <p className="mt-3 text-xs text-muted-foreground">Status is refreshed from the service every 5 seconds. No progress is estimated between updates.</p>}
-      {actionError && <p role="alert" className="mt-3 text-sm text-destructive">{actionError}</p>}
+      {actionError && <div className="mt-3 flex flex-wrap items-center gap-3"><p role="alert" className="text-sm text-destructive">{actionError}</p><Button type="button" variant="outline" size="sm" onClick={refreshStatus} disabled={loading}><RefreshCw aria-hidden="true" />Refresh status</Button></div>}
 
-      {(task?.actions?.retry || task?.actions?.cancel) && <div className="mt-4 flex flex-wrap gap-2 border-t border-border pt-4">
-        {task.actions.retry && <Button type="button" variant="outline" size="sm" disabled={actionBusy !== null} onClick={() => void runAction("retry")}>{actionBusy === "retry" && <LoaderCircle aria-hidden="true" className="animate-spin" />}Retry research</Button>}
-        {task.actions.cancel && <Button type="button" variant="outline" size="sm" disabled={actionBusy !== null} onClick={() => void runAction("cancel")}>{actionBusy === "cancel" && <LoaderCircle aria-hidden="true" className="animate-spin" />}Cancel research</Button>}
+      {!loadError && !actionError && (task?.actions?.retry || task?.actions?.cancel) && <div className="mt-4 flex flex-wrap gap-2 border-t border-border pt-4">
+        {task.actions.retry && <Button type="button" variant="outline" size="sm" disabled={actionBusy !== null || loading} onClick={() => void runAction("retry")}>{actionBusy === "retry" && <LoaderCircle aria-hidden="true" className="animate-spin" />}Retry research</Button>}
+        {task.actions.cancel && <Button type="button" variant="outline" size="sm" disabled={actionBusy !== null || loading} onClick={() => void runAction("cancel")}>{actionBusy === "cancel" && <LoaderCircle aria-hidden="true" className="animate-spin" />}Cancel research</Button>}
       </div>}
       </div>
     </article>

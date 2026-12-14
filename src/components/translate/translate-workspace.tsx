@@ -20,8 +20,8 @@ type OperationState = "idle" | "submitting" | "polling" | "status-error";
 type PendingTranslation = { text: string; sourceLanguage: string; targetLanguage: string; mode: TranslateMode; style: string | null };
 type DisplayResult = TranslationResult & { sourceText: string; requestedSourceLanguage: string };
 
-function languageName(code: string, capabilities: TranslateCapabilities) {
-  return capabilities.languages.find((language) => language.code === code)?.label ?? code;
+function languageName(code: string, capabilities: TranslateCapabilities | null) {
+  return capabilities?.languages.find((language) => language.code === code)?.label ?? code;
 }
 
 function resultMatchesRequest(result: TranslationResult, request: PendingTranslation, capabilities: TranslateCapabilities) {
@@ -38,6 +38,8 @@ function operationError(status: number) {
   if (status === 403) return "You are not authorized to use this translation service.";
   if (status === 404) return "The translation service is not connected. No translation was produced.";
   if (status === 413) return "This text is too long for the translation service.";
+  if (status === 429) return "The translation service has reached a rate or usage limit. Your source text is preserved; try again later.";
+  if (status === 503 || status === 502 || status === 504) return "The translation provider is unavailable. Your source text is preserved; try again later.";
   return "The translation service could not complete this request. No result is shown.";
 }
 
@@ -62,6 +64,7 @@ export function TranslateWorkspace() {
   const [operationErrorText, setOperationErrorText] = useState("");
   const [fieldError, setFieldError] = useState("");
   const [result, setResult] = useState<DisplayResult | null>(null);
+  const [completionMessage, setCompletionMessage] = useState("");
   const [taskId, setTaskId] = useState("");
   const [pending, setPending] = useState<PendingTranslation | null>(null);
   const [pollRetryKey, setPollRetryKey] = useState(0);
@@ -128,7 +131,8 @@ export function TranslateWorkspace() {
           setPending(null);
           return;
         }
-        setResult({ ...task.result, sourceText: request.text, requestedSourceLanguage: request.sourceLanguage });
+        setResult({ ...task.result, style: request.style, sourceText: request.text, requestedSourceLanguage: request.sourceLanguage });
+        setCompletionMessage(task.result.mode === "simplify" ? "Simplification complete." : "Translation complete.");
         setOperationErrorText("");
         setOperationState("idle");
         setTaskId("");
@@ -158,8 +162,8 @@ export function TranslateWorkspace() {
     setOperationState("idle");
     setOperationErrorText("");
     setFieldError("");
-    setResult(null);
     setCopyState("idle");
+    setCompletionMessage("");
   }
 
   function retryTaskStatus() {
@@ -188,6 +192,7 @@ export function TranslateWorkspace() {
     setFieldError(validationError);
     setOperationErrorText("");
     setCopyState("idle");
+    setCompletionMessage("");
     if (validationError || !capabilities) return;
     const request: PendingTranslation = { text: sourceText, sourceLanguage, targetLanguage, mode, style: mode === "simplify" ? style : null };
     const body = { text: request.text, sourceLanguage: request.sourceLanguage, targetLanguage: request.targetLanguage, mode: request.mode, ...(request.style ? { style: request.style } : {}) };
@@ -198,7 +203,6 @@ export function TranslateWorkspace() {
     submissionRequest.current = pendingRequest;
     const controller = new AbortController();
     submitController.current = controller;
-    setResult(null);
     setOperationState("submitting");
     try {
       const response = await fetch("/api/v1/translate", {
@@ -214,7 +218,8 @@ export function TranslateWorkspace() {
         setPending(request);
         if (task.status === "completed" && task.result) {
           if (!resultMatchesRequest(task.result, request, capabilities)) throw new Error("The service returned a result that did not match the requested operation.");
-          setResult({ ...task.result, sourceText: request.text, requestedSourceLanguage: request.sourceLanguage });
+          setResult({ ...task.result, style: request.style, sourceText: request.text, requestedSourceLanguage: request.sourceLanguage });
+          setCompletionMessage(task.result.mode === "simplify" ? "Simplification complete." : "Translation complete.");
           setOperationState("idle");
           setPending(null);
         } else if (task.status === "failed") {
@@ -228,14 +233,15 @@ export function TranslateWorkspace() {
         const parsed = parseTranslationResult(await response.json());
         if (!parsed || !resultMatchesRequest(parsed, request, capabilities)) throw new Error("response");
         if (submissionRequest.current?.key === pendingRequest.key) submissionRequest.current = null;
-        setResult({ ...parsed, sourceText: request.text, requestedSourceLanguage: request.sourceLanguage });
+        setResult({ ...parsed, style: request.style, sourceText: request.text, requestedSourceLanguage: request.sourceLanguage });
+        setCompletionMessage(parsed.mode === "simplify" ? "Simplification complete." : "Translation complete.");
         setOperationState("idle");
       }
     } catch (error) {
       if (controller.signal.aborted) return;
       const reason = error instanceof Error ? error.message : "request";
       const status = Number(reason);
-      setOperationErrorText(Number.isInteger(status) && status > 0 ? operationError(status) : reason === "response" ? "The translation service did not return a valid result. No translation is shown." : reason);
+      setOperationErrorText(Number.isInteger(status) && status > 0 ? operationError(status) : reason === "response" ? "The translation service did not return a valid result. No translation is shown." : reason === "The service returned a result that did not match the requested operation." || reason === "The translation service reported that this task failed." ? reason : operationError(0));
       setTaskId("");
       setPending(null);
       setOperationState("idle");
@@ -256,6 +262,7 @@ export function TranslateWorkspace() {
 
   function resetWorkspace() {
     cancelCurrentOperation();
+    setResult(null);
     setSourceText("");
     setMode("translate");
     setSourceLanguage(capabilities?.autoDetect ? "auto" : capabilities?.languages[0]?.code ?? "");
@@ -267,15 +274,18 @@ export function TranslateWorkspace() {
   const canTranslate = capabilityState === "ready" && Boolean(capabilities?.enabled);
   const translationConfigured = Boolean(capabilities && (capabilities.languages.length > 1 || (capabilities.autoDetect && capabilities.languages.length > 0)));
   const canRunOperation = canTranslate && (mode === "translate" ? translationConfigured : Boolean(capabilities?.simplificationStyles.length));
-  const sourceLanguageInvalid = fieldError.startsWith("Choose a source") || fieldError.startsWith("Choose different source");
-  const targetLanguageInvalid = fieldError.startsWith("Choose a target") || fieldError.startsWith("Choose different source");
-  const styleInvalid = fieldError.startsWith("Choose a simplification style");
-  const textInvalid = fieldError.startsWith("Enter text") || fieldError.startsWith("Text must be");
+  const lengthError = capabilities && sourceText.length > capabilities.maxInputCharacters ? `Text must be ${capabilities.maxInputCharacters.toLocaleString()} characters or fewer.` : "";
+  const displayedFieldError = lengthError || fieldError;
+  const sourceLanguageInvalid = displayedFieldError.startsWith("Choose a source") || displayedFieldError.startsWith("Choose different source");
+  const targetLanguageInvalid = displayedFieldError.startsWith("Choose a target") || displayedFieldError.startsWith("Choose different source");
+  const styleInvalid = displayedFieldError.startsWith("Choose a simplification style");
+  const textInvalid = displayedFieldError.startsWith("Enter text") || displayedFieldError.startsWith("Text must be");
+  const resultIsPrevious = result && (result.sourceText !== sourceText || result.requestedSourceLanguage !== sourceLanguage || result.targetLanguage !== targetLanguage || result.mode !== mode || (mode === "simplify" && result.style !== null && result.style !== style) || busy || Boolean(operationErrorText));
 
   return <div className="page-container py-8 sm:py-10 lg:py-12">
-    <PageHeader eyebrow="Language intelligence" title="Translate" description="Translate or simplify text using only languages and processing modes supported by the configured service." />
+    <PageHeader eyebrow="Language intelligence" title="Translate" description="Work with source text and service-returned translations side by side. Available languages and styles depend on the service." />
 
-    {capabilityState === "loading" && <p role="status" className="mt-6 rounded-lg border border-border px-4 py-4 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />Loading translation capabilities...</p>}
+    {capabilityState === "loading" && <p role="status" className="mt-6 rounded-lg border border-border px-4 py-4 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin motion-reduce:animate-none" />Loading translation capabilities...</p>}
     {capabilityState === "error" && <div role="alert" className="mt-6 flex flex-col gap-3 rounded-lg border border-border p-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-sm">{capabilityError}</p><p className="mt-1 text-xs text-muted-foreground">Required API: GET /api/v1/translate/capabilities. No language support or translation is invented.</p></div><Button type="button" variant="outline" onClick={() => setRefreshKey((current) => current + 1)}>Retry capabilities</Button></div>}
     {capabilityState === "ready" && capabilities && !capabilities.enabled && <p role="status" className="mt-6 rounded-lg border border-border px-4 py-4 text-sm text-muted-foreground">The backend has not enabled translation. Your source text will remain local and no output can be generated.</p>}
 
@@ -300,16 +310,20 @@ export function TranslateWorkspace() {
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <section aria-labelledby="translate-source-title" className="min-w-0 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 id="translate-source-title" className="font-editorial text-xl">Original text</h2><span className="text-xs text-muted-foreground">{sourceText.length.toLocaleString()}{capabilities ? ` / ${capabilities.maxInputCharacters.toLocaleString()}` : " characters"}</span></div>
-          <Textarea aria-label="Source text" dir="auto" aria-invalid={textInvalid || undefined} aria-describedby={textInvalid ? "translate-field-error" : undefined} value={sourceText} maxLength={capabilities?.maxInputCharacters} onChange={(event) => { cancelCurrentOperation(); setSourceText(event.target.value); }} placeholder="Paste or type text in a supported language..." className="min-h-56 resize-y break-words text-start leading-relaxed [overflow-wrap:anywhere] sm:min-h-72" />
-          {fieldError && <p id="translate-field-error" role="alert" className="mt-2 text-sm text-destructive">{fieldError}</p>}
-          <div className="mt-4 flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:flex-wrap sm:items-center"><Button type="button" onClick={() => void submit()} disabled={!canRunOperation || busy}>{(operationState === "polling" || operationState === "submitting") && <LoaderCircle aria-hidden="true" className="animate-spin" />}{operationState === "polling" ? "Processing..." : operationState === "submitting" ? "Submitting..." : operationState === "status-error" ? "Status unavailable" : mode === "translate" ? "Translate text" : "Simplify text"}</Button><Button type="button" variant="outline" onClick={() => { cancelCurrentOperation(); setSourceText(""); }} disabled={!sourceText && !result}><Trash2 aria-hidden="true" />Clear</Button><Button type="button" variant="ghost" onClick={resetWorkspace}><RotateCcw aria-hidden="true" />Reset</Button></div>
+          <Textarea aria-label="Source text" dir="auto" aria-invalid={textInvalid || undefined} aria-describedby={textInvalid ? "translate-field-error" : undefined} value={sourceText} onChange={(event) => { cancelCurrentOperation(); setSourceText(event.target.value); }} placeholder="Paste or type text in a supported language..." className="min-h-56 resize-y break-words text-start leading-relaxed [overflow-wrap:anywhere] sm:min-h-72" />
+          {displayedFieldError && <p id="translate-field-error" role="alert" className="mt-2 text-sm text-destructive">{displayedFieldError}</p>}
+          <div className="mt-4 flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:flex-wrap sm:items-center"><Button type="button" onClick={() => void submit()} disabled={!canRunOperation || busy}>{(operationState === "polling" || operationState === "submitting") && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{operationState === "polling" ? "Processing..." : operationState === "submitting" ? "Submitting..." : operationState === "status-error" ? "Status unavailable" : mode === "translate" ? "Translate text" : "Simplify text"}</Button><Button type="button" variant="outline" onClick={() => { cancelCurrentOperation(); setSourceText(""); setResult(null); }} disabled={!sourceText && !result}><Trash2 aria-hidden="true" />Clear</Button><Button type="button" variant="ghost" onClick={resetWorkspace}><RotateCcw aria-hidden="true" />Reset</Button></div>
           {capabilities && <p className="mt-3 text-xs leading-relaxed text-muted-foreground">The service receives your text only when you submit. Source text is retained separately from every returned result.</p>}
+          {busy && <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Editing or clearing stops checking this request in this browser; it may still be processing on the service.</p>}
         </section>
 
         <section aria-labelledby="translate-result-title" className="min-w-0 rounded-xl border border-border bg-muted/20 p-4 shadow-soft sm:p-6">
+          <p role="status" aria-atomic="true" className="sr-only">{completionMessage}</p>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 id="translate-result-title" className="font-editorial text-xl">{result?.mode === "simplify" ? "Simplified content" : "Translation output"}</h2>{result && <Button type="button" variant="outline" size="sm" onClick={() => void copyResult()}><Clipboard aria-hidden="true" />Copy</Button>}</div>
+          {resultIsPrevious && <p role="status" className="mb-3 rounded-md border border-warning/20 bg-warning-soft px-3 py-2 text-sm">Previous result: it may not reflect the current text or selections.</p>}
+          {result && <p className="mb-3 text-xs leading-relaxed text-muted-foreground">Copy requires clipboard access in your browser. If unavailable, select the output and copy it manually. Download is not available here.</p>}
           {operationErrorText && <div role="alert" className="mb-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"><p>{operationErrorText}</p>{taskId && pending && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={operationState === "polling"} onClick={retryTaskStatus}><RotateCcw aria-hidden="true" />Retry task status</Button>}{!taskId && <p className="mt-2 text-xs">Your source text is preserved so you can adjust the request or retry.</p>}</div>}
-          {busy && operationState !== "status-error" && <p role="status" className="mb-3 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />{operationState === "polling" ? "Waiting for the translation service..." : "Sending text to the translation service..."}</p>}
+          {busy && operationState !== "status-error" && <p role="status" className="mb-3 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin motion-reduce:animate-none" />{operationState === "polling" ? "Waiting for the translation service..." : "Sending text to the translation service..."}</p>}
           {result ? <><p className="mb-3 text-xs text-muted-foreground">{result.mode === "simplify" ? `Simplified content · Target: ${languageName(result.targetLanguage, capabilities as TranslateCapabilities)} · Requested style: ${capabilities?.simplificationStyles.find((option) => option.code === result.style)?.label ?? capabilities?.simplificationStyles.find((option) => option.code === style)?.label ?? "not available"}` : `${result.requestedSourceLanguage === "auto" ? result.sourceLanguage ? `Detected source: ${languageName(result.sourceLanguage, capabilities as TranslateCapabilities)}` : "Detected source: not reported (automatic detection requested)" : `Source: ${languageName(result.requestedSourceLanguage, capabilities as TranslateCapabilities)}`} · Target: ${languageName(result.targetLanguage, capabilities as TranslateCapabilities)}`}</p><div lang={result.targetLanguage} dir="auto" className="min-h-56 whitespace-pre-wrap break-words rounded-md border border-border bg-background p-3 text-start text-sm leading-relaxed sm:min-h-72 sm:p-4">{result.output}</div>{copyState === "copied" && <p role="status" className="mt-2 text-xs text-muted-foreground"><Check aria-hidden="true" className="mr-1 inline size-3" />Copied to clipboard.</p>}{copyState === "error" && <p role="alert" className="mt-2 text-xs text-destructive">Could not access the clipboard. Select and copy the result manually.</p>}<details className="mt-4 rounded-md border border-border bg-background p-3"><summary className="cursor-pointer text-sm font-medium">View original text submitted</summary><p lang={result.requestedSourceLanguage === "auto" ? undefined : result.requestedSourceLanguage} dir="auto" className="mt-3 whitespace-pre-wrap break-words text-start text-sm leading-relaxed">{result.sourceText}</p></details></> : <div role="region" aria-label="Translation result" aria-live="polite" className="flex min-h-56 items-center justify-center rounded-md border border-dashed border-border px-4 text-center text-sm leading-relaxed text-muted-foreground sm:min-h-72">{canTranslate ? <span><Languages aria-hidden="true" className="mx-auto mb-3 size-6" />Your translated or simplified text will appear here after the service returns a result.</span> : <span>A result will appear only after a translation service is configured and returns real output.</span>}</div>}
         </section>
       </div>

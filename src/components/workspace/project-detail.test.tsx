@@ -89,7 +89,7 @@ describe("Project detail", () => {
     render(<ProjectDetailView workspaceId="personal-1" projectId="project-1" />);
 
     await user.click(await screen.findByRole("button", { name: "Delete project" }));
-    expect(screen.getByRole("dialog").textContent).toContain("Related resources are not deleted");
+    expect(screen.getByRole("dialog").textContent).toContain("requests removal of the project");
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete project" }));
 

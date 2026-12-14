@@ -15,7 +15,7 @@ export function StoryDates({ publishedAt, retrievedAt }: { publishedAt: string |
   const published = formatDiscoverTimestamp(publishedAt);
   const retrieved = formatDiscoverTimestamp(retrievedAt ?? null);
   return (
-    <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm leading-relaxed">
+    <dl className="source-trail">
       <div>
         <dt className="inline font-medium text-muted-foreground">{published ? "Published " : "Publication date "}</dt>
         <dd className="inline">{published ? <time dateTime={publishedAt ?? undefined}>{published}</time> : "not provided"}</dd>

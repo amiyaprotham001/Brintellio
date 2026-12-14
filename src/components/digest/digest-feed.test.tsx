@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DigestFeed } from "./digest-feed";
@@ -137,13 +137,78 @@ describe("Digest experience", () => {
     expect(await screen.findByRole("button", { name: "Save A digest story" })).toBeDefined();
   });
 
+  it("keeps the reported saved state when removal is accepted but not confirmed", async () => {
+    const user = userEvent.setup();
+    installFetch(async (input, init) => {
+      if (String(input).includes("/api/v1/digests")) return httpResponse(digestResponse({ entries: [{ ...entry, story: { ...entry.story, savedItemId: "saved-article" } }] }));
+      if (init?.method === "DELETE") return httpResponse({}, 202);
+      return httpResponse({}, 500);
+    });
+    render(<DigestFeed />);
+    await user.click(await screen.findByRole("button", { name: "Remove A digest story from saved items" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Remove saved story?" })).getByRole("button", { name: "Remove saved story" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be confirmed");
+    expect(screen.getByRole("button", { name: "Remove A digest story from saved items" })).toBeDefined();
+  });
+
+  it("uses a later refresh to reconcile saved state changed elsewhere", async () => {
+    const user = userEvent.setup();
+    let savedItemId: string | null = null;
+    installFetch(async (_input, init) => {
+      if (init?.method === "POST") return httpResponse({ data: { id: "saved-1" } }, 201);
+      if (init?.method === "DELETE") return httpResponse(null, 204);
+      return httpResponse(digestResponse({ entries: [{ ...entry, story: { ...entry.story, savedItemId } }] }));
+    });
+    render(<DigestFeed />);
+    await user.click(await screen.findByRole("button", { name: "Save A digest story" }));
+    await screen.findByRole("button", { name: "Remove A digest story from saved items" });
+    await user.click(screen.getByRole("button", { name: "Refresh digest" }));
+    await screen.findByRole("button", { name: "Save A digest story" });
+
+    savedItemId = "saved-2";
+    await user.click(screen.getByRole("button", { name: "Save A digest story" }));
+    await user.click(await screen.findByRole("button", { name: "Remove A digest story from saved items" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove saved story" }));
+    await screen.findByRole("button", { name: "Save A digest story" });
+    await user.click(screen.getByRole("button", { name: "Refresh digest" }));
+    await screen.findByRole("button", { name: "Remove A digest story from saved items" });
+  });
+
+  it("preserves a confirmed save against a digest read started earlier", async () => {
+    const user = userEvent.setup();
+    let resolveRead!: (value: unknown) => void;
+    const delayed = new Promise<unknown>((resolve) => { resolveRead = resolve; });
+    let reads = 0;
+    installFetch(async (_input, init) => {
+      if (init?.method === "POST") return httpResponse({ data: { id: "saved-1" } }, 201);
+      reads += 1;
+      return reads === 1 ? httpResponse(digestResponse({ entries: [entry] }, "next")) : delayed;
+    });
+    render(<DigestFeed />);
+    await user.click(await screen.findByRole("button", { name: "Load more digest items" }));
+    await user.click(screen.getByRole("button", { name: "Save A digest story" }));
+    await screen.findByRole("button", { name: "Remove A digest story from saved items" });
+    await act(async () => resolveRead(httpResponse(digestResponse({ entries: [entry] }))));
+    expect(await screen.findByRole("button", { name: "Remove A digest story from saved items" })).toBeDefined();
+  });
+
+  it("keeps publication and retrieval dates distinct when publication is unknown", async () => {
+    installFetch(async () => httpResponse(digestResponse({ entries: [{ ...entry, story: { ...entry.story, publishedAt: null } }] })));
+    render(<DigestFeed />);
+    const article = await screen.findByRole("article");
+    const dates = article.querySelector("dl") as HTMLElement;
+    expect(within(dates).getByText("Publication date").nextElementSibling?.textContent).toBe("not provided");
+    expect(within(dates).getByText("Dec 10, 2026, 12:00 PM UTC")).toBeDefined();
+    expect(within(dates).queryByText("Dec 9, 2026, 12:00 PM UTC")).toBeNull();
+  });
+
   it("shows loading, empty, unavailable, and refresh retry states without generating status", async () => {
     const user = userEvent.setup();
     const fetchMock = installFetch(async () => httpResponse({ error: {} }, 404));
     render(<DigestFeed />);
 
     expect(screen.getByRole("status").textContent).toContain("Loading your digest");
-    expect((await screen.findByRole("alert")).textContent).toContain("Digest is not connected yet");
+    expect((await screen.findByRole("alert")).textContent).toContain("Digest is unavailable");
     expect(screen.queryByRole("article")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));

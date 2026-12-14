@@ -27,11 +27,15 @@ export type DocumentViewerResponse = {
 export type DocumentSearchMatch = { pageNumber: number; pageReference: string | null; snippet: string };
 
 export function safeDocumentResourceUrl(value: unknown, documentId: string, origin: string, externalHttps = false) {
-  if (typeof value !== "string" || !value.trim() || value.startsWith("//")) return null;
+  if (typeof value !== "string" || !value.trim() || value !== value.trim() || value.startsWith("//") || /[\\\u0000-\u001f\u007f]/.test(value)) return null;
   try {
     const url = new URL(value, origin);
     if (url.username || url.password || url.hash) return null;
-    if (url.origin === origin && value.startsWith(`/api/v1/documents/${encodeURIComponent(documentId)}/`)) return url.toString();
+    if (url.origin === origin) {
+      const prefix = `/api/v1/documents/${encodeURIComponent(documentId)}/`;
+      if (url.pathname.startsWith(prefix) && !/%(?:25|2f|5c|2e)/i.test(url.pathname.slice(prefix.length))) return url.toString();
+      return null;
+    }
     if (externalHttps && url.protocol === "https:" && isAllowedDocumentStorageOrigin(url.origin, origin)) return url.toString();
     return null;
   } catch {

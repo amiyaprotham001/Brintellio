@@ -6,6 +6,7 @@ import ProductLayout from "./layout";
 
 const mocks = vi.hoisted(() => ({
   createSupabaseServerClient: vi.fn(),
+  headers: vi.fn(),
   getUser: vi.fn(),
   redirect: vi.fn((path: string) => {
     throw new Error(`NEXT_REDIRECT:${path}`);
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
+vi.mock("next/headers", () => ({ headers: mocks.headers }));
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: mocks.createSupabaseServerClient }));
 vi.mock("@/components/audio", () => ({
   AudioPlayer: () => null,
@@ -25,7 +27,10 @@ vi.mock("@/components/shell/application-shell", () => ({
 }));
 
 afterEach(cleanup);
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.headers.mockResolvedValue(new Headers());
+});
 
 describe("protected application route boundary", () => {
   it("redirects when Supabase is not configured", async () => {
@@ -44,6 +49,14 @@ describe("protected application route boundary", () => {
     await expect(ProductLayout({ children: <p>Private content</p> })).rejects.toThrow("NEXT_REDIRECT:/login?next=%2Fapp");
 
     mocks.getUser.mockRejectedValueOnce(new Error("session unavailable"));
+    await expect(ProductLayout({ children: <p>Private content</p> })).rejects.toThrow("NEXT_REDIRECT:/login?next=%2Fapp");
+  });
+
+  it("preserves a safe deep link when the layout session check fails", async () => {
+    mocks.createSupabaseServerClient.mockResolvedValue(null);
+    mocks.headers.mockResolvedValue(new Headers({ "x-brintellio-return-path": "/app/library?type=document&page=2" }));
+    await expect(ProductLayout({ children: <p>Private content</p> })).rejects.toThrow(`NEXT_REDIRECT:/login?next=${encodeURIComponent("/app/library?type=document&page=2")}`);
+    mocks.headers.mockResolvedValue(new Headers({ "x-brintellio-return-path": "//attacker.example" }));
     await expect(ProductLayout({ children: <p>Private content</p> })).rejects.toThrow("NEXT_REDIRECT:/login?next=%2Fapp");
   });
 

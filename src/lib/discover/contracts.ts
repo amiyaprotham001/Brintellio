@@ -49,13 +49,24 @@ export function safeHttpUrl(value: unknown): string | null {
   }
 }
 
+function encodable(value: string) {
+  try { encodeURIComponent(value); return true; } catch { return false; }
+}
+
+function validRouteId(value: unknown): value is string {
+  return typeof value === "string" && Boolean(value.trim()) && value !== "." && value !== ".." && !/[\u0000-\u001f\u007f]/.test(value) && encodable(value);
+}
+
 export function parseRelatedStory(value: unknown): RelatedStory | null {
-  if (!isRecord(value) || typeof value.id !== "string" || typeof value.title !== "string") return null;
+  if (!isRecord(value) || !validRouteId(value.id) || typeof value.title !== "string" || !value.title.trim()) return null;
+  const sourceId = optionalText(value.sourceId);
+  const sourceName = optionalText(value.sourceName);
+  if ((sourceId && !encodable(sourceId)) || (sourceName && !encodable(sourceName))) return null;
   return {
     id: value.id,
     title: value.title,
-    sourceId: optionalText(value.sourceId),
-    sourceName: optionalText(value.sourceName),
+    sourceId,
+    sourceName,
     sourceUrl: safeHttpUrl(value.sourceUrl),
     articleUrl: safeHttpUrl(value.articleUrl),
     publishedAt: validDate(value.publishedAt),
@@ -65,24 +76,30 @@ export function parseRelatedStory(value: unknown): RelatedStory | null {
 }
 
 export function parseDiscoverStory(value: unknown): DiscoverStory | null {
-  if (!isRecord(value) || typeof value.id !== "string" || typeof value.title !== "string") return null;
+  if (!isRecord(value) || !validRouteId(value.id) || typeof value.title !== "string" || !value.title.trim()) return null;
+  if (value.relatedStories != null && !Array.isArray(value.relatedStories)) return null;
   const relatedStories = Array.isArray(value.relatedStories) ? value.relatedStories.map(parseRelatedStory) : [];
   if (relatedStories.some((story) => story === null)) return null;
+  const sourceId = optionalText(value.sourceId);
+  const sourceName = optionalText(value.sourceName);
+  const topicId = optionalText(value.topicId);
+  const savedItemId = optionalText(value.savedItemId);
+  if ((sourceId && !encodable(sourceId)) || (sourceName && !encodable(sourceName)) || (topicId && !validRouteId(topicId)) || (savedItemId && !validRouteId(savedItemId))) return null;
 
   return {
     id: value.id,
     title: value.title,
     excerpt: optionalText(value.excerpt),
-    sourceId: optionalText(value.sourceId),
-    sourceName: optionalText(value.sourceName),
+    sourceId,
+    sourceName,
     sourceUrl: safeHttpUrl(value.sourceUrl),
     articleUrl: safeHttpUrl(value.articleUrl),
     publishedAt: validDate(value.publishedAt),
     retrievedAt: validDate(value.retrievedAt),
     freshnessLabel: optionalText(value.freshnessLabel),
-    topicId: optionalText(value.topicId),
+    topicId,
     topicName: optionalText(value.topicName),
-    savedItemId: optionalText(value.savedItemId),
+    savedItemId,
     relatedStories: relatedStories as RelatedStory[],
   };
 }

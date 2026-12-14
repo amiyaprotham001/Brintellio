@@ -1,7 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ResearchDashboard } from "./research-dashboard";
+import { ResearchDashboard as Dashboard } from "./research-dashboard";
+
+function ResearchDashboard({ initialTaskId }: { initialTaskId?: string }) {
+  return <Dashboard initialTaskId={initialTaskId} submissionAvailable />;
+}
 
 afterEach(() => {
   cleanup();
@@ -25,6 +29,18 @@ function installFetch(implementation: (input: RequestInfo | URL, init?: RequestI
 }
 
 describe("research dashboard", () => {
+  it("keeps the draft editable and rejects form submission before capability is verified", async () => {
+    const fetchMock = installFetch(async () => httpResponse({ error: {} }, 404));
+    render(<Dashboard />);
+    await screen.findByText("Research history is not connected yet.");
+    const draft = screen.getByRole<HTMLTextAreaElement>("textbox", { name: /^Research question/ });
+    fireEvent.change(draft, { target: { value: "A draft question that must not be sent" } });
+    const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Submit research" });
+    expect(submit.disabled).toBe(true);
+    fireEvent.submit(submit.form!);
+    expect(draft.value).toBe("A draft question that must not be sent");
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
   it("validates the question and scope before making a submission", async () => {
     const user = userEvent.setup();
     const fetchMock = installFetch(async () => httpResponse({ error: {} }, 404));
@@ -143,6 +159,28 @@ describe("research dashboard", () => {
     expect(await screen.findByText(/Research request accepted by the service/)).toBeDefined();
   });
 
+  it("reuses the submission idempotency key after an uncertain response", async () => {
+    const user = userEvent.setup();
+    let attempts = 0;
+    const fetchMock = installFetch(async (_input, init) => {
+      if (init?.method === "POST") {
+        attempts += 1;
+        return attempts === 1 ? httpResponse({}, 500) : httpResponse({ taskId: "task-retry", status: "queued" }, 202);
+      }
+      return httpResponse(historyResponse([]));
+    });
+    render(<ResearchDashboard />);
+    await user.type(screen.getByPlaceholderText("What question should the research investigate?"), "How has public transit investment changed?");
+    await user.click(screen.getByRole("button", { name: "Submit research" }));
+    expect(await screen.findByText(/submission outcome could not be confirmed/)).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Submit research" }));
+    expect(await screen.findByText(/Research request accepted/)).toBeDefined();
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    const key = new Headers(posts[0][1]?.headers).get("Idempotency-Key");
+    expect(key).toBeTruthy();
+    expect(new Headers(posts[1][1]?.headers).get("Idempotency-Key")).toBe(key);
+  });
+
   it("opens a library-selected research task through the authorized task endpoint", async () => {
     const fetchMock = installFetch(async (input) => {
       if (String(input) === "/api/v1/research?") return httpResponse(historyResponse([]));
@@ -165,7 +203,7 @@ describe("research dashboard", () => {
     await user.click(screen.getByRole("button", { name: "Submit research" }));
 
     expect(await screen.findByText(/Research submission is not connected yet/)).toBeDefined();
-    expect(screen.getByText(/No research task was created/)).toBeDefined();
+    expect(screen.getByText(/request could not be confirmed/)).toBeDefined();
     expect(screen.queryByText(/Research completed/)).toBeNull();
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true);
   });
@@ -250,7 +288,7 @@ describe("research dashboard", () => {
 
     const taskCard = await screen.findByRole("article", { name: "Research task task-partial" });
     expect(within(taskCard).getByText("Partial results", { selector: "p" })).toBeDefined();
-    expect(within(taskCard).getByRole("region", { name: "Partial research report" })).toBeDefined();
+    expect(within(taskCard).getByRole("group", { name: "Partial research report" })).toBeDefined();
     const citation = within(taskCard).getByRole("link", { name: /Regional transit records \(source details\)/ });
     const source = within(taskCard).getAllByRole("link").find((link) => link.getAttribute("href") === "https://agency.example/transit");
     expect(source).toBeDefined();
@@ -274,7 +312,7 @@ describe("research dashboard", () => {
     render(<ResearchDashboard />);
 
     const taskCard = await screen.findByRole("article", { name: "Research task task-sources" });
-    const workflow = within(taskCard).getByRole("region", { name: "Research workflow stages" });
+    const workflow = within(taskCard).getByRole("group", { name: "Research workflow stages" });
     expect(within(workflow).getAllByRole("listitem").find((step) => step.getAttribute("aria-current") === "step")?.textContent).toContain("Analyze evidence");
     expect(within(workflow).getAllByText("Stage not reported as current")).toHaveLength(2);
     expect(within(taskCard).getByRole("heading", { name: "Sources returned by the service" })).toBeDefined();
@@ -353,5 +391,119 @@ describe("research dashboard", () => {
 
     await user.click(screen.getByRole("button", { name: "Write a follow-up research question" }));
     expect(screen.getByPlaceholderText("What question should the research investigate?")).toBe(document.activeElement);
+  });
+
+  it("rejects unsafe IDs from storage, initial input, history, and submission without changing the question", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/?taskId=..");
+    window.sessionStorage.setItem("brintellio.research.tracked-task-ids", JSON.stringify(["..", "bad\nvalue", "safe"]));
+    const fetchMock = installFetch(async (input, init) => {
+      if (init?.method === "POST") return httpResponse({ taskId: "..", status: "queued" }, 202);
+      if (String(input).startsWith("/api/v1/research?")) return httpResponse(historyResponse([
+        { id: ".", question: "Unsafe history", status: "completed", createdAt: "2026-12-01T10:00:00Z" },
+      ]));
+      return httpResponse({ data: { id: "safe", status: "completed" } });
+    });
+    render(<ResearchDashboard initialTaskId=".." />);
+    expect(await screen.findByRole("article", { name: "Research task safe" })).toBeDefined();
+    expect(screen.queryByText("Unsafe history")).toBeNull();
+    const question = screen.getByPlaceholderText("What question should the research investigate?") as HTMLTextAreaElement;
+    await user.type(question, "How has public transit investment changed?");
+    await user.click(screen.getByRole("button", { name: "Submit research" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("required accepted-task response");
+    expect(question.value).toBe("How has public transit investment changed?");
+    expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual(expect.not.arrayContaining(["/api/v1/research/..", "/api/v1/research/."]));
+  });
+
+  it("preserves opaque accepted IDs and current URL and form edits while submission is pending", async () => {
+    let resolveSubmission!: (response: unknown) => void;
+    const pending = new Promise<unknown>((resolve) => { resolveSubmission = resolve; });
+    const fetchMock = installFetch(async (input, init) => {
+      if (init?.method === "POST") return pending;
+      if (String(input).startsWith("/api/v1/research?")) return httpResponse(historyResponse([]));
+      return httpResponse({ data: { id: " task/one ", status: "completed" } });
+    });
+    render(<ResearchDashboard />);
+    const question = screen.getByPlaceholderText("What question should the research investigate?") as HTMLTextAreaElement;
+    fireEvent.change(question, { target: { value: "How has public transit investment changed?" } });
+    fireEvent.submit(screen.getByRole("form", { name: "New research form" }));
+    fireEvent.change(question, { target: { value: "An edited question while waiting" } });
+    window.history.replaceState(null, "", "/?q=latest");
+    await act(async () => { resolveSubmission(httpResponse({ taskId: " task/one ", status: "queued" }, 202)); });
+    expect(new URLSearchParams(window.location.search).get("taskId")).toBe(" task/one ");
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("latest");
+    expect(question.value).toBe("An edited question while waiting");
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => input === "/api/v1/research/%20task%2Fone%20")).toBe(true));
+  });
+
+  it("keeps a later history selection when a pending research submission is accepted", async () => {
+    const user = userEvent.setup();
+    let resolveSubmission!: (response: unknown) => void;
+    const pending = new Promise<unknown>((resolve) => { resolveSubmission = resolve; });
+    const historyTask = { id: "history-task", question: "A previously researched question", status: "failed", createdAt: "2026-12-01T10:00:00Z" };
+    installFetch(async (input, init) => {
+      if (init?.method === "POST") return pending;
+      if (String(input).startsWith("/api/v1/research?")) return httpResponse(historyResponse([historyTask]));
+      const id = String(input).split("/").at(-1);
+      return httpResponse({ data: { id, status: "failed" } });
+    });
+    render(<ResearchDashboard />);
+    await screen.findByText(historyTask.question);
+    const question = screen.getByPlaceholderText("What question should the research investigate?");
+    await user.type(question, "How has public transit investment changed?");
+    await user.click(screen.getByRole("button", { name: "Submit research" }));
+    expect(document.activeElement).toBe(question);
+
+    await user.click(within(screen.getByText(historyTask.question).closest("li") as HTMLElement).getByRole("button", { name: "View task" }));
+    expect(await screen.findByRole("article", { name: "Research task history-task" })).toBeDefined();
+    await act(async () => resolveSubmission(httpResponse({ taskId: "new-task", status: "queued" }, 202)));
+
+    expect(new URLSearchParams(window.location.search).get("taskId")).toBe("history-task");
+    expect(screen.getByRole("article", { name: "Research task history-task" })).toBeDefined();
+    expect(await screen.findByText(/Research request accepted by the service/)).toBeDefined();
+    expect(await screen.findByRole("article", { name: "Research task new-task" })).toBeDefined();
+  });
+
+  it("deduplicates history pages and restores selected failed or cancelled tasks from URL navigation", async () => {
+    const user = userEvent.setup();
+    const failed = { id: "failed-task", question: "Failed question", status: "failed", createdAt: "2026-12-01T10:00:00Z" };
+    const cancelled = { ...failed, id: "cancelled-task", question: "Cancelled question", status: "cancelled" };
+    installFetch(async (input) => {
+      const url = String(input);
+      if (url.startsWith("/api/v1/research?")) return httpResponse(url.includes("cursor=next") ? historyResponse([failed, cancelled, cancelled]) : historyResponse([failed, failed], "next"));
+      const id = url.endsWith("failed-task") ? "failed-task" : "cancelled-task";
+      return httpResponse({ data: { id, status: id === "failed-task" ? "failed" : "cancelled", actions: { retry: true } } });
+    });
+    const visit = render(<ResearchDashboard />);
+    await user.click(await screen.findByRole("button", { name: "Load more research" }));
+    expect(await screen.findByText("Cancelled question")).toBeDefined();
+    expect(screen.getAllByText("Failed question")).toHaveLength(1);
+    await user.click(within(screen.getByText("Failed question").closest("li") as HTMLElement).getByRole("button", { name: "View task" }));
+    expect(new URLSearchParams(window.location.search).get("taskId")).toBe("failed-task");
+    expect(await screen.findByRole("button", { name: "Retry research" })).toBeDefined();
+    expect(document.activeElement).toBe(screen.getByRole("article", { name: "Research task failed-task" }));
+    await user.click(within(screen.getByText("Cancelled question").closest("li") as HTMLElement).getByRole("button", { name: "View task" }));
+    expect(new URLSearchParams(window.location.search).get("taskId")).toBe("cancelled-task");
+    expect(await screen.findByRole("article", { name: "Research task cancelled-task" })).toBeDefined();
+    expect(screen.queryByRole("article", { name: "Research task failed-task" })).toBeNull();
+    window.history.back();
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("taskId")).toBe("failed-task"));
+    expect(await screen.findByRole("article", { name: "Research task failed-task" })).toBeDefined();
+    expect(screen.queryByRole("article", { name: "Research task cancelled-task" })).toBeNull();
+    visit.unmount();
+    render(<ResearchDashboard />);
+    expect(await screen.findByRole("article", { name: "Research task failed-task" })).toBeDefined();
+    expect(screen.getAllByRole("article", { name: "Research task failed-task" })).toHaveLength(1);
+  });
+
+  it("ignores a stale history response after filters change", async () => {
+    let resolveOld!: (response: unknown) => void;
+    const old = new Promise<unknown>((resolve) => { resolveOld = resolve; });
+    installFetch(async (input) => String(input).includes("q=new") ? httpResponse(historyResponse([{ id: "new", question: "New history", status: "completed", createdAt: "2026-12-01T10:00:00Z" }])) : old);
+    render(<ResearchDashboard />);
+    act(() => { window.history.replaceState(null, "", "/?q=new"); window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(await screen.findByText("New history")).toBeDefined();
+    await act(async () => { resolveOld(httpResponse(historyResponse([{ id: "old", question: "Old history", status: "completed", createdAt: "2026-12-01T10:00:00Z" }]))); });
+    expect(screen.queryByText("Old history")).toBeNull();
   });
 });

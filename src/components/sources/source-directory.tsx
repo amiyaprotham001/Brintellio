@@ -25,7 +25,8 @@ type DirectorySource = {
 type SourceResponse = { sources: DirectorySource[]; nextCursor: string | null };
 
 function parseSource(value: unknown): DirectorySource | null {
-  if (!isRecord(value) || typeof value.id !== "string" || typeof value.name !== "string") return null;
+  if (!isRecord(value) || typeof value.id !== "string" || !value.id.trim() || typeof value.name !== "string" || !value.name.trim()) return null;
+  try { encodeURIComponent(value.id); encodeURIComponent(value.name); } catch { return null; }
   const reliability = isRecord(value.reliability) ? value.reliability : null;
   const recentContent = Array.isArray(value.recentContent) ? value.recentContent.map(parseDiscoverStory) : [];
   if (recentContent.some((story) => story === null)) return null;
@@ -64,7 +65,7 @@ function sourceUrl(query: string, type: string, cursor: string | null) {
 
 function errorMessage(error: unknown) {
   const reason = error instanceof Error ? error.message : "request";
-  if (reason === "unavailable") return "The source directory is not connected yet.";
+  if (reason === "unavailable") return "The source directory is unavailable or could not be found.";
   if (reason === "session") return "Your session could not be verified. Sign in again to browse sources.";
   if (reason === "permission") return "Your account is not permitted to browse the source directory.";
   if (reason === "response") return "The source directory returned an unreadable response.";
@@ -100,7 +101,7 @@ export function SourceDirectory() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState("");
-  const hasLoadedSources = useRef(false);
+  const loadedContext = useRef<{ key: string; page: number } | null>(null);
 
   useEffect(() => {
     if (!ready) return;
@@ -113,11 +114,15 @@ export function SourceDirectory() {
     if (!ready) return;
     const filters = JSON.parse(urlFilterKey) as { query: string; type: string };
     const controller = new AbortController();
-    const continuing = urlPage.page > 1 && hasLoadedSources.current;
+    const continuing = loadedContext.current?.key === urlFilterKey && urlPage.page > loadedContext.current.page;
     if (!continuing) {
+      loadedContext.current = null;
       setSources([]);
       setNextCursor(null);
       setStatus("loading");
+      setLoadingMore(false);
+    } else {
+      setLoadingMore(true);
     }
     setMoreError("");
     setError("");
@@ -128,10 +133,12 @@ export function SourceDirectory() {
       if (!result) throw new Error("response");
       return result;
     }, (current, incoming) => ({ sources: [...current.sources, ...incoming.sources], nextCursor: incoming.nextCursor }))
-      .then(({ result, loadedPages }) => {
+      .then(({ result, loadedPages, cursorLoop }) => {
+        if (controller.signal.aborted) return;
         setSources(result.sources);
-        hasLoadedSources.current = true;
-        setNextCursor(result.nextCursor);
+        loadedContext.current = { key: urlFilterKey, page: loadedPages };
+        setNextCursor(cursorLoop ? null : result.nextCursor);
+        if (cursorLoop) setMoreError("The source directory returned a repeated pagination cursor. Refresh to try again.");
         setStatus("ready");
         setLoadingMore(false);
         if (loadedPages < urlPage.page) {
@@ -163,7 +170,11 @@ export function SourceDirectory() {
 
   useEffect(() => {
     if (status !== "ready" || !window.location.hash) return;
-    document.getElementById(window.location.hash.slice(1))?.scrollIntoView?.({ block: "start" });
+    try {
+      document.getElementById(decodeURIComponent(window.location.hash.slice(1)))?.scrollIntoView?.({ block: "start" });
+    } catch {
+      // Malformed fragments are not valid source identifiers.
+    }
   }, [status, sources]);
 
   function applyFilters(event: FormEvent<HTMLFormElement>) {
@@ -203,7 +214,7 @@ export function SourceDirectory() {
   }
 
   return (
-    <div className="page-container py-8 sm:py-10 lg:py-12">
+    <div className="page-container min-w-0 py-8 [overflow-wrap:anywhere] sm:py-10 lg:py-12">
       <PageHeader eyebrow="Knowledge" title="Source directory" description="Browse attributed sources and the metadata available for each one." actions={<Button type="button" variant="outline" onClick={() => setRefreshKey((key) => key + 1)} disabled={status === "loading"}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />} Refresh sources</Button>} />
 
       <form onSubmit={applyFilters} className="mt-7 grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-[minmax(0,1fr)_minmax(12rem,0.45fr)_auto] sm:items-end sm:p-5" aria-label="Source filters">
@@ -213,13 +224,16 @@ export function SourceDirectory() {
       </form>
 
       <section aria-label="Sources" aria-busy={status === "loading"} className="mt-7">
-        {status === "loading" && <p role="status" className="rounded-md border border-border px-4 py-8 text-center text-sm text-muted-foreground">Loading sources...</p>}
+        {status === "loading" && <div role="status" className="border-y border-border py-6"><span className="sr-only">Loading sources...</span><div aria-hidden="true" className="space-y-4 motion-safe:animate-pulse"><div className="h-6 w-1/2 rounded bg-muted" /><div className="h-4 w-1/3 rounded bg-muted" /><div className="h-4 w-3/4 rounded bg-muted" /></div></div>}
         {status === "error" && <div role="alert" className="rounded-md border border-destructive/30 px-4 py-7 text-center"><p className="text-sm">{error}</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button></div>}
         {status === "ready" && sources.length === 0 && <p className="rounded-md border border-border px-4 py-9 text-center text-sm text-muted-foreground">No sources match this search.</p>}
-        {status === "ready" && sources.length > 0 && <div className="space-y-4">{sources.map((source) => {
+        {status === "ready" && sources.length > 0 && <ul className="divide-y divide-border border-y border-border">{sources.map((source) => {
           const homepageDomain = source.homepageUrl ? new URL(source.homepageUrl).hostname : null;
+          const reliabilityLabel = source.reliability?.label && !/\d/.test(source.reliability.label) ? source.reliability.label : null;
+          const reliabilityValue = source.reliability?.value && !/\d/.test(source.reliability.value) ? source.reliability.value : null;
+          const numericReliability = Boolean((source.reliability?.label && /\d/.test(source.reliability.label)) || (source.reliability?.value && /\d/.test(source.reliability.value)));
           return (
-            <article id={`source-${source.id}`} key={source.id} className="scroll-mt-24 rounded-lg border border-border bg-card p-4 sm:p-5">
+            <li key={source.id}><article id={`source-${source.id}`} className="scroll-mt-24 py-6 [overflow-wrap:anywhere] sm:py-8">
               <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <div className="min-w-0">
                    <h2 className="font-editorial text-xl tracking-tight"><Link href={sourceDirectoryHref(source.name, source.id)} className="underline decoration-transparent underline-offset-4 hover:decoration-current focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{source.name}</Link></h2>
@@ -229,12 +243,13 @@ export function SourceDirectory() {
                     {source.identifyingInformation && <div><dt className="inline text-muted-foreground">Details: </dt><dd className="inline">{source.identifyingInformation}</dd></div>}
                   </dl>
                 </div>
-                {source.homepageUrl && <a href={source.homepageUrl} target="_blank" rel="noreferrer" className="shrink-0 text-sm underline decoration-border underline-offset-4">Visit source website</a>}
+                {source.homepageUrl && <a href={source.homepageUrl} target="_blank" rel="noreferrer" className="max-w-full text-sm underline decoration-border underline-offset-4 [overflow-wrap:anywhere]">Visit source website ({homepageDomain})</a>}
               </div>
               <section aria-label={`Reliability metadata for ${source.name}`} className="mt-4 border-t border-border pt-3">
                 <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Reliability metadata</h3>
                 {source.reliability && (source.reliability.label || source.reliability.value || source.reliability.methodology || source.reliability.assessedAt) ? <div className="mt-2 text-sm">
-                  {(source.reliability.label || source.reliability.value) && <p>{source.reliability.label && <span className="font-medium">{source.reliability.label}</span>}{source.reliability.label && source.reliability.value && ": "}{source.reliability.value}</p>}
+                  {(reliabilityLabel || reliabilityValue) && <p>{reliabilityLabel && <span className="font-medium">{reliabilityLabel}</span>}{reliabilityLabel && reliabilityValue && ": "}{reliabilityValue}</p>}
+                  {numericReliability && <p>Numeric reliability scores are not shown because their verification is unavailable.</p>}
                   {source.reliability.methodology && <p className="mt-1 text-muted-foreground">Methodology: {source.reliability.methodology}</p>}
                   {source.reliability.assessedAt && <p className="mt-1 text-sm text-muted-foreground">Assessed {formatDiscoverTimestamp(source.reliability.assessedAt)}</p>}
                   <p className="mt-1 text-xs text-muted-foreground">Metadata supplied by the source catalog; no independent assessment is implied.</p>
@@ -244,9 +259,9 @@ export function SourceDirectory() {
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground">Recent content</h3>
                 {source.recentContent.length ? <ul className="divide-y divide-border">{source.recentContent.map((story) => <SourceRecentItem key={story.id} story={story} sourceName={source.name} sourceId={source.id} />)}</ul> : <p className="text-sm text-muted-foreground">No recent content available.</p>}
               </section>
-            </article>
+            </article></li>
           );
-        })}</div>}
+        })}</ul>}
         {moreError && <p role="alert" className="mt-4 text-sm text-destructive">{moreError}</p>}
         {status === "ready" && nextCursor && urlPage.page < MAX_URL_PAGE && <div className="mt-5 text-center"><Button type="button" variant="outline" onClick={loadMore} disabled={loadingMore}>{loadingMore && <LoaderCircle aria-hidden="true" className="animate-spin" />}{loadingMore ? "Loading more..." : moreError ? "Retry loading sources" : "Load more sources"}</Button></div>}
       </section>

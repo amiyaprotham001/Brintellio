@@ -60,7 +60,7 @@ function parseTopicResponse(value: unknown): TopicResponse | null {
 
 function feedError(error: unknown) {
   const message = error instanceof Error ? error.message : "request";
-  if (message === "unavailable") return "Topic details are not connected yet.";
+  if (message === "unavailable") return "Topic details are unavailable or could not be found.";
   if (message === "session") return "Your session could not be verified. Sign in again to view this topic.";
   if (message === "permission") return "Your account is not permitted to access this topic.";
   if (message === "response") return "Topic details could not be read. Try refreshing.";
@@ -105,6 +105,10 @@ function TopicStory({ story, saving, onSave }: { story: DiscoverStory; saving: b
 }
 
 export function TopicDetails({ topicId }: { topicId: string }) {
+  return <TopicDetailsContent key={topicId} topicId={topicId} />;
+}
+
+function TopicDetailsContent({ topicId }: { topicId: string }) {
   const { search, ready, writeSearchParams } = useBrowserUrlState();
   const searchParams = new URLSearchParams(search);
   const rawFrom = searchParams.get("from") ?? "";
@@ -136,10 +140,16 @@ export function TopicDetails({ topicId }: { topicId: string }) {
   const [moreError, setMoreError] = useState("");
   const [followBusy, setFollowBusy] = useState(false);
   const [followError, setFollowError] = useState("");
+  const [followUncertain, setFollowUncertain] = useState(false);
+  const followBusyRef = useRef(false);
+  const followVersion = useRef(0);
   const [savingIds, setSavingIds] = useState<Set<string>>(() => new Set());
   const savingIdsRef = useRef(new Set<string>());
   const [saveErrors, setSaveErrors] = useState<Record<string, string>>({});
-  const hasLoadedStories = useRef(false);
+  const loadedContext = useRef<{ key: string; page: number } | null>(null);
+  const saveRevision = useRef(0);
+  const confirmedSaves = useRef(new Map<string, { revision: number; savedItemId: string | null }>());
+  const reconciledRefresh = useRef(0);
   useEffect(() => {
     if (!ready) return;
     const filters = JSON.parse(urlFilterKey) as typeof urlFilters;
@@ -155,10 +165,17 @@ export function TopicDetails({ topicId }: { topicId: string }) {
     if (!ready) return;
     const filters = JSON.parse(urlFilterKey) as typeof urlFilters;
     const controller = new AbortController();
-    const continuing = urlPage.page > 1 && hasLoadedStories.current;
+    const version = followVersion.current;
+    const requestSaveRevision = saveRevision.current;
+    const continuing = loadedContext.current?.key === urlFilterKey && urlPage.page > loadedContext.current.page;
     if (!continuing) {
+      loadedContext.current = null;
       setStatus("loading");
       setStories([]);
+      setNextCursor(null);
+      setLoadingMore(false);
+    } else {
+      setLoadingMore(true);
     }
     setError("");
     setMoreError("");
@@ -166,15 +183,33 @@ export function TopicDetails({ topicId }: { topicId: string }) {
       const response = await fetch(topicUrl(topicId, filters.query, filters.source, filters.from, filters.to, filters.sort, cursor), { headers: { Accept: "application/json" }, signal: controller.signal });
       if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
       const result = parseTopicResponse(await response.json());
-      if (!result) throw new Error("response");
+      if (!result || result.topic.id !== topicId) throw new Error("response");
       return result;
     }, (current, incoming) => ({ ...incoming, stories: [...current.stories, ...incoming.stories] }))
-      .then(({ result, loadedPages }) => {
-        setTopic(result.topic);
-        setStories(result.stories);
-        hasLoadedStories.current = true;
+      .then(({ result, loadedPages, cursorLoop }) => {
+        if (controller.signal.aborted) return;
+        const explicitRefresh = refreshKey !== reconciledRefresh.current;
+        reconciledRefresh.current = refreshKey;
+        const saves = new Map(confirmedSaves.current);
+        const followIsFresh = version === followVersion.current && !followBusyRef.current;
+        setTopic((current) => followIsFresh || !current ? result.topic : { ...result.topic, followed: current.followed });
+        if (followIsFresh) {
+          setFollowUncertain(false);
+          setFollowError("");
+        }
+        setStories(result.stories.map((story) => {
+          const saved = saves.get(story.id);
+          if (!saved) return story;
+          if (saved.revision <= requestSaveRevision && (explicitRefresh || story.savedItemId === saved.savedItemId)) {
+            confirmedSaves.current.delete(story.id);
+            return story;
+          }
+          return { ...story, savedItemId: saved.savedItemId };
+        }));
+        loadedContext.current = { key: urlFilterKey, page: loadedPages };
         setRelatedTopics(result.relatedTopics);
-        setNextCursor(result.nextCursor);
+        setNextCursor(cursorLoop ? null : result.nextCursor);
+        if (cursorLoop) setMoreError("The topic service returned a repeated pagination cursor. Refresh to try again.");
         setStatus("ready");
         setLoadingMore(false);
         if (loadedPages < urlPage.page) {
@@ -260,6 +295,8 @@ export function TopicDetails({ topicId }: { topicId: string }) {
       if (story.savedItemId) {
         const response = await fetch(`/api/v1/library/saved-items/${encodeURIComponent(story.savedItemId)}`, { method: "DELETE", headers: { Accept: "application/json" } });
         if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
+        if (response.status !== 204) throw new Error("unconfirmed");
+        confirmedSaves.current.set(story.id, { revision: ++saveRevision.current, savedItemId: null });
         setStories((current) => current.map((item) => item.id === story.id ? { ...item, savedItemId: null } : item));
       } else {
         const response = await fetch("/api/v1/library/saved-items", {
@@ -268,14 +305,16 @@ export function TopicDetails({ topicId }: { topicId: string }) {
           body: JSON.stringify({ resourceType: "article", resourceId: story.id }),
         });
         if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : "request");
+        if (response.status !== 200 && response.status !== 201) throw new Error("unconfirmed");
         const payload: unknown = await response.json();
         const data = isRecord(payload) && isRecord(payload.data) ? payload.data : null;
-        if (!data || typeof data.id !== "string") throw new Error("response");
+        if (!data || typeof data.id !== "string" || !data.id.trim()) throw new Error("response");
+        confirmedSaves.current.set(story.id, { revision: ++saveRevision.current, savedItemId: data.id });
         setStories((current) => current.map((item) => item.id === story.id ? { ...item, savedItemId: data.id as string } : item));
       }
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : "request";
-      setSaveErrors((current) => ({ ...current, [story.id]: reason === "unavailable" ? "Saving stories is not connected yet. No changes were made." : reason === "session" ? "Your session could not be verified. Sign in again to save stories." : reason === "response" ? "The save service returned an unreadable response. No changes were made." : "This story could not be saved. No changes were made." }));
+      setSaveErrors((current) => ({ ...current, [story.id]: reason === "unavailable" ? "Saving stories is unavailable." : reason === "session" ? "Your session could not be verified. Sign in again to save stories." : "The change could not be confirmed. Refresh the topic to check its saved state." }));
     } finally {
       setSavingIds((current) => {
         const next = new Set(current);
@@ -287,19 +326,27 @@ export function TopicDetails({ topicId }: { topicId: string }) {
   }
 
   async function toggleFollow() {
-    if (!topic || followBusy) return;
+    if (!topic || followBusyRef.current || followUncertain || status !== "ready") return;
+    followBusyRef.current = true;
+    followVersion.current += 1;
     setFollowBusy(true);
     setFollowError("");
+    let uncertain = true;
     try {
       const response = await fetch(`/api/v1/topics/${encodeURIComponent(topic.id)}/follow`, {
         method: topic.followed ? "DELETE" : "POST",
         headers: { Accept: "application/json", ...(topic.followed ? {} : { "Content-Type": "application/json" }) },
         ...(!topic.followed ? { body: "{}" } : {}),
       });
-      if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
+      if (!response.ok) {
+        uncertain = response.status < 400 || response.status >= 500;
+        throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
+      }
       if (topic.followed) {
+        if (response.status !== 204) throw new Error("response");
         setTopic((current) => current ? { ...current, followed: false } : current);
       } else {
+        if (response.status !== 200 && response.status !== 201) throw new Error("response");
         const payload: unknown = await response.json();
         const data = isRecord(payload) && isRecord(payload.data) ? payload.data : null;
         if (!data || data.followed !== true) throw new Error("response");
@@ -307,24 +354,27 @@ export function TopicDetails({ topicId }: { topicId: string }) {
       }
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : "request";
-      setFollowError(reason === "unavailable" ? "Topic following is not connected yet. No changes were made." : reason === "session" ? "Your session could not be verified. Sign in again." : "The topic could not be updated. No changes were made.");
+      setFollowUncertain(uncertain);
+      setFollowError(uncertain ? "The follow status could not be confirmed. Refresh topic details before trying again." : reason === "unavailable" ? "Topic following is unavailable." : reason === "session" ? "Your session could not be verified. Sign in again." : reason === "permission" ? "Your account is not permitted to update this topic." : "The topic follow request was rejected.");
     } finally {
+      followVersion.current += 1;
+      followBusyRef.current = false;
       setFollowBusy(false);
     }
   }
 
   return (
-    <div className="page-container py-8 sm:py-10 lg:py-12">
+    <div className="page-container min-w-0 py-8 [overflow-wrap:anywhere] sm:py-10 lg:py-12">
       <div className="mb-5"><HistoryBackButton /></div>
       <PageHeader eyebrow="Discover · Topic" title={topic?.name ?? "Topic details"} description={topic?.description ?? (status === "ready" ? "Description not provided." : "Topic information from your authorized feed.")} actions={(
-        <div className="flex gap-2">
-          {topic && <Button type="button" variant={topic.followed ? "outline" : "default"} onClick={() => void toggleFollow()} disabled={followBusy}>{followBusy && <LoaderCircle aria-hidden="true" className="animate-spin" />}{topic.followed ? "Unfollow topic" : "Follow topic"}</Button>}
+        <div className="flex flex-wrap gap-2">
+          {topic && status === "ready" && !followUncertain && <Button type="button" variant={topic.followed ? "outline" : "default"} onClick={() => void toggleFollow()} disabled={followBusy}>{followBusy && <LoaderCircle aria-hidden="true" className="animate-spin" />}{topic.followed ? "Unfollow topic" : "Follow topic"}</Button>}
           <Button type="button" variant="outline" onClick={() => setRefreshKey((key) => key + 1)} disabled={status === "loading"}><RefreshCw aria-hidden="true" /> Refresh</Button>
         </div>
       )} />
 
       {followError && <p role="alert" className="mt-4 text-sm text-destructive">{followError}</p>}
-      {status === "loading" && <p role="status" className="mt-7 rounded-md border border-border px-4 py-8 text-center text-sm text-muted-foreground">Loading topic details...</p>}
+      {status === "loading" && <div role="status" className="mt-7 border-y border-border py-6"><span className="sr-only">Loading topic details...</span><div aria-hidden="true" className="space-y-4 motion-safe:animate-pulse"><div className="h-3 w-32 rounded bg-muted" /><div className="h-7 w-3/4 rounded bg-muted" /><div className="h-4 w-full rounded bg-muted" /><div className="h-4 w-2/3 rounded bg-muted" /></div></div>}
       {status === "error" && <div role="alert" className="mt-7 rounded-md border border-destructive/30 px-4 py-7 text-center"><p className="text-sm">{error}</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button></div>}
 
       {status === "ready" && topic && (
@@ -336,16 +386,16 @@ export function TopicDetails({ topicId }: { topicId: string }) {
               <label className="space-y-1.5"><span className="text-xs font-medium">Source</span><Input value={source} onChange={(event) => setSource(event.target.value)} maxLength={120} placeholder="Any source" /></label>
               <label className="space-y-1.5"><span className="text-xs font-medium">From</span><Input type="date" value={from} aria-invalid={Boolean(dateError) || undefined} aria-describedby={dateError ? "topic-date-error" : undefined} onChange={(event) => { setDateError(""); setFrom(event.target.value); }} /></label>
               <label className="space-y-1.5"><span className="text-xs font-medium">To</span><Input type="date" value={to} aria-invalid={Boolean(dateError) || undefined} aria-describedby={dateError ? "topic-date-error" : undefined} onChange={(event) => { setDateError(""); setTo(event.target.value); }} /></label>
-              <label className="space-y-1.5"><span className="text-xs font-medium">Sort stories</span><select value={sort} onChange={(event) => setSort(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="recent">Recently published</option><option value="relevance">Relevance</option></select></label>
+              <label className="space-y-1.5"><span className="text-xs font-medium">Sort stories</span><select value={sort} onChange={(event) => setSort(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="recent">Recent</option><option value="relevance">Relevance</option></select></label>
               <div className="flex flex-wrap items-end gap-2 sm:col-span-2 xl:col-span-3"><Button type="button" variant="ghost" onClick={clearFilters}>Clear filters</Button><Button type="submit">Apply filters</Button></div>
               {dateError && <p id="topic-date-error" className="text-sm text-destructive sm:col-span-2 xl:col-span-4" role="alert">{dateError}</p>}
             </form>
-            {stories.length === 0 ? <p className="rounded-md border border-border px-4 py-8 text-center text-sm text-muted-foreground">No related stories match these filters.</p> : <div className="divide-y divide-border">{stories.map((story) => <div key={story.id}><TopicStory story={story} saving={savingIds.has(story.id)} onSave={(item) => void toggleSaved(item)} />{saveErrors[story.id] && <p role="alert" className="pb-3 text-sm text-destructive">{saveErrors[story.id]}</p>}</div>)}</div>}
+            {stories.length === 0 ? <p className="rounded-md border border-border px-4 py-8 text-center text-sm text-muted-foreground">No related stories match these filters.</p> : <ul className="divide-y divide-border [overflow-wrap:anywhere]">{stories.map((story) => <li key={story.id}><TopicStory story={story} saving={savingIds.has(story.id)} onSave={(item) => void toggleSaved(item)} />{saveErrors[story.id] && <p role="alert" className="pb-3 text-sm text-destructive">{saveErrors[story.id]}</p>}</li>)}</ul>}
             {moreError && <p role="alert" className="mt-3 text-sm text-destructive">{moreError}</p>}
             {nextCursor && urlPage.page < MAX_URL_PAGE && <div className="mt-5 text-center"><Button type="button" variant="outline" onClick={loadMore} disabled={loadingMore}>{loadingMore && <LoaderCircle aria-hidden="true" className="animate-spin" />}{loadingMore ? "Loading more..." : moreError ? "Retry loading stories" : "Load more stories"}</Button></div>}
           </section>
 
-          <aside className="space-y-8">
+          <aside className="min-w-0 space-y-8 [overflow-wrap:anywhere]">
             <section aria-labelledby="related-topics-heading">
               <h2 id="related-topics-heading" className="mb-3 font-editorial text-lg tracking-tight">Related topics</h2>
               {relatedTopics.length ? <ul className="divide-y divide-border">{relatedTopics.map((item) => <li key={item.id} className="py-3 first:pt-0"><Link href={`/app/topics/${encodeURIComponent(item.id)}`} className="font-medium underline decoration-border underline-offset-4">{item.name}</Link>{item.description && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{item.description}</p>}</li>)}</ul> : <p className="text-sm text-muted-foreground">No related topics are available.</p>}

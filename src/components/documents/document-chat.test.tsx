@@ -78,7 +78,7 @@ describe("document chat", () => {
     await user.click(screen.getByRole("button", { name: "Send question" }));
 
     expect(await screen.findByText("The report describes the forecast.")).toBeDefined();
-    const citation = screen.getByRole("button", { name: "Open Page 2, paragraph 3 in this document" });
+    const citation = screen.getByRole("button", { name: "Open page 2 in this document" });
     expect(screen.queryByRole("button", { name: "Open Other document in this document" })).toBeNull();
     expect(screen.getByText(/Some citations were omitted/)).toBeDefined();
     await user.click(citation);
@@ -210,5 +210,32 @@ describe("document chat", () => {
     expect(await screen.findByText("Streamed answer.")).toBeDefined();
     expect(screen.getByRole("button", { name: "Open page 1 in this document" })).toBeDefined();
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("rejects answers for a different existing conversation", async () => {
+    const user = userEvent.setup();
+    installFetch(async (input, init) => {
+      if (String(input).endsWith("/chat/thread-1")) return httpResponse({ data: { documentId: "doc-1", conversationId: "thread-1", messages: [] } });
+      if (init?.method === "POST") return httpResponse(answer());
+      return httpResponse(capabilities({ history: true }));
+    });
+    render(<DocumentChat documentId="doc-1" documentName="Regional report.pdf" pageCount={4} onCitation={vi.fn()} />);
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Conversation history" }), "thread-1");
+    await user.type(await screen.findByRole("textbox", { name: "Your question" }), "What changed?");
+    await user.click(screen.getByRole("button", { name: "Send question" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("incomplete response");
+    expect(screen.queryByText("The report describes the forecast.")).toBeNull();
+  });
+
+  it("does not consume an error response as a successful event stream", async () => {
+    const user = userEvent.setup();
+    installFetch(async (_input, init) => init?.method === "POST"
+      ? new Response('event: delta\ndata: {"text":"Invalid answer"}\n\n', { status: 503, headers: { "content-type": "text/event-stream" } })
+      : httpResponse(capabilities({ streaming: true })));
+    render(<DocumentChat documentId="doc-1" documentName="Regional report.pdf" pageCount={4} onCitation={vi.fn()} />);
+    await user.type(await screen.findByRole("textbox", { name: "Your question" }), "Explain the summary");
+    await user.click(screen.getByRole("button", { name: "Send question" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be completed");
+    expect(screen.queryByText("Invalid answer")).toBeNull();
   });
 });

@@ -1,14 +1,24 @@
 # Brintellio — Architecture Blueprint
 
-**Status:** Platform architecture blueprint; partial frontend implementation is present. **Repository state:** the Next.js application includes public pages, authentication, account settings, a protected product shell, personal workspace/project management, and multiple feature interfaces. Many product workflows still lack live backend/provider integrations and are not production capabilities. See [frontend implementation status](docs/FRONTEND_ARCHITECTURE.md) for current details. **Product:** Brintellio — *Think Smart. Know More.* This document is not evidence of a production-ready system. Backend/provider assumptions below remain subject to their stated validation gates.
+**Status:** Platform architecture blueprint; partial implementation is present. **Repository state:** the Next.js frontend includes public pages, authentication, account settings, a protected product shell, personal workspace/project management, and multiple feature interfaces. Many product workflows still lack live provider integrations and are not production capabilities. See [frontend implementation status](docs/FRONTEND_ARCHITECTURE.md) for current details. **Product:** Brintellio — *Think Smart. Know More.* This document is not evidence of a production-ready system. Provider assumptions below remain subject to their stated validation gates.
 
 ## 1. Executive architecture
 
 Brintellio is a personal information intelligence platform to discover, understand, research, verify, listen to, translate, monitor, and retain information. Its shared foundation is source-preserving content, evidence, personal knowledge and asynchronous processing—not a chatbot surrounded by unrelated features.
 
-Build one Next.js App Router / React / TypeScript application and one repository as a **modular monolith**. Use Supabase Auth, PostgreSQL with RLS, private Supabase Storage, Zod, React Hook Form, Tailwind, shadcn/ui and Lucide. Use the Vercel AI SDK only behind Brintellio-owned task/provider interfaces. Use PostgreSQL full-text search first. GitHub and Vercel are the initial source/deployment path. Supabase Queues and Cron are the initial job foundation, subject to measured plan/runtime/concurrency limits. No separate backend, microservices, Kubernetes, Redis, GraphQL, search cluster, or vector database initially.
+Build a Next.js App Router / React / TypeScript frontend and a Hono TypeScript API Worker in one repository. Use Supabase Auth, PostgreSQL with RLS, private Supabase Storage, Zod, React Hook Form, Tailwind, shadcn/ui and Lucide. Use the Vercel AI SDK only behind Brintellio-owned task/provider interfaces. Use PostgreSQL full-text search first. Supabase Queues and Cron are the initial job foundation, subject to measured plan/runtime/concurrency limits. Avoid adding backend services beyond the existing Worker, microservices, Kubernetes, Redis, GraphQL, a search cluster, or a vector database without a measured need.
 
-Dependency direction: presentation → application use cases → domain rules/ports ← infrastructure adapters. Route handlers and Server Actions authenticate, validate, authorize, invoke a use case, and shape stable responses. They do not own complex business logic. Components do not access SQL or provider SDKs. Long-running work is queued; normal short-lived web requests submit jobs and return task IDs.
+### Deployment topology and current status
+
+- **Frontend:** Next.js 15 App Router in the repository root, deployed to Vercel.
+- **Backend API target:** A Hono TypeScript Cloudflare Worker. Its deployment and authentication contract have not been verified in this repository.
+- **Data, auth, and storage:** Supabase Postgres with RLS, Supabase Auth, and private Supabase Storage.
+- **Browser API calls today:** `src/lib/api/client.ts` uses same-origin credentials by default. The implemented workspace routes validate the Supabase SSR session server-side; this does not establish Worker authentication.
+- **Worker authentication TODO:** Confirm the Worker origin, session transport, JWT verification and authorization contract before documenting or implementing how browser requests authenticate. Do not copy session tokens into localStorage or assume bearer-token transport.
+
+**Release boundary: blocked.** The Vercel/Worker target above conflicts with the [later Pages/Azure handoff](docs/FRONTEND_AZURE_INTEGRATION.md). Neither establishes an approved release deployment, API contract or isolated staging target. Do not route new product mutations to either backend until the owner records the topology and staging verifies the endpoint, authorization, session lifecycle and CORS (or the same-origin forwarding and cache policy). The existing Next workspace handlers remain local compatibility routes. Research and Verify submission are closed in the release build; the browser test fixture does not establish an integration.
+
+Dependency direction: presentation → application use cases → domain rules/ports ← infrastructure adapters. Worker route handlers and Next.js Server Actions authenticate, validate, authorize, invoke a use case, and shape stable responses. They do not own complex business logic. Components do not access SQL or provider SDKs. Long-running work is queued; normal short-lived web requests submit jobs and return task IDs.
 
 **Content rule:** preserve real source identity, original URL, publication time when known, retrieval time, and provenance. Model output is interpretation, not evidence. Citations must resolve to retrieved records. Verification communicates evidence status and uncertainty; it does not guarantee truth.
 
@@ -37,9 +47,11 @@ Use server components for initial authorized reads; client components only for f
 
 ```mermaid
 flowchart LR
-  B[Browser] --> N[Next.js modular monolith on Vercel]
+  B[Browser] --> N[Next.js frontend on Vercel]
+  B --> W[Cloudflare Worker API in worker/]
   N --> AU[Supabase Auth]
-  N --> APP[Application use cases / domain]
+  W --> AU
+  W --> APP[Application use cases / domain]
   APP --> DB[(Supabase PostgreSQL + RLS)]
   APP --> ST[Private Supabase Storage]
   APP --> Q[Supabase Queue / outbox]
@@ -52,6 +64,7 @@ flowchart LR
   JOB --> AI
   JOB --> EXT
   N --> OBS[Logs, traces, error/performance monitoring]
+  W --> OBS
   JOB --> OBS
 ```
 
@@ -59,8 +72,11 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  UI[App Router UI] --> ACTION[Server Action or API route]
-  ACTION --> GATE[Session, Zod, rate limit, authorization]
+  UI[App Router UI] --> API[API client; Worker authentication TBD]
+  API --> WORKER[Cloudflare Worker route]
+  UI --> ACTION[Next.js Server Action for UI-coupled flows]
+  WORKER --> GATE[Session, Zod, rate limit, authorization]
+  ACTION --> GATE
   GATE --> UC[Application use case]
   UC --> DOM[Domain policy / ports]
   DOM --> REPO[Repository / query]
@@ -71,23 +87,28 @@ flowchart TB
 
 ### Authentication/authorization flow
 
+The browser-to-Worker path below is an architectural target, not a verified integration. Its session transport and verification contract remain undecided.
+
 ```mermaid
 sequenceDiagram
   participant B as Browser
-  participant A as Next.js
+  participant A as Next.js on Vercel
+  participant W as Cloudflare Worker
   participant S as Supabase Auth
   participant U as Use case
   participant D as Postgres RLS
-  B->>A: Request with secure session cookie
+  B->>A: Page request with secure session cookie
   A->>S: Validate/refresh session server-side
   S-->>A: User subject or unauthenticated
-  A->>A: Validate request, origin/CSRF where applicable, rate limit
-  A->>U: User ID + validated command
+  B->>W: API request; session transport TBD
+  W->>W: Validate request, origin/CSRF where applicable, rate limit
+  Note over W,S: Authentication verification contract TBD
+  W->>U: User ID + validated command
   U->>U: Check ownership or workspace role
   U->>D: User-scoped data access
   D-->>U: Rows permitted by RLS
-  U-->>A: Domain result
-  A-->>B: Stable response, no internal error details
+  U-->>W: Domain result
+  W-->>B: Stable response, no internal error details
 ```
 
 ### Deployment flow
@@ -97,8 +118,10 @@ flowchart LR
   DEV[Developer] --> PR[GitHub PR]
   PR --> CI[Typecheck, lint, tests, build, audit]
   CI --> PRE[Vercel Preview + non-production Supabase]
+  CI --> WP[Cloudflare Worker preview via Wrangler]
   PR --> MAIN[Protected main]
   MAIN --> PROD[Vercel Production]
+  MAIN --> WPROD[Cloudflare Worker production via Wrangler]
   PROD --> PS[Production Supabase: Auth, DB, Storage, jobs]
   CI --> MIG[Reviewed migrations]
   MIG --> PRE
@@ -121,7 +144,8 @@ This is the canonical target frontend structure. Some routes and workflows are i
 | `app/(marketing)/security/page.tsx` | `/security` | Publish only approved security information |
 | `app/(marketing)/pricing/page.tsx` | `/pricing` | Add only after pricing is decided |
 | `app/(auth)/login/page.tsx` | `/login` | Sign in |
-| `app/(auth)/signup/page.tsx` | `/signup` | Registration |
+| `app/(auth)/register/page.tsx` | `/register` | Registration |
+| `app/(auth)/verify-email/page.tsx` | `/verify-email` | Verification help and resend |
 | `app/(auth)/forgot-password/page.tsx` | `/forgot-password` | Recovery request |
 | `app/(auth)/reset-password/page.tsx` | `/reset-password` | Password reset |
 | `app/(auth)/auth/callback/route.ts` | `/auth/callback` | Supabase auth code/session callback |
@@ -285,7 +309,7 @@ Target WCAG 2.2 AA: semantic landmarks and heading order, keyboard operation, vi
 
 | ADR | Decision | Alternatives / rationale | Reconsider when |
 |---|---|---|---|
-| 001 | Single Next.js modular monolith | Separate backend/services add deployment and coordination cost before independent scaling is evidenced. | Independent deploy/scaling, isolation or ownership requirements emerge. |
+| 001 | Next.js frontend with a Cloudflare Worker API in one repository | Separate frontend/API deployables match the current hosting boundaries; avoid additional services until independent scaling or ownership needs are evidenced. | Independent deploy/scaling, isolation or ownership requirements emerge. |
 | 002 | Supabase Auth/Postgres/Storage | Integrated managed relational foundation with RLS; avoids multiple data stores. | Workload, compliance or service limits cannot be met. |
 | 003 | PostgreSQL FTS first | Lowest operational cost and sufficient initial lexical search. | Measured relevance/scale/semantic requirements exceed FTS. |
 | 004 | Async jobs; Supabase Queue/Cron initially | Long jobs cannot depend on web request lifetime; keep initial operations simple. | Platform limits fail measured SLAs or concurrency. |

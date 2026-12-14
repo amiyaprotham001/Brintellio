@@ -1,11 +1,15 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { VerifyWorkspace } from "./verify-workspace";
+import { VerifyWorkspace as Workspace } from "./verify-workspace";
+
+function VerifyWorkspace() { return <Workspace submissionAvailable />; }
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 
 function httpResponse(body: unknown, status = 200) {
@@ -18,7 +22,114 @@ function installFetch(implementation: (input: RequestInfo | URL, init?: RequestI
   return fetchMock;
 }
 
+function deferred() {
+  let resolve!: (value: unknown) => void;
+  const promise = new Promise<unknown>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 describe("Verify workspace", () => {
+  it("keeps the claim editable and rejects form submission before capability is verified", async () => {
+    const fetchMock = installFetch(async () => httpResponse({ data: { items: [] }, page: { nextCursor: null } }));
+    render(<Workspace />);
+    await screen.findByText("The service returned no verification history.");
+    const claim = screen.getByLabelText<HTMLTextAreaElement>("Claim to verify");
+    fireEvent.change(claim, { target: { value: "A draft claim that must not be sent" } });
+    const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Submit for verification" });
+    expect(submit.disabled).toBe(true);
+    fireEvent.submit(submit.form!);
+    expect(claim.value).toBe("A draft claim that must not be sent");
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
+  it("restores an opaque task ID from the URL after remount", async () => {
+    const id = "task/%2F";
+    window.history.replaceState(null, "", `/app/verify?view=detail&taskId=${encodeURIComponent(id)}`);
+    const fetchMock = installFetch(async (input) => String(input) === "/api/v1/verify" ? httpResponse({ data: { items: [] }, page: { nextCursor: null } }) : httpResponse({ data: { id, claim: "A service-returned claim.", status: "completed", result: { evidence: [], sources: [] } } }));
+    const first = render(<VerifyWorkspace />);
+    expect(await screen.findByRole("article", { name: `Verification task ${id}` })).toBeDefined();
+    expect(fetchMock.mock.calls.some(([input]) => input === "/api/v1/verify/task%2F%252F")).toBe(true);
+    first.unmount();
+    render(<VerifyWorkspace />);
+    expect(await screen.findByRole("article", { name: `Verification task ${id}` })).toBeDefined();
+    expect(new URLSearchParams(window.location.search).get("taskId")).toBe(id);
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("detail");
+  });
+
+  it("does not use a previous task's claim for a different URL-selected task", async () => {
+    const user = userEvent.setup();
+    installFetch(async (input) => {
+      if (String(input) === "/api/v1/verify") return httpResponse({ data: { items: [{ id: "first", claim: "The first claim", status: "completed", createdAt: "2026-03-01T10:00:00Z" }] }, page: { nextCursor: null } });
+      if (String(input).endsWith("/first")) return httpResponse({ data: { id: "first", status: "completed", result: { evidence: [], sources: [] } } });
+      return httpResponse({ data: { id: "second", status: "completed", result: { evidence: [], sources: [] } } });
+    });
+    render(<VerifyWorkspace />);
+    await user.click(await screen.findByRole("button", { name: "View verification" }));
+    expect(await screen.findByRole("article", { name: "Verification task first" })).toBeDefined();
+    await act(async () => { window.history.pushState(null, "", "/app/verify?taskId=second"); window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect((await screen.findByRole("alert")).textContent).toContain("unreadable or unavailable");
+    expect(screen.queryByRole("article", { name: "Verification task second" })).toBeNull();
+    expect(screen.queryByRole("article", { name: "Verification task first" })).toBeNull();
+  });
+
+  it("recovers a URL-selected task's missing claim from matching history arriving later", async () => {
+    const history = deferred();
+    window.history.replaceState(null, "", "/app/verify?taskId=selected");
+    const fetchMock = installFetch(async (input) => String(input) === "/api/v1/verify"
+      ? history.promise
+      : httpResponse({ data: { id: "selected", status: "completed", result: { evidence: [], sources: [] } } }));
+    render(<VerifyWorkspace />);
+    expect(await screen.findByText(/unreadable or unavailable response/)).toBeDefined();
+    await act(async () => history.resolve(httpResponse({ data: { items: [
+      { id: "other", claim: "A different history claim", status: "completed", createdAt: "2026-03-01T10:00:00Z" },
+      { id: "selected", claim: "The matching history claim", status: "completed", createdAt: "2026-03-01T10:00:00Z" },
+    ] }, page: { nextCursor: null } })));
+    const result = await screen.findByRole("article", { name: "Verification task selected" });
+    expect(within(result).getByRole("heading", { name: "The matching history claim" })).toBeDefined();
+    expect(within(result).queryByText("A different history claim")).toBeNull();
+    expect(screen.queryByText(/unreadable or unavailable response/)).toBeNull();
+    expect(fetchMock.mock.calls.filter(([input]) => input === "/api/v1/verify/selected").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("retains a later history selection when a pending verification is accepted", async () => {
+    const pending = deferred();
+    const user = userEvent.setup();
+    const historyTask = { id: "history-task", claim: "A previously verified claim", status: "completed", createdAt: "2026-03-01T10:00:00Z" };
+    const fetchMock = installFetch(async (input, init) => {
+      if (init?.method === "POST") return pending.promise;
+      if (String(input) === "/api/v1/verify") return httpResponse({ data: { items: [historyTask] }, page: { nextCursor: null } });
+      const id = String(input).split("/").at(-1);
+      return httpResponse({ data: { id, status: "completed", result: { evidence: [], sources: [] } } });
+    });
+    render(<VerifyWorkspace />);
+    await screen.findByText(historyTask.claim);
+    const field = screen.getByLabelText("Claim to verify");
+    await user.type(field, "A newly submitted claim.");
+    await user.click(screen.getByRole("button", { name: "Submit for verification" }));
+    expect(document.activeElement).toBe(field);
+    await user.click(within(screen.getByText(historyTask.claim).closest("li") as HTMLElement).getByRole("button", { name: "View verification" }));
+    expect(await screen.findByRole("article", { name: "Verification task history-task" })).toBeDefined();
+    await act(async () => pending.resolve(httpResponse({ data: { taskId: "new-task", status: "queued" } }, 202)));
+
+    expect(new URLSearchParams(window.location.search).get("taskId")).toBe("history-task");
+    expect(screen.getByRole("article", { name: "Verification task history-task" })).toBeDefined();
+    expect(fetchMock.mock.calls.some(([input]) => input === "/api/v1/verify/new-task")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "View accepted task" }));
+    const accepted = await screen.findByRole("article", { name: "Verification task new-task" });
+    expect(within(accepted).getByRole("heading", { name: "A newly submitted claim." })).toBeDefined();
+    expect(new URLSearchParams(window.location.search).get("taskId")).toBe("new-task");
+  });
+
+  it("does not start a task from a malformed accepted response", async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch(async (input, init) => init?.method === "POST" ? httpResponse({ data: { taskId: "unknown", status: "completed" } }, 202) : httpResponse({ data: { items: [] }, page: { nextCursor: null } }));
+    render(<VerifyWorkspace />);
+    await user.type(screen.getByLabelText("Claim to verify"), "A claim that requires evidence review.");
+    await user.click(screen.getByRole("button", { name: "Submit for verification" }));
+    expect(await screen.findByText(/submission outcome could not be confirmed/)).toBeDefined();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/unknown"))).toBe(false);
+    expect(screen.queryByRole("article", { name: "Verification task unknown" })).toBeNull();
+  });
+
   it("validates a claim and reports the unavailable service without inventing a result", async () => {
     const user = userEvent.setup();
     const fetchMock = installFetch(async () => httpResponse({ error: {} }, 404));
@@ -27,11 +138,13 @@ describe("Verify workspace", () => {
     await screen.findByText(/Verification history is not available/);
     await user.click(screen.getByRole("button", { name: "Submit for verification" }));
     expect(screen.getByRole("alert").textContent).toContain("between 10 and 2,000 characters");
+    expect(document.activeElement).toBe(screen.getByLabelText("Claim to verify"));
+    expect(screen.getByLabelText("Claim to verify").getAttribute("aria-invalid")).toBe("true");
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
 
     await user.type(screen.getByLabelText("Claim to verify"), "A specific claim that needs evidence review.");
     await user.click(screen.getByRole("button", { name: "Submit for verification" }));
-    expect(await screen.findByText(/No verification task was created/)).toBeDefined();
+    expect(await screen.findByText(/endpoint is unavailable/)).toBeDefined();
     expect(screen.queryByText(/Service-reported assessment/)).toBeNull();
     expect(fetchMock.mock.calls.some(([input, init]) => input === "/api/v1/verify" && init?.method === "POST")).toBe(true);
   });
@@ -69,9 +182,9 @@ describe("Verify workspace", () => {
 
     const result = await screen.findByRole("article", { name: "Verification task verify-1" });
     expect(within(result).getByText("Evidence is mixed")).toBeDefined();
-    expect(within(result).getByText("Service-provided summary; AI-generation provenance was not returned.")).toBeDefined();
+    expect(within(result).getByText("Service-provided summary")).toBeDefined();
     expect(within(result).getByText(/not an absolute truth verdict/)).toBeDefined();
-    expect(within(result).getByText(/provides no confidence score/)).toBeDefined();
+    expect(within(result).getByText(/No confidence score is inferred/)).toBeDefined();
     expect(within(result).getByRole("region", { name: "Supporting evidence" }).textContent).toContain("A source provides partial support.");
     expect(within(result).getByRole("region", { name: "Conflicting evidence" }).textContent).toContain("Another source challenges the claim.");
     expect(within(result).getByRole("region", { name: "Insufficient information" }).textContent).toContain("does not cover the full period");
@@ -86,7 +199,7 @@ describe("Verify workspace", () => {
     expect(new Headers(postCall?.[1]?.headers).get("Idempotency-Key")).toBeTruthy();
   });
 
-  it("keeps empty evidence groups and omitted uncertainty explicitly non-conclusive", async () => {
+  it("keeps missing evidence and omitted uncertainty explicitly non-conclusive", async () => {
     const user = userEvent.setup();
     installFetch(async (input, init) => {
       if (String(input) === "/api/v1/verify" && !init?.method) return httpResponse({ data: { items: [] }, page: { nextCursor: null } });
@@ -99,8 +212,10 @@ describe("Verify workspace", () => {
     await user.type(screen.getByLabelText("Claim to verify"), "A claim with very little available coverage.");
     await user.click(screen.getByRole("button", { name: "Submit for verification" }));
     const result = await screen.findByRole("article", { name: "Verification task verify-empty" });
-    expect(within(result).getAllByText("The service returned no items for this group. That does not establish that such evidence does not exist.")).toHaveLength(3);
-    expect(within(result).getByText("The service did not report specific uncertainty. This does not establish that uncertainty is absent.")).toBeDefined();
+    expect(within(result).getByText(/No usable evidence details are shown/)).toBeDefined();
+    expect(within(result).queryByRole("region", { name: "Supporting evidence" })).toBeNull();
+    expect(within(result).queryByRole("region", { name: "Conflicting evidence" })).toBeNull();
+    expect(within(result).getByText("No usable uncertainty details are shown. This does not establish that uncertainty is absent.")).toBeDefined();
     expect(within(result).getByText(/No source links are shown/)).toBeDefined();
   });
 
@@ -115,7 +230,136 @@ describe("Verify workspace", () => {
 
     const item = await screen.findByText("A claim from actual history.");
     await user.click(within(item.closest("li") as HTMLElement).getByRole("button", { name: "View verification" }));
-    expect(await screen.findAllByText("Insufficient information")).toHaveLength(2);
+    expect(await screen.findByText("Insufficient information")).toBeDefined();
     expect(fetchMock.mock.calls.some(([input]) => input === "/api/v1/verify/verify-history")).toBe(true);
+  });
+
+  it("reports incomplete evidence and unresolved references on the affected item", async () => {
+    const user = userEvent.setup();
+    installFetch(async (input, init) => {
+      if (init?.method === "POST") return httpResponse({ data: { taskId: "partial", status: "queued" } }, 202);
+      if (String(input).endsWith("/partial")) return httpResponse({ id: "partial", status: "completed", result: {
+        assessment: "unknown", evidence: [{ kind: "supporting", statement: "Reported evidence", sourceIds: ["bad", "missing"] }, { kind: "unknown", statement: "Discarded" }],
+        sources: [{ id: "bad", title: "Bad link", url: "javascript:alert(1)" }],
+      } });
+      return httpResponse({ data: { items: [] }, page: { nextCursor: null } });
+    });
+    render(<VerifyWorkspace />);
+    await user.type(screen.getByLabelText("Claim to verify"), "A claim needing examination.");
+    await user.click(screen.getByRole("button", { name: "Submit for verification" }));
+    const result = await screen.findByRole("article", { name: "Verification task partial" });
+    expect(within(result).getByText(/unrecognized kind/)).toBeDefined();
+    expect(within(result).getByText(/Source records were missing or could not be used/)).toBeDefined();
+    expect(within(result).getByText(/2 references could not be resolved/)).toBeDefined();
+    expect(within(result).getByText("Assessment unavailable or unrecognized")).toBeDefined();
+    expect(within(result).queryByRole("link", { name: "Bad link" })).toBeNull();
+    expect(within(result).getAllByText(/coverage is unknown/).length).toBeGreaterThan(0);
+  });
+
+  it("preserves edits made during submission and rejects a mismatched task response", async () => {
+    const pending = deferred();
+    const user = userEvent.setup();
+    installFetch(async (input, init) => {
+      if (init?.method === "POST") return pending.promise;
+      if (String(input).endsWith("/selected")) return httpResponse({ id: "other", status: "completed", claim: "Wrong task", result: { assessment: "supported" } });
+      return httpResponse({ data: { items: [] }, page: { nextCursor: null } });
+    });
+    render(<VerifyWorkspace />);
+    const field = screen.getByLabelText("Claim to verify") as HTMLTextAreaElement;
+    await user.type(field, "A submitted claim to verify.");
+    await user.click(screen.getByRole("button", { name: "Submit for verification" }));
+    await user.type(field, " New edits.");
+    await act(async () => pending.resolve(httpResponse({ data: { taskId: "selected", status: "queued" } }, 202)));
+    expect(field.value).toBe("A submitted claim to verify. New edits.");
+    expect(await screen.findByText(/unreadable or unavailable response/)).toBeDefined();
+    expect(screen.queryByText("Wrong task")).toBeNull();
+  });
+
+  it("reports ambiguous submission outcomes and reuses the key on retry", async () => {
+    const user = userEvent.setup();
+    let count = 0;
+    const fetchMock = installFetch(async (_input, init) => {
+      if (init?.method === "POST") {
+        count += 1;
+        if (count === 1) return httpResponse({ data: {} }, 202);
+        throw new Error("network failure");
+      }
+      return httpResponse({ data: { items: [] }, page: { nextCursor: null } });
+    });
+    render(<VerifyWorkspace />);
+    await user.type(screen.getByLabelText("Claim to verify"), "A claim with an uncertain submission.");
+    await user.click(screen.getByRole("button", { name: "Submit for verification" }));
+    expect(await screen.findByText(/A task may have been created/)).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Submit for verification" }));
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(posts).toHaveLength(2);
+    expect(new Headers(posts[0][1]?.headers).get("Idempotency-Key")).toBe(new Headers(posts[1][1]?.headers).get("Idempotency-Key"));
+    expect(screen.getByText(/A task may have been created/)).toBeDefined();
+  });
+
+  it("polls a queued task and announces completion after keyboard submission", async () => {
+    const user = userEvent.setup();
+    let taskCalls = 0;
+    installFetch(async (input, init) => {
+      if (init?.method === "POST") return httpResponse({ data: { taskId: "poll", status: "queued" } }, 202);
+      if (String(input).endsWith("/poll")) {
+        taskCalls += 1;
+        return httpResponse({ id: "poll", status: taskCalls === 1 ? "queued" : "completed", result: { evidence: [], sources: [] } });
+      }
+      return httpResponse({ data: { items: [] }, page: { nextCursor: null } });
+    });
+    render(<VerifyWorkspace />);
+    const field = screen.getByLabelText("Claim to verify");
+    await user.type(field, "A claim to check by keyboard.");
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Submit for verification" }));
+    await user.keyboard("{Enter}");
+    await screen.findByText(/Verification is queued/);
+    await screen.findByText("Verification task poll is completed.", {}, { timeout: 7000 });
+    expect(taskCalls).toBe(2);
+    expect(screen.getByText("Verification task poll is completed.").getAttribute("role")).toBe("status");
+  }, 10000);
+
+  it("ignores a stale load-more response after refreshing history", async () => {
+    const more = deferred();
+    const user = userEvent.setup();
+    let historyCalls = 0;
+    const entry = (id: string, claim: string) => ({ id, claim, status: "completed", createdAt: "2026-01-01T00:00:00Z" });
+    installFetch(async (input) => {
+      if (String(input).includes("?cursor=")) return more.promise;
+      historyCalls += 1;
+      return historyCalls === 1
+        ? httpResponse({ data: { items: [entry("old", "Old history item")] }, page: { nextCursor: "old-cursor" } })
+        : httpResponse({ data: { items: [entry("new", "Fresh history item")] }, page: { nextCursor: null } });
+    });
+    render(<VerifyWorkspace />);
+    await screen.findByText("Old history item");
+    await user.click(screen.getByRole("button", { name: "Load more history" }));
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("Fresh history item");
+    await act(async () => more.resolve(httpResponse({ data: { items: [entry("stale", "Stale history item")] }, page: { nextCursor: "stale-cursor" } })));
+    expect(screen.queryByText("Stale history item")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more history" })).toBeNull();
+  });
+
+  it("ignores an older history response after submission triggers a refresh", async () => {
+    const oldHistory = deferred();
+    const user = userEvent.setup();
+    let historyCalls = 0;
+    installFetch(async (input, init) => {
+      if (init?.method === "POST") return httpResponse({ data: { taskId: "failed", status: "queued" } }, 202);
+      if (String(input).endsWith("/failed")) return httpResponse({ id: "failed", status: "failed" });
+      historyCalls += 1;
+      return historyCalls === 1 ? oldHistory.promise : httpResponse({ data: { items: [{ id: "new", claim: "Fresh entry", status: "failed", createdAt: "2026-01-01T00:00:00Z" }] }, page: { nextCursor: null } });
+    });
+    render(<VerifyWorkspace />);
+    await user.type(screen.getByLabelText("Claim to verify"), "A claim that may fail verification.");
+    await user.click(screen.getByRole("button", { name: "Submit for verification" }));
+    await screen.findByText("Fresh entry");
+    expect(await screen.findByText("The verification service reported that this task failed.")).toBeDefined();
+    expect(screen.getByText("Verification task failed is failed.").getAttribute("role")).toBe("status");
+    await act(async () => oldHistory.resolve(httpResponse({ data: { items: [{ id: "old", claim: "Stale entry", status: "completed", createdAt: "2026-01-01T00:00:00Z" }] }, page: { nextCursor: null } })));
+    expect(screen.queryByText("Stale entry")).toBeNull();
+    expect(screen.getByText("Fresh entry")).toBeDefined();
   });
 });

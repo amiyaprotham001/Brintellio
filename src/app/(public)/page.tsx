@@ -1,159 +1,51 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import {
-  ArrowDown,
-  ArrowRight,
-  Bookmark,
-  BookOpen,
-  Check,
-  Headphones,
-  Layers3,
-  Search,
-  ShieldCheck,
-  Sparkles,
-} from "lucide-react";
+import { ArrowRight, Bookmark } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
 
 export const metadata: Metadata = {
   title: "Information, Research & Knowledge Intelligence",
-  description:
-    "Brintellio is an AI-powered Information, Research & Knowledge Intelligence Platform in development, designed to help people discover, understand, verify, listen to, and remember what matters.",
+  description: "Brintellio is an information, research and knowledge intelligence platform in development, designed to connect discovery, evidence and personal knowledge.",
+  openGraph: {
+    title: "Brintellio | Information, Research & Knowledge Intelligence",
+    description: "An information, research and knowledge intelligence platform in development, connecting discovery, evidence and personal knowledge.",
+    type: "website",
+  },
 };
 
+const journey = [
+  ["Discover", "Find a starting point for a question or subject."],
+  ["Understand", "Read and research with the original material in view."],
+  ["Verify", "Examine what a claim rests on and what remains uncertain."],
+  ["Listen", "Return to information in an audio format when available."],
+  ["Remember", "Keep useful knowledge connected to its context."],
+] as const;
+
 const capabilities = [
-  {
-    number: "01",
-    title: "Follow a question",
-    description:
-      "Start with a subject you care about and give an inquiry room to develop, instead of losing it among disconnected tabs.",
-    icon: Search,
-  },
-  {
-    number: "02",
-    title: "Understand the material",
-    description:
-      "Bring reading and research into a clearer line of thought. AI is intended to assist the work, not stand in for your judgement.",
-    icon: Layers3,
-  },
-  {
-    number: "03",
-    title: "Keep useful context",
-    description:
-      "Make it easier to return to what you found, what you were asking, and what you still want to understand.",
-    icon: Bookmark,
-  },
-];
+  { number: "01", title: "Discover and understand", text: "A place for reading, research and the sources behind a question." },
+  { number: "02", title: "Work with evidence", text: "An intended path from a claim or document back to its supporting material." },
+  { number: "03", title: "Keep knowledge close", text: "A home for returning to useful material, notes and listening when services are available." },
+] as const;
 
-const workflow = [
-  {
-    name: "Discover",
-    description: "Find a useful starting point in a subject, question, or new line of inquiry.",
-    icon: Search,
-  },
-  {
-    name: "Understand",
-    description: "Put ideas in context and work through material at your own pace.",
-    icon: BookOpen,
-  },
-  {
-    name: "Verify",
-    description: "Return to original material and check what a claim rests on before relying on it.",
-    icon: ShieldCheck,
-  },
-  {
-    name: "Listen",
-    description: "Make space for an audio-friendly way back into what you are learning.",
-    icon: Headphones,
-  },
-  {
-    name: "Remember",
-    description: "Keep the trail of useful ideas close, so the next visit has somewhere to begin.",
-    icon: Bookmark,
-  },
-];
-
-const useCases = [
-  {
-    index: "A",
-    title: "When you are learning something new",
-    description:
-      "Build a reading path through an unfamiliar field without mistaking a quick summary for the whole subject.",
-  },
-  {
-    index: "B",
-    title: "When a story keeps changing",
-    description:
-      "Stay with a developing topic, keep track of what you have read, and revisit the context behind it.",
-  },
-  {
-    index: "C",
-    title: "When research spans many sources",
-    description:
-      "Give the material for a personal or professional inquiry a more deliberate place to take shape.",
-  },
-];
-
-function InterfacePreview() {
+function WorkspacePreview() {
   return (
-    <figure aria-labelledby="preview-caption" className="mx-auto w-full max-w-[36rem]">
-      <Card className="overflow-hidden rounded-xl border-border/80 bg-card shadow-popover">
-        <div className="flex items-center justify-between gap-3 border-b border-border/80 px-4 py-3 sm:px-5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span aria-hidden="true" className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary font-editorial text-sm font-semibold text-primary-foreground">B</span>
-            <span className="truncate text-xs font-semibold">Brintellio workspace</span>
-          </div>
-          <Badge variant="outline" className="shrink-0 text-[10px]">Static concept</Badge>
+    <figure className="w-full max-w-[39rem]" aria-labelledby="preview-caption">
+      <Card className="overflow-hidden bg-card">
+        <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-5">
+          <span className="flex items-center gap-2 text-sm font-semibold"><span aria-hidden="true" className="flex size-7 items-center justify-center rounded-sm bg-primary font-editorial text-primary-foreground">B</span> Brintellio</span>
+          <Badge variant="outline">Static preview</Badge>
         </div>
-
-        <div className="grid min-h-[20rem] sm:grid-cols-[8.5rem_minmax(0,1fr)]">
-          <aside aria-label="Preview navigation" className="hidden border-r border-border/70 bg-secondary/35 p-3 sm:block">
-            <p className="px-2 py-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">Your space</p>
-            <div className="mt-1 flex items-center gap-2 rounded-md bg-primary/10 px-2 py-2 text-[11px] font-medium text-primary">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-              Overview
-            </div>
-            <p className="mt-6 px-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">A working idea</p>
-            <p className="px-2 pt-2 text-[11px] leading-relaxed text-muted-foreground">Questions first. Conclusions later.</p>
-          </aside>
-
-          <div className="min-w-0 p-4 sm:p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-[10px] font-medium uppercase tracking-[0.13em] text-primary">A place to begin</p>
-                <h2 className="mt-2 max-w-sm font-editorial text-xl leading-snug tracking-tight sm:text-2xl">What makes a source worth returning to?</h2>
-              </div>
-              <Sparkles aria-hidden="true" className="mt-1 size-4 shrink-0 text-primary/70" strokeWidth={1.6} />
-            </div>
-
-            <div className="mt-5 flex items-center gap-2 rounded-md border border-input bg-background px-3 py-2.5 text-xs text-muted-foreground">
-              <Search aria-hidden="true" className="size-3.5 shrink-0" />
-              <span className="truncate">A question, topic, or source to explore</span>
-            </div>
-
-            <div className="mt-4 rounded-md border border-border/80 bg-background p-3.5 sm:p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Badge variant="secondary" className="text-[10px]">Illustrative research note</Badge>
-                <span className="text-[10px] text-muted-foreground">Example layout, not live research</span>
-              </div>
-              <p className="mt-3 text-xs font-medium leading-relaxed">A useful answer should leave you closer to the material it came from.</p>
-              <div className="mt-3 flex items-center gap-2 border-t border-border/70 pt-3 text-[10px] text-muted-foreground">
-                <span aria-hidden="true" className="flex size-4 items-center justify-center rounded-full bg-primary/10 text-primary"><Check className="size-2.5" /></span>
-                Trace the idea back to its source
-              </div>
-            </div>
-
-            <div className="mt-4 flex items-center gap-2 text-[10px] leading-relaxed text-muted-foreground">
-              <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
-              Preview only. AI tools and source checks are not live.
-            </div>
-          </div>
+        <div className="min-w-0 p-5 sm:p-6">
+          <p className="type-metadata font-medium text-muted-foreground">Workspace / Library</p>
+          <p className="mt-2 font-editorial text-2xl leading-tight">Saved resources</p>
+          <p className="mt-2 max-w-reading text-sm leading-6 text-muted-foreground">A place to return to material and its context.</p>
+          <EmptyState variant="compact" icon={Bookmark} className="mt-6" title="Your library" description="Saved material appears here when the library service is available." />
         </div>
       </Card>
-      <figcaption id="preview-caption" className="mt-3 px-1 text-xs leading-relaxed text-muted-foreground">
-        A static concept assembled with Brintellio&apos;s existing interface components. It does not show active product functionality.
-      </figcaption>
+      <figcaption id="preview-caption" className="mt-3 text-xs leading-5 text-muted-foreground">A static preview using the workspace&apos;s shared empty-state component. It is not live workspace data.</figcaption>
     </figure>
   );
 }
@@ -161,164 +53,45 @@ function InterfacePreview() {
 export default function PublicHomePage() {
   return (
     <>
-      <section data-motion="page" aria-labelledby="hero-title" className="relative overflow-hidden border-b border-border/80">
-        <div aria-hidden="true" className="pointer-events-none absolute -right-32 -top-40 size-[34rem] rounded-full bg-primary/[0.045] blur-3xl" />
-        <div className="page-container relative grid items-center gap-12 py-14 sm:py-20 lg:grid-cols-[minmax(0,0.92fr)_minmax(28rem,1.08fr)] lg:gap-12 lg:py-24 xl:gap-20 xl:py-28">
+      <section aria-labelledby="hero-title" className="border-b border-border">
+        <div className="page-container grid items-center gap-10 py-12 md:py-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-16 lg:py-20">
           <div className="max-w-2xl">
-            <Badge variant="outline" className="mb-6 gap-2 rounded-full border-primary/25 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-primary">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-              Information, research & knowledge intelligence
-            </Badge>
-            <h1 id="hero-title" className="font-editorial text-[clamp(2.75rem,7vw,5.25rem)] leading-[1.03] tracking-[-0.045em]">
-              Information is everywhere. <span className="text-primary">Understanding takes work.</span>
-            </h1>
-            <p className="mt-6 max-w-xl text-base leading-7 text-muted-foreground sm:text-lg sm:leading-8">
-              Brintellio is an AI-powered Information, Research & Knowledge Intelligence Platform in development, designed to help you move from discovery to understanding with the source trail still in view.
-            </p>
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-              <Button asChild size="lg">
-                <Link href="/login?next=%2Fapp">Sign in to your workspace <ArrowRight aria-hidden="true" /></Link>
-              </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link href="/register?next=%2Fapp">Create account</Link>
-              </Button>
-              <Button asChild size="lg" variant="ghost">
-                <Link href="#workflow">See the approach <ArrowDown aria-hidden="true" /></Link>
-              </Button>
+            <p className="type-metadata font-semibold uppercase tracking-[0.14em] text-primary">Information · Research · Knowledge</p>
+            <h1 id="hero-title" className="type-display mt-5">A clearer path from information to understanding.</h1>
+            <p className="type-reading mt-5 max-w-reading text-muted-foreground">Brintellio is an AI-powered information, research and knowledge intelligence platform in development, designed to keep questions, evidence and useful knowledge connected.</p>
+            <div className="mt-7 flex flex-wrap items-center gap-4">
+              <Button asChild size="lg"><Link href="/features">Explore the platform <ArrowRight aria-hidden="true" /></Link></Button>
+              <Link href="/login?next=%2Fapp" className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline decoration-border underline-offset-4 hover:decoration-primary">Sign in</Link>
             </div>
-            <p className="mt-5 text-xs leading-relaxed text-muted-foreground">The workspace is an early shell. Each authenticated tool depends on its configured backend service and advertised capabilities; this public preview contains static examples only.</p>
+            <p className="mt-5 max-w-lg text-xs leading-5 text-muted-foreground">The workspace is in development. Feature availability depends on connected services; the preview does not show live results.</p>
           </div>
-
-          <div className="lg:pl-2">
-            <InterfacePreview />
-          </div>
+          <WorkspacePreview />
         </div>
       </section>
 
-      <section aria-labelledby="capabilities-title" id="capabilities" className="page-container scroll-mt-24 py-16 sm:py-22 lg:py-28">
-        <div className="grid gap-8 md:grid-cols-[minmax(0,0.75fr)_minmax(20rem,1.25fr)] md:gap-16">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">A different relationship with information</p>
-            <h2 id="capabilities-title" className="mt-4 max-w-xl font-editorial text-heading leading-tight tracking-tight sm:text-title">Not another feed to keep up with.</h2>
-          </div>
-          <div className="max-w-2xl">
-            <p className="text-base leading-7 text-muted-foreground sm:text-lg sm:leading-8">
-              Brintellio is being shaped around the work that happens after you find something: asking a better question, making sense of what you read, and remembering where an idea came from.
-            </p>
-            <p className="mt-4 text-sm leading-7 text-muted-foreground">The capabilities below describe product direction, not tools available in the current workspace.</p>
-          </div>
+      <section id="journey" aria-labelledby="journey-title" className="page-container py-14 md:py-16">
+        <div className="grid gap-5 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] md:gap-12">
+          <div><p className="type-metadata font-semibold uppercase tracking-[0.14em] text-primary">The connected journey</p><h2 id="journey-title" className="type-heading mt-3">Follow the question, not just the answer.</h2></div>
+          <p className="type-body max-w-reading text-muted-foreground">Brintellio is being designed around the continuity from original source to evidence, understanding and personal knowledge. These steps are a product direction, not a claim that every service is active.</p>
         </div>
+        <ol className="mt-8 grid gap-x-6 sm:grid-cols-2 lg:grid-cols-5">
+          {journey.map(([title, description], index) => <li key={title} className="border-t border-border py-4"><span className="type-metadata text-muted-foreground">0{index + 1}</span><h3 className="type-subheading mt-2 font-editorial">{title}</h3><p className="mt-2 text-sm leading-6 text-muted-foreground">{description}</p></li>)}
+        </ol>
+      </section>
 
-        <div className="mt-10 grid gap-px overflow-hidden rounded-xl border border-border bg-border md:grid-cols-3">
-          {capabilities.map(({ number, title, description, icon: Icon }) => (
-            <article key={number} className="bg-background p-6 sm:p-8">
-              <div className="flex items-center justify-between">
-                <span className="font-editorial text-sm text-muted-foreground">{number}</span>
-                <Icon aria-hidden="true" className="size-5 text-primary" strokeWidth={1.6} />
-              </div>
-              <h3 className="mt-8 font-editorial text-xl leading-snug tracking-tight sm:text-2xl">{title}</h3>
-              <p className="mt-3 text-sm leading-7 text-muted-foreground">{description}</p>
-            </article>
-          ))}
+      <section aria-labelledby="capabilities-title" className="border-y border-border bg-card">
+        <div className="page-container grid gap-8 py-14 md:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)] md:gap-14 md:py-16">
+          <div><p className="type-metadata font-semibold uppercase tracking-[0.14em] text-primary">The platform</p><h2 id="capabilities-title" className="type-heading mt-3">Built around the work between finding and knowing.</h2><p className="mt-4 text-sm leading-6 text-muted-foreground">A small set of connected capabilities, with availability made clear.</p><Link href="/features" className="mt-5 inline-flex min-h-11 items-center gap-2 text-sm font-semibold text-primary underline decoration-border underline-offset-4 hover:decoration-primary">Explore capabilities <ArrowRight aria-hidden="true" className="size-4" /></Link></div>
+          <div className="editorial-list">{capabilities.map(({ number, title, text }) => <article key={number} className="grid gap-2 py-5 sm:grid-cols-[3rem_minmax(0,1fr)] sm:gap-4"><span className="type-metadata text-muted-foreground">{number}</span><div><h3 className="type-subheading font-editorial">{title}</h3><p className="mt-2 max-w-reading text-sm leading-6 text-muted-foreground">{text}</p></div></article>)}</div>
         </div>
       </section>
 
-      <section aria-labelledby="workflow-title" id="workflow" className="scroll-mt-24 border-y border-border bg-card py-16 sm:py-22 lg:py-28">
-        <div className="page-container">
-          <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
-            <div className="max-w-2xl">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">A working method</p>
-              <h2 id="workflow-title" className="mt-4 font-editorial text-heading leading-tight tracking-tight sm:text-title">Discover to understand, not just to scroll.</h2>
-            </div>
-            <p className="max-w-md text-sm leading-7 text-muted-foreground">A considered path through information. Each step leaves room to pause, check the material, and decide what deserves your attention.</p>
-          </div>
-
-          <ol className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            {workflow.map(({ name, description, icon: Icon }, index) => (
-              <li key={name} className="relative min-w-0 border-t border-border pt-5">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="font-editorial text-sm text-muted-foreground">0{index + 1}</span>
-                  <Icon aria-hidden="true" className="size-4 text-primary" strokeWidth={1.7} />
-                </div>
-                <h3 className="mt-5 font-editorial text-xl tracking-tight">{name}</h3>
-                <p className="mt-2 text-sm leading-6 text-muted-foreground">{description}</p>
-              </li>
-            ))}
-          </ol>
-          <p className="mt-8 border-l-2 border-primary/40 pl-4 text-sm leading-6 text-muted-foreground">AI can assist with the work; it cannot replace checking important claims against their original material.</p>
-        </div>
+      <section aria-labelledby="evidence-title" className="page-container grid gap-6 py-14 md:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)] md:gap-14 md:py-16">
+        <div><p className="type-metadata font-semibold uppercase tracking-[0.14em] text-primary">A source-aware approach</p><h2 id="evidence-title" className="type-heading mt-3">The source belongs in the story.</h2></div>
+        <div className="max-w-reading space-y-4 text-sm leading-7 text-muted-foreground"><p>AI can help make information easier to work with, but an interpretation is not the same as its source. Important claims deserve a return to the original material and an honest view of uncertainty.</p><p>Brintellio is in development. Account access and individual tools depend on their configured services; no accuracy or availability guarantee is implied.</p></div>
       </section>
 
-      <section aria-labelledby="highlights-title" className="page-container py-16 sm:py-22 lg:py-28">
-        <div className="grid gap-10 lg:grid-cols-[minmax(16rem,0.72fr)_minmax(0,1.28fr)] lg:gap-20">
-          <div className="lg:sticky lg:top-28 lg:self-start">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Designed with intention</p>
-            <h2 id="highlights-title" className="mt-4 font-editorial text-heading leading-tight tracking-tight sm:text-title">Small shifts that make room for deeper work.</h2>
-            <p className="mt-5 text-sm leading-7 text-muted-foreground">The planned experience is less about collecting more and more about making each return more useful.</p>
-          </div>
-
-          <div className="divide-y divide-border border-y border-border">
-            <article className="grid gap-3 py-6 sm:grid-cols-[3rem_minmax(0,1fr)] sm:gap-5 sm:py-8">
-              <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-md bg-primary/10 text-primary"><Layers3 className="size-5" strokeWidth={1.6} /></span>
-              <div><h3 className="font-editorial text-xl tracking-tight">Follow the thread, not just the headline.</h3><p className="mt-2 max-w-reading text-sm leading-7 text-muted-foreground">Keep a question connected to the material that prompted it, so new information has somewhere to land.</p></div>
-            </article>
-            <article className="grid gap-3 py-6 sm:grid-cols-[3rem_minmax(0,1fr)] sm:gap-5 sm:py-8">
-              <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-md bg-primary/10 text-primary"><Headphones className="size-5" strokeWidth={1.6} /></span>
-              <div><h3 className="font-editorial text-xl tracking-tight">Make space for more than one way to learn.</h3><p className="mt-2 max-w-reading text-sm leading-7 text-muted-foreground">Move between reading and listening in a way that fits your attention and your day.</p></div>
-            </article>
-            <article className="grid gap-3 py-6 sm:grid-cols-[3rem_minmax(0,1fr)] sm:gap-5 sm:py-8">
-              <span aria-hidden="true" className="flex size-10 items-center justify-center rounded-md bg-primary/10 text-primary"><Bookmark className="size-5" strokeWidth={1.6} /></span>
-              <div><h3 className="font-editorial text-xl tracking-tight">Pick up where your thinking left off.</h3><p className="mt-2 max-w-reading text-sm leading-7 text-muted-foreground">Return to saved ideas with their context intact, instead of starting the search over.</p></div>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <section aria-labelledby="use-cases-title" className="border-y border-border bg-secondary/45 py-16 sm:py-22 lg:py-28">
-        <div className="page-container">
-          <div className="max-w-2xl">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Made for the curious</p>
-            <h2 id="use-cases-title" className="mt-4 font-editorial text-heading leading-tight tracking-tight sm:text-title">For questions that deserve more than a quick answer.</h2>
-          </div>
-          <div className="mt-10 grid gap-8 md:grid-cols-3 md:gap-10">
-            {useCases.map(({ index, title, description }) => (
-              <article key={index} className="border-t border-border pt-5">
-                <span className="font-editorial text-sm text-primary">{index}</span>
-                <h3 className="mt-5 max-w-xs font-editorial text-xl leading-snug tracking-tight">{title}</h3>
-                <p className="mt-3 text-sm leading-7 text-muted-foreground">{description}</p>
-              </article>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section aria-labelledby="trust-title" className="page-container py-16 sm:py-22 lg:py-28">
-        <div className="grid gap-8 md:grid-cols-[4rem_minmax(0,1fr)] md:gap-8 lg:gap-12">
-          <span aria-hidden="true" className="flex size-12 items-center justify-center rounded-full border border-border text-primary"><ShieldCheck className="size-5" strokeWidth={1.6} /></span>
-          <div className="max-w-3xl">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Privacy & trust</p>
-            <h2 id="trust-title" className="mt-4 font-editorial text-heading leading-tight tracking-tight sm:text-title">No promises about controls that are not here yet.</h2>
-            <p className="mt-5 text-sm leading-7 text-muted-foreground sm:text-base sm:leading-8">
-              Public pages and their interface preview are static examples and do not accept research material. Account sign-in, registration, email verification, and password recovery use Supabase Auth when deployment configuration is present. Authenticated workspace tools depend on their connected services and reported capabilities; this page does not imply that every tool is enabled.
-            </p>
-            <p className="mt-4 text-sm leading-7 text-muted-foreground">Please do not treat the illustrative preview as a secure place to store sensitive information.</p>
-          </div>
-        </div>
-      </section>
-
-      <section aria-labelledby="closing-title" className="border-t border-border bg-primary text-primary-foreground">
-        <div className="page-container flex flex-col gap-7 py-14 sm:py-18 md:flex-row md:items-end md:justify-between lg:py-22">
-          <div className="max-w-2xl">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary-foreground">A more thoughtful way forward</p>
-            <h2 id="closing-title" className="mt-4 font-editorial text-heading leading-tight tracking-tight sm:text-title">Good questions are worth staying with.</h2>
-            <p className="mt-4 max-w-reading text-sm leading-7 text-primary-foreground/80">Take a look at the workspace as it exists today. The product is still taking shape.</p>
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-            <Button asChild size="lg" variant="secondary"><Link href="/login?next=%2Fapp">Sign in to the workspace <ArrowRight aria-hidden="true" /></Link></Button>
-            <Button asChild size="lg" variant="outline" className="border-primary-foreground/35 bg-transparent text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"><Link href="/register?next=%2Fapp">Create account</Link></Button>
-          </div>
-        </div>
-      </section>
+      <section aria-labelledby="next-title" className="border-t border-border bg-primary text-primary-foreground"><div className="page-container flex flex-col gap-6 py-12 md:flex-row md:items-end md:justify-between"><div><p className="type-metadata font-semibold uppercase tracking-[0.14em] text-primary-foreground">Continue exploring</p><h2 id="next-title" className="type-heading mt-3">Good questions deserve context.</h2><p className="mt-3 max-w-reading text-sm leading-6 text-primary-foreground/90">See the product direction and what is still being built.</p></div><Button asChild variant="secondary" size="lg"><Link href="/features">Explore features <ArrowRight aria-hidden="true" /></Link></Button></div></section>
     </>
   );
 }

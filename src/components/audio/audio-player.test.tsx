@@ -45,6 +45,7 @@ describe("global audio player", () => {
     render(<AudioPlayer />);
 
     expect(screen.getByRole("region", { name: "Audio player" })).toBeDefined();
+    expect(screen.getByRole("region", { name: "Audio player" }).className).toContain("max-h-[70dvh]");
     expect(screen.queryByRole("combobox", { name: "Playback speed" })).toBeNull();
     expect(screen.getByRole("button", { name: "Expand audio player" }).getAttribute("aria-expanded")).toBe("false");
     const seek = screen.getByRole("slider", { name: "Seek audio" });
@@ -58,6 +59,7 @@ describe("global audio player", () => {
     expect(player.setVolume).toHaveBeenCalledWith(0.4);
     expect(screen.getByText("Transcript from the audio service.")).toBeDefined();
     expect(screen.getByText("Next update")).toBeDefined();
+    expect(screen.getByText("Queue is kept in this session and cleared when the player closes.")).toBeDefined();
     fireEvent.click(screen.getByRole("button", { name: "Play next: Next update" }));
     expect(player.playNext).toHaveBeenCalledOnce();
     const mobilePlayNext = screen.getByRole("button", { name: "Play next" });

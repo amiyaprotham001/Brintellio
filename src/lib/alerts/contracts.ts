@@ -1,4 +1,5 @@
 import { isRecord, optionalText, validDate } from "@/lib/discover/contracts";
+import { isSafeWorkspaceId } from "@/lib/workspace/contracts";
 
 export type AlertStatus = "active" | "paused" | "pending" | "failed" | "disabled";
 export type AlertOption = { id: string; label: string };
@@ -13,6 +14,7 @@ export type AlertItem = {
   keywords: string[];
   sourceIds: string[];
   scheduleId: string | null;
+  timeZone: string | null;
   nextRunAt: string | null;
   actions: { edit: boolean; pause: boolean; resume: boolean; delete: boolean };
   history: AlertHistoryEvent[];
@@ -26,6 +28,8 @@ export type AlertCapabilities = {
   schedules: AlertOption[];
   history: boolean;
   notificationPreferences: boolean;
+  scheduler: boolean;
+  delivery: boolean;
 };
 
 export type AlertWorkspaceData = {
@@ -53,7 +57,7 @@ function textList(value: unknown) {
 }
 
 function parseAlert(value: unknown): AlertItem | null {
-  if (!isRecord(value) || typeof value.id !== "string" || !value.id.trim() || typeof value.name !== "string" || !value.name.trim() || typeof value.status !== "string" || !alertStatuses.has(value.status as AlertStatus)) return null;
+  if (!isRecord(value) || typeof value.id !== "string" || !isSafeWorkspaceId(value.id) || typeof value.name !== "string" || !value.name.trim() || typeof value.status !== "string" || !alertStatuses.has(value.status as AlertStatus)) return null;
   const rawActions = isRecord(value.actions) ? value.actions : {};
   const history = Array.isArray(value.history) ? value.history.flatMap((event): AlertHistoryEvent[] => {
     if (!isRecord(event) || typeof event.id !== "string" || typeof event.message !== "string" || !event.message.trim()) return [];
@@ -68,6 +72,7 @@ function parseAlert(value: unknown): AlertItem | null {
     keywords: textList(value.keywords),
     sourceIds: textList(value.sourceIds),
     scheduleId: optionalText(value.scheduleId),
+    timeZone: optionalText(value.timeZone),
     nextRunAt: validDate(value.nextRunAt),
     actions: {
       edit: rawActions.edit === true,
@@ -90,11 +95,11 @@ export function parseAlertWorkspace(value: unknown): AlertWorkspaceData | null {
   const rawPreferences = Array.isArray(value.data.preferences) ? value.data.preferences : [];
   const preferences = rawPreferences.flatMap((item): AlertPreferences[] => {
     if (!isRecord(item) || typeof item.id !== "string" || !item.id.trim() || typeof item.label !== "string" || !item.label.trim() || typeof item.enabled !== "boolean" || typeof item.editable !== "boolean") return [];
-    return [{ id: item.id, label: item.label.trim(), enabled: item.enabled, editable: item.editable }];
+    return [{ id: item.id, label: item.label.trim(), enabled: item.enabled, editable: item.editable && rawCapabilities.delivery === true }];
   });
   return {
     alerts: alerts as AlertItem[],
-    capabilities: { create: rawCapabilities.create, topic: rawCapabilities.topic, keywords: rawCapabilities.keywords, sourceFilters, schedules, history: rawCapabilities.history, notificationPreferences: rawCapabilities.notificationPreferences },
+    capabilities: { create: rawCapabilities.create, topic: rawCapabilities.topic, keywords: rawCapabilities.keywords, sourceFilters, schedules, history: rawCapabilities.history, notificationPreferences: rawCapabilities.notificationPreferences, scheduler: rawCapabilities.scheduler === true, delivery: rawCapabilities.delivery === true },
     preferences,
   };
 }

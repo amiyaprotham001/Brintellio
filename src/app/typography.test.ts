@@ -12,7 +12,7 @@ beforeAll(async () => {
   const source = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
   const result = await postcss([tailwindcss({
     ...config,
-      content: [{ raw: "type-display type-title type-heading type-subheading type-reading type-article type-body type-ui type-caption type-metadata type-citation type-table page-container reading-column gap-stack py-section px-gutter h-control h-control-sm h-control-lg w-control md:text-title" }],
+      content: [{ raw: "type-display type-title type-heading type-subheading type-reading type-article type-body type-ui type-caption type-metadata type-citation type-table page-container reading-column section-header editorial-list source-trail citation-link gap-stack py-section px-gutter h-control h-control-sm h-control-lg w-control md:text-title" }],
   })]).process(source, { from: undefined });
   css = result.root;
 });
@@ -51,6 +51,15 @@ describe("typography and layout utilities", () => {
     expect(declaration(".px-gutter", "padding-left")).toBe("var(--page-gutter)");
     expect(css.toString()).toContain("@media (min-width: 768px)");
     expect(declaration(".md\\:text-title", "font-size")).toBe("var(--type-title)");
+  });
+
+  it("provides reusable editorial hierarchy and provenance patterns", () => {
+    expect(declaration(".section-header", "display")).toBe("flex");
+    expect(declaration(".editorial-list", "border-top-width")).toBe("1px");
+    expect(declaration(".editorial-list > * + *", "border-top-width")).toBe("1px");
+    expect(declaration(".source-trail", "flex-wrap")).toBe("wrap");
+    expect(declaration(".source-trail", "overflow-wrap")).toBe("anywhere");
+    expect(declaration(".citation-link", "text-decoration-line")).toBe("underline");
   });
 
   it("generates shared control dimensions from the design tokens", () => {

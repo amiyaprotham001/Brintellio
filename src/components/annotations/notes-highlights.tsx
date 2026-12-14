@@ -25,16 +25,19 @@ const emptyFilters: Filters = { query: "", kind: "all", resourceType: "all", col
 
 function errorCode(status: number) {
   if (status === 401) return "session";
-  if (status === 403 || status === 404) return "unavailable";
+  if (status === 403) return "denied";
+  if (status === 404) return "unavailable";
   return "request";
 }
 
-function serviceError(error: unknown) {
+function serviceError(error: unknown, mutation = false) {
   const reason = error instanceof Error ? error.message : "request";
-  if (reason === "session") return "Your session could not be verified. Sign in again to view private notes and highlights.";
-  if (reason === "unavailable") return "Notes and highlights persistence is unavailable. No changes were saved.";
-  if (reason === "response") return "The annotation service returned incomplete or invalid data. No changes were saved.";
-  return "The annotation request could not be completed. No changes were saved.";
+  const detail = reason === "session" ? "Your session could not be verified. Sign in again."
+    : reason === "denied" ? "You do not have permission to access this annotation request."
+    : reason === "unavailable" ? "The notes and highlights service or requested resource is unavailable."
+    : reason === "response" ? "The annotation service returned incomplete or invalid data."
+    : "The annotation request could not be completed.";
+  return mutation ? `${detail} The outcome could not be confirmed. Refresh the list and check before retrying.` : detail;
 }
 
 function sourceHref(resource: AnnotationResource) {
@@ -44,8 +47,8 @@ function sourceHref(resource: AnnotationResource) {
 
 function referenceLabel(reference: AnnotationSourceReference | null) {
   if (!reference) return "Source location not provided";
-  const page = reference.pageReference ?? (reference.pageNumber === null ? null : `Page ${reference.pageNumber}`);
-  return [page, reference.locator].filter(Boolean).join(" · ") || "Source location not provided";
+  const page = reference.pageNumber === null ? null : `Page ${reference.pageNumber}`;
+  return [page, reference.pageReference === page ? null : reference.pageReference, reference.locator].filter(Boolean).join(" · ") || "Source location not provided";
 }
 
 function referencesEqual(left: AnnotationSourceReference | null, right: AnnotationSourceReference | null) {
@@ -118,7 +121,8 @@ function DraftEditor({
       </form>
       <p className="text-xs leading-relaxed text-muted-foreground">Only sources returned as accessible by the service can be selected.</p>
       {resourceError && <p role="alert" className="text-sm text-destructive">{resourceError}</p>}
-       {resources.length > 0 && <div role="group" aria-label="Accessible sources" aria-describedby={fieldErrors.resource && !draft.resource ? "annotation-resource-error" : undefined}><ul className="max-h-44 space-y-1 overflow-y-auto">{resources.map((resource) => <li key={`${resource.type}-${resource.id}`}><button type="button" aria-pressed={draft.resource?.id === resource.id && draft.resource.type === resource.type} onClick={() => setDraft((current) => ({ ...current, resource }))} className="flex w-full items-start gap-2 rounded-md border border-border bg-background p-2.5 text-left text-sm hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block break-words font-medium">{resource.title}</span><span className="mt-0.5 block text-xs capitalize text-muted-foreground">{resource.type}</span></span><span className="sr-only">{draft.resource?.id === resource.id && draft.resource.type === resource.type ? "Selected" : "Select source"}</span></button></li>)}</ul>{fieldErrors.resource && !draft.resource && <p id="annotation-resource-error" role="alert" className="mt-2 text-sm text-destructive">{fieldErrors.resource}</p>}</div>}
+      {resourceStatus === "ready" && resources.length === 0 && <p role="status" className="text-sm text-muted-foreground">No accessible sources matched this search.</p>}
+       {resources.length > 0 && <div role="group" aria-label="Accessible sources" aria-describedby={fieldErrors.resource && !draft.resource ? "annotation-resource-error" : undefined}><ul className="max-h-44 space-y-1 overflow-y-auto">{resources.map((resource) => <li key={`${resource.type}-${resource.id}`}><button type="button" aria-pressed={draft.resource?.id === resource.id && draft.resource.type === resource.type} onClick={() => setDraft((current) => ({ ...current, resource, sourceReference: (current.resource ? current.resource.id === resource.id && current.resource.type === resource.type : !initialResource || (initialResource.id === resource.id && initialResource.type === resource.type)) ? current.sourceReference : null }))} className="flex w-full items-start gap-2 rounded-md border border-border bg-background p-2.5 text-left text-sm hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block break-words font-medium">{resource.title}</span><span className="mt-0.5 block text-xs capitalize text-muted-foreground">{resource.type}</span></span><span className="sr-only">{draft.resource?.id === resource.id && draft.resource.type === resource.type ? "Selected" : "Select source"}</span></button></li>)}</ul>{fieldErrors.resource && !draft.resource && <p id="annotation-resource-error" role="alert" className="mt-2 text-sm text-destructive">{fieldErrors.resource}</p>}</div>}
        {draft.resource && <p role="status" className="text-xs text-primary">Selected source: {draft.resource.title}</p>}
        {fieldErrors.resource && !draft.resource && resources.length === 0 && <p id="annotation-resource-error" role="alert" className="text-sm text-destructive">{fieldErrors.resource}</p>}
     </div>}
@@ -210,6 +214,7 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
       return result;
     }, (current, incoming) => ({ ...incoming, items: [...current.items, ...incoming.items], collections: current.collections }))
       .then(({ result, loadedPages }) => {
+        if (controller.signal.aborted) return;
         setItems(result.items);
         setCollections(result.collections);
         setCapabilities(result.capabilities);
@@ -302,6 +307,7 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
   }
 
   function closeDraft(continueBack = false) {
+    resourceController.current?.abort();
     setDiscardOpen(false);
     setDraft(null);
     setOriginalDraft(null);
@@ -344,6 +350,7 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
     setResourceQuery(initialResource?.id ?? "");
     setResourceType(initialResource?.type ?? "article");
     setResources([]);
+    setResourceStatus("idle");
     setResourceError("");
     setFormError("");
     setFieldErrors({});
@@ -360,6 +367,7 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
   }
 
   function requestClose() {
+    if (formBusy) return;
     if (isDirty) setDiscardOpen(true);
     else closeDraft();
   }
@@ -371,16 +379,18 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
     resourceController.current = controller;
     setResourceStatus("loading");
     setResourceError("");
+    setResources([]);
     const url = annotationResourceSearchUrl(resourceQuery, resourceType, initialResource?.type === resourceType ? initialResource.id : undefined);
     void fetch(url, { headers: { Accept: "application/json" }, signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(errorCode(response.status));
         const result = parseCreateResourceResponse(await response.json());
         if (!result) throw new Error("response");
+        if (controller.signal.aborted) return;
         setResources(result.resources);
         if (initialResource && initialResource.type === resourceType) {
           const selected = result.resources.find((resource) => resource.id === initialResource.id);
-          if (selected) setDraft((current) => current && !current.id ? { ...current, resource: selected } : current);
+          if (selected) setDraft((current) => current && !current.id && !current.resource ? { ...current, resource: selected } : current);
         }
         setResourceStatus("ready");
       })
@@ -453,7 +463,7 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
       setFieldErrors({});
       setRefreshKey((value) => value + 1);
     } catch (cause) {
-      setFormError(serviceError(cause));
+      setFormError(serviceError(cause, true));
     } finally {
       setFormBusy(false);
     }
@@ -469,7 +479,7 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
       if (response.status !== 204) throw new Error("response");
       setRefreshKey((value) => value + 1);
     } catch (cause) {
-      setActionError(serviceError(cause));
+      setActionError(serviceError(cause, true));
     } finally {
       setMutatingId(null);
     }
@@ -491,7 +501,7 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
       if (!updated || updated.id !== item.id || updated.resource.id !== item.resource.id || updated.resource.type !== item.resource.type || updated.kind !== item.kind || updated.title !== item.title || updated.body !== item.body || updated.highlightedText !== item.highlightedText || !referencesEqual(updated.sourceReference, item.sourceReference) || updated.collectionId !== (collectionId || null)) throw new Error("response");
       setRefreshKey((value) => value + 1);
     } catch (cause) {
-      setActionError(serviceError(cause));
+      setActionError(serviceError(cause, true));
     } finally {
       setMutatingId(null);
     }
@@ -508,8 +518,8 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
   const availableKinds: AnnotationKind[] = ["note", "highlight"].filter((kind): kind is AnnotationKind => kind === "note" ? Boolean(capabilities?.createNote) : Boolean(capabilities?.createHighlight));
 
   return <div className="page-container py-8 sm:py-10 lg:py-12">
-    <PageHeader eyebrow="Knowledge · Personal workspace" title="Notes & Highlights" description="Keep your own notes and source excerpts connected to authorized articles and documents." actions={<div className="flex flex-wrap gap-2">{availableKinds.map((kind) => <Button key={kind} type="button" variant={kind === "note" ? "default" : "outline"} onClick={() => openCreate(kind)}><Plus aria-hidden="true" />New {kind}</Button>)}<Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={status === "loading"}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}Refresh</Button></div>} />
-    <p className="mt-4 rounded-md border border-border bg-muted/20 px-3 py-2 text-xs leading-relaxed text-muted-foreground">Edits are saved only after the annotation service confirms them. This page does not store notes in the browser or claim synchronization while persistence is unavailable.</p>
+    <PageHeader eyebrow="Knowledge · Personal workspace" title="Notes & Highlights" description="Revisit annotations alongside the articles and documents they refer to." actions={<div className="flex flex-wrap gap-2">{availableKinds.map((kind) => <Button key={kind} type="button" variant={kind === "note" ? "default" : "outline"} onClick={() => openCreate(kind)}><Plus aria-hidden="true" />New {kind}</Button>)}<Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={status === "loading"}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}Refresh</Button></div>} />
+    <div className="mt-5 border-l-2 border-primary/40 pl-4 text-sm leading-relaxed text-muted-foreground"><p>Source links open the article or document, not a specific passage. References are shown as returned by the service.</p><p className="mt-1">Authorship is shown only when provided by the service. This page does not store notes in the browser or claim synchronization.</p></div>
 
     <form onSubmit={applyFilters} className="mt-5 grid gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_9rem_9rem_12rem_10rem_auto] xl:items-end" aria-label="Notes and highlights filters">
       <label className="space-y-1"><span className="text-xs font-medium">Search notes and highlights</span><span className="relative block"><Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input type="search" value={filters.query} maxLength={200} onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))} placeholder="Search your annotations" className="pl-9" /></span></label>
@@ -523,14 +533,15 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
     {actionError && <p role="alert" className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{actionError}</p>}
     {status === "loading" && <p role="status" className="mt-4 rounded-lg border border-border px-4 py-10 text-center text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />Loading personal notes and highlights...</p>}
     {status === "error" && <div role="alert" className="mt-4 rounded-lg border border-border px-4 py-8 text-center"><p className="text-sm">{error}</p><p className="mt-2 text-xs text-muted-foreground">Required API: GET /api/v1/annotations</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((value) => value + 1)}>Retry annotations</Button></div>}
-    {status === "ready" && items.length === 0 && <div className="mt-4 rounded-lg border border-border bg-card"><EmptyState icon={BookMarked} title="No notes or highlights found" description={filters.query || filters.kind !== "all" || filters.resourceType !== "all" || filters.collectionId !== "all" ? "No saved annotations match the selected filters. Try broadening your search." : "Notes and exact source highlights will appear here after the annotation service confirms they are saved."} action={availableKinds.length > 0 ? <div className="flex flex-wrap justify-center gap-2">{availableKinds.map((kind) => <Button key={kind} type="button" variant="outline" onClick={() => openCreate(kind)}>Create {kind}</Button>)}</div> : undefined} /></div>}
+    {status === "ready" && items.length === 0 && <div className="mt-4 rounded-lg border border-border bg-card"><EmptyState icon={BookMarked} title="No notes or highlights found" description={urlFilters.query || urlFilters.kind !== "all" || urlFilters.resourceType !== "all" || urlFilters.collectionId !== "all" ? "No saved annotations match the selected filters. Try broadening your search." : "Notes and saved excerpts will appear here after the annotation service confirms they are saved."} action={availableKinds.length > 0 ? <div className="flex flex-wrap justify-center gap-2">{availableKinds.map((kind) => <Button key={kind} type="button" variant="outline" onClick={() => openCreate(kind)}>Create {kind}</Button>)}</div> : undefined} /></div>}
     {status === "ready" && items.length > 0 && <ul className="mt-4 space-y-3">{items.map((item) => {
       const busy = mutatingId === item.id;
       const href = sourceHref(item.resource);
       return <li key={item.id}><article className="rounded-lg border border-border bg-card p-4 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{item.kind}</span><Link href={href} className="break-words text-sm font-medium underline decoration-border underline-offset-4">{item.resource.title}</Link>{item.collectionName && <span className="text-xs text-muted-foreground">· {item.collectionName}</span>}</div>{item.title && <h2 className="mt-2 break-words font-editorial text-lg tracking-tight">{item.title}</h2>}
-          {item.kind === "highlight" && item.highlightedText && <blockquote className="mt-3 whitespace-pre-wrap break-words border-l-2 border-primary/40 pl-3 text-sm leading-relaxed">{item.highlightedText}</blockquote>}
-          {item.body && <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-muted-foreground">{item.body}</p>}
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="rounded-full border border-border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{item.kind}</span><span className="text-xs capitalize text-muted-foreground">{item.resource.type}</span>{item.collectionName && <span className="text-xs text-muted-foreground">· {item.collectionName}</span>}</div>{item.title && <h2 className="mt-3 break-words font-editorial text-xl tracking-tight">{item.title}</h2>}
+          <p className="mt-2 text-sm"><span className="text-muted-foreground">Source: </span><Link href={href} className="break-words font-medium underline decoration-border underline-offset-4">{item.resource.title}</Link></p>
+          {item.kind === "highlight" && item.highlightedText && <div className="mt-4"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Saved excerpt</p><blockquote className="mt-2 whitespace-pre-wrap break-words border-l-2 border-primary/40 pl-3 text-sm leading-relaxed">{item.highlightedText}</blockquote></div>}
+          {item.body && <div className="mt-4"><p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{item.origin === "user" ? "User-written note" : item.origin === "ai" ? "AI-generated annotation" : "Annotation · authorship not provided"}</p><p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed">{item.body}</p></div>}
           <p className="mt-3 text-xs text-muted-foreground">Source reference: {referenceLabel(item.sourceReference)}</p><p className="mt-1 text-xs text-muted-foreground">Updated {formatDiscoverDate(item.updatedAt)}</p>
         </div><div className="flex flex-wrap items-center gap-2 sm:justify-end">
           {item.actions.move && capabilities?.associateCollection && <label className="sr-only" htmlFor={`annotation-collection-${item.id}`}>Associate {item.kind} with a collection</label>}

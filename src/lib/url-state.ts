@@ -61,5 +61,5 @@ export async function fetchCursorPages<T extends { nextCursor: string | null }>(
     loadedPages += 1;
   }
 
-  return { result, loadedPages };
+  return { result, loadedPages, cursorLoop: Boolean(result.nextCursor && seenCursors.has(result.nextCursor)) };
 }

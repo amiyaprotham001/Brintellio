@@ -11,7 +11,8 @@ import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
 import { formatDiscoverDate, isRecord } from "@/lib/discover/contracts";
-import { libraryItemsUrl, parseLibraryCollection, parseLibraryCollectionDetail, parseLibrarySavedItem, parsePersonalLibrary, type LibraryCollection, type LibrarySavedItem } from "@/lib/library/contracts";
+import { isLibraryRouteId, libraryItemsUrl, parseLibraryCollection, parseLibraryCollectionDetail, parseLibrarySavedItem, parsePersonalLibrary, type LibraryCollection, type LibrarySavedItem } from "@/lib/library/contracts";
+import { isNavigableResearchTaskId } from "@/lib/research-task-id";
 import { fetchCursorPages, MAX_URL_PAGE, parseUrlPage, setUrlPage, useBrowserUrlState } from "@/lib/url-state";
 
 type PersonalLibraryProps = { collectionId?: string };
@@ -22,13 +23,15 @@ const resourceTypeLabels = { article: "Article", research: "Research", document:
 
 function errorCode(status: number) {
   if (status === 401) return "session";
-  if (status === 403 || status === 404) return "unavailable";
+  if (status === 403) return "permission";
+  if (status === 404) return "unavailable";
   return "request";
 }
 
 function libraryError(error: unknown, detail: boolean) {
   const reason = error instanceof Error ? error.message : "request";
   if (reason === "session") return "Your session could not be verified. Sign in again to view your private library.";
+  if (reason === "permission") return detail ? "This collection could not be found or you do not have permission to view it." : "You do not have permission to view this library.";
   if (reason === "unavailable") return detail ? "This collection could not be found or you do not have permission to view it." : "Your personal library is not connected yet.";
   if (reason === "response") return "The library service returned an unreadable response. No saved resources are shown.";
   return "Your personal library could not be loaded. Try again.";
@@ -48,7 +51,7 @@ function resourceHref(item: LibrarySavedItem) {
   if (item.resourceType === "article") return `/app/articles/${id}`;
   if (item.resourceType === "document") return `/app/documents/${id}`;
   if (item.resourceType === "topic") return `/app/topics/${id}`;
-  if (item.resourceType === "research") return `/app/research?taskId=${id}`;
+  if (item.resourceType === "research" && isNavigableResearchTaskId(item.resourceId)) return `/app/research?taskId=${id}`;
   return null;
 }
 
@@ -102,6 +105,7 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
   const [collectionBusy, setCollectionBusy] = useState(false);
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [actionError, setActionError] = useState("");
+  const [mutationUncertain, setMutationUncertain] = useState(false);
   const itemActionInFlight = useRef(false);
   const collectionActionInFlight = useRef(false);
   const loadedFilterKey = useRef<string | null>(null);
@@ -120,9 +124,20 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
       setItems([]);
       setCollections([]);
       setActiveCollection(null);
+      setCanCreateCollection(false);
       setNextCursor(null);
+      setLoadingMore(false);
+      setMoreError("");
       setStatus("loading");
       setError("");
+    } else {
+      setLoadingMore(true);
+    }
+    if (collectionId && !isLibraryRouteId(collectionId)) {
+      setError(libraryError(new Error("unavailable"), true));
+      setStatus("error");
+      setLoadingMore(false);
+      return () => controller.abort();
     }
     void fetchCursorPages(urlPage.page, async (cursor) => {
       const url = collectionId ? collectionUrl(collectionId, activeFilters, cursor) : libraryItemsUrl(activeFilters, cursor);
@@ -140,6 +155,7 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
       };
     }, (current, incoming) => ({ ...incoming, items: [...current.items, ...incoming.items], collections: current.collections }))
       .then(({ result, loadedPages }) => {
+        if (controller.signal.aborted) return;
         loadedFilterKey.current = loadKey;
         setItems(result.items);
         setCollections(result.collections);
@@ -149,6 +165,10 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
         setStatus("ready");
         setLoadingMore(false);
         setMoreError("");
+        setMutationUncertain(false);
+        setActionError("");
+        setCreateError("");
+        setCollectionError("");
         if (loadedPages < urlPage.page) {
           const params = new URLSearchParams(search);
           setUrlPage(params, loadedPages);
@@ -205,7 +225,7 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
   async function createCollection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const name = collectionName.trim();
-    if (!name || name.length > 80 || !canCreateCollection || collectionActionInFlight.current) return;
+    if (!name || name.length > 80 || !canCreateCollection || status !== "ready" || loadingMore || mutationUncertain || collectionActionInFlight.current) return;
     collectionActionInFlight.current = true;
     setCreatingCollection(true);
     setCreateError("");
@@ -223,7 +243,8 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
       setCollectionName("");
       if (collectionId) router.push(`/app/library/collections/${encodeURIComponent(collection.id)}`);
     } catch (cause) {
-      setCreateError(libraryError(cause, false));
+      setCreateError(`${libraryError(cause, false)} The change could not be confirmed. Refresh before trying again.`);
+      setMutationUncertain(true);
     } finally {
       collectionActionInFlight.current = false;
       setCreatingCollection(false);
@@ -239,8 +260,8 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
   async function renameCollection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const name = editingName.trim();
-    const original = collections.find((collection) => collection.id === editingCollectionId) ?? activeCollection;
-    if (!editingCollectionId || !name || name.length > 80 || !original || collectionActionInFlight.current) return;
+    const original = collections.find((collection) => collection.id === editingCollectionId) ?? (activeCollection?.id === editingCollectionId ? activeCollection : null);
+    if (!editingCollectionId || !name || name.length > 80 || !original?.actions.rename || status !== "ready" || loadingMore || mutationUncertain || collectionActionInFlight.current) return;
     collectionActionInFlight.current = true;
     setCollectionBusy(true);
     setCollectionError("");
@@ -257,7 +278,8 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
       setActiveCollection((current) => current?.id === updated.id ? updated : current);
       setEditingCollectionId(null);
     } catch (cause) {
-      setCollectionError(libraryError(cause, true));
+      setCollectionError(`${libraryError(cause, true)} The change could not be confirmed. Refresh before trying again.`);
+      setMutationUncertain(true);
     } finally {
       collectionActionInFlight.current = false;
       setCollectionBusy(false);
@@ -265,7 +287,7 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
   }
 
   async function mutateItem(item: LibrarySavedItem, operation: "move" | "remove", targetCollectionId?: string | null) {
-    if (itemActionInFlight.current) return;
+    if (itemActionInFlight.current || status !== "ready" || loadingMore || mutationUncertain || (operation === "move" ? !item.actions.move : !item.actions.remove)) return;
     itemActionInFlight.current = true;
     setBusyItemId(item.id);
     setActionError("");
@@ -287,7 +309,8 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
       }
       setRefreshKey((value) => value + 1);
     } catch (cause) {
-      setActionError(libraryError(cause, Boolean(collectionId)));
+      setActionError(`${libraryError(cause, Boolean(collectionId))} The change could not be confirmed. Refresh before trying again.`);
+      setMutationUncertain(true);
     } finally {
       itemActionInFlight.current = false;
       setBusyItemId(null);
@@ -296,6 +319,8 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
 
   const currentName = activeCollection?.name ?? "Personal Library";
   const hasActiveFilters = Boolean(urlFilters.query || urlFilters.resourceType !== "all" || urlFilters.sort !== "recent");
+  const hasSearchFilters = Boolean(urlFilters.query || urlFilters.resourceType !== "all");
+  const actionsDisabled = status !== "ready" || loadingMore || mutationUncertain || Boolean(busyItemId) || creatingCollection || collectionBusy;
 
   function clearFilters() {
     setFilters(emptyFilters);
@@ -309,8 +334,8 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
     <PageHeader
       eyebrow="Knowledge · Your space"
       title={currentName}
-      description={collectionId ? "Resources in this collection, loaded from your authorized personal library." : "Saved articles, research, documents, and topics in one private, searchable place."}
-      actions={<Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={status === "loading"}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}Refresh library</Button>}
+      description={collectionId ? "Explore the resources returned for this collection." : "Find and organize saved articles, research, documents, and topics."}
+      actions={<Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={status === "loading" || loadingMore || Boolean(busyItemId) || creatingCollection || collectionBusy}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <RefreshCw aria-hidden="true" />}Refresh library</Button>}
     />
 
     <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(14rem,0.72fr)_minmax(0,2fr)]">
@@ -318,40 +343,40 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
         <Link href="/app/library" aria-current={!collectionId ? "page" : undefined} className={`flex items-center gap-2 rounded-md border px-3 py-2.5 text-sm font-medium ${!collectionId ? "border-primary/40 bg-primary/5 text-primary" : "border-border bg-card hover:bg-muted/40"}`}><Bookmark aria-hidden="true" className="size-4" />All saved items</Link>
         <Link href="/app/notes" className="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2.5 text-sm font-medium hover:bg-muted/40"><BookMarked aria-hidden="true" className="size-4 text-primary" />Notes &amp; Highlights</Link>
 
-        <section aria-labelledby="library-collections-heading" className="rounded-lg border border-border bg-card p-3 sm:p-4">
-          <div className="flex items-center justify-between gap-2"><h2 id="library-collections-heading" className="font-editorial text-lg">Collections</h2><span className="text-xs tabular-nums text-muted-foreground">{collections.length}</span></div>
+        <section aria-labelledby="library-collections-heading" className="border-t border-border pt-4">
+          <div className="flex items-center justify-between gap-2"><h2 id="library-collections-heading" className="font-editorial text-lg">Collections</h2>{status === "ready" && <span className="text-xs tabular-nums text-muted-foreground" aria-label={`${collections.length} collections returned`}>{collections.length}</span>}</div>
           {collections.length > 0 ? <ul className="mt-3 space-y-2">{collections.map((collection) => <CollectionCard key={collection.id} collection={collection} active={collection.id === collectionId} onRename={beginRename} />)}</ul> : status === "ready" ? <p className="mt-3 text-sm leading-relaxed text-muted-foreground">Collections you create will appear here.</p> : null}
-          {editingCollectionId && editingCollectionId !== collectionId && <form onSubmit={renameCollection} className="mt-3 space-y-2 rounded-md border border-border p-3" aria-label="Rename collection form"><label htmlFor="rename-collection" className="text-xs font-medium">Collection name</label><Input id="rename-collection" value={editingName} maxLength={80} onChange={(event) => setEditingName(event.target.value)} autoFocus /><div className="flex flex-wrap gap-2"><Button type="submit" size="sm" disabled={collectionBusy || !editingName.trim()}>{collectionBusy ? "Renaming..." : "Save name"}</Button><Button type="button" variant="ghost" size="sm" onClick={() => setEditingCollectionId(null)} disabled={collectionBusy}>Cancel</Button></div>{collectionError && <p role="alert" className="text-xs text-destructive">{collectionError}</p>}</form>}
+          {editingCollectionId && editingCollectionId !== collectionId && <form onSubmit={renameCollection} className="mt-3 space-y-2 rounded-md border border-border p-3" aria-label="Rename collection form"><label htmlFor="rename-collection" className="text-xs font-medium">Collection name</label><Input id="rename-collection" value={editingName} maxLength={80} onChange={(event) => setEditingName(event.target.value)} autoFocus /><div className="flex flex-wrap gap-2"><Button type="submit" size="sm" disabled={actionsDisabled || !editingName.trim()}>{collectionBusy ? "Renaming..." : "Save name"}</Button><Button type="button" variant="ghost" size="sm" onClick={() => setEditingCollectionId(null)} disabled={collectionBusy}>Cancel</Button></div>{collectionError && <p role="alert" className="text-xs text-destructive">{collectionError}</p>}</form>}
         </section>
 
-         {canCreateCollection && <form onSubmit={createCollection} className="space-y-2 rounded-lg border border-border bg-card p-3 sm:p-4" aria-label="Create collection form"><label htmlFor="new-collection-name" className="flex items-center gap-2 text-sm font-medium"><FolderPlus aria-hidden="true" className="size-4 text-primary" />Create collection</label><Input id="new-collection-name" value={collectionName} maxLength={80} onChange={(event) => setCollectionName(event.target.value)} placeholder="Collection name" /><Button type="submit" variant="outline" className="w-full" disabled={creatingCollection || collectionBusy || !collectionName.trim()}>{creatingCollection ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <FolderPlus aria-hidden="true" />}{creatingCollection ? "Creating..." : "Create collection"}</Button>{createError && <p role="alert" className="text-xs text-destructive">{createError}</p>}</form>}
+         {canCreateCollection && status === "ready" && <form onSubmit={createCollection} className="space-y-2 border-t border-border pt-4" aria-label="Create collection form"><label htmlFor="new-collection-name" className="flex items-center gap-2 text-sm font-medium"><FolderPlus aria-hidden="true" className="size-4 text-primary" />Create collection</label><Input id="new-collection-name" value={collectionName} maxLength={80} onChange={(event) => setCollectionName(event.target.value)} placeholder="Collection name" /><Button type="submit" variant="outline" className="w-full" disabled={actionsDisabled || !collectionName.trim()}>{creatingCollection ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <FolderPlus aria-hidden="true" />}{creatingCollection ? "Creating..." : "Create collection"}</Button>{createError && <p role="alert" className="text-xs text-destructive">{createError}</p>}</form>}
       </aside>
 
       <section aria-labelledby="library-items-heading" className="min-w-0">
         {collectionId && <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><Link href="/app/library" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft aria-hidden="true" className="size-4" />All saved items</Link>{activeCollection?.actions.rename && <Button type="button" variant="outline" size="sm" onClick={() => beginRename(activeCollection)}><Pencil aria-hidden="true" />Rename collection</Button>}</div>}
-        {editingCollectionId === collectionId && collectionId && <form onSubmit={renameCollection} className="mb-4 grid gap-2 rounded-md border border-border bg-card p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end" aria-label="Rename current collection"><label htmlFor="rename-current-collection" className="space-y-1 text-xs font-medium"><span>Collection name</span><Input id="rename-current-collection" value={editingName} maxLength={80} onChange={(event) => setEditingName(event.target.value)} /></label><Button type="submit" size="sm" disabled={collectionBusy || !editingName.trim()}>{collectionBusy ? "Renaming..." : "Save name"}</Button><Button type="button" variant="ghost" size="sm" disabled={collectionBusy} onClick={() => setEditingCollectionId(null)}>Cancel</Button>{collectionError && <p role="alert" className="text-sm text-destructive sm:col-span-3">{collectionError}</p>}</form>}
+        {editingCollectionId === collectionId && collectionId && <form onSubmit={renameCollection} className="mb-4 grid gap-2 rounded-md border border-border bg-card p-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end" aria-label="Rename current collection"><label htmlFor="rename-current-collection" className="space-y-1 text-xs font-medium"><span>Collection name</span><Input id="rename-current-collection" value={editingName} maxLength={80} onChange={(event) => setEditingName(event.target.value)} /></label><Button type="submit" size="sm" disabled={actionsDisabled || !editingName.trim()}>{collectionBusy ? "Renaming..." : "Save name"}</Button><Button type="button" variant="ghost" size="sm" disabled={collectionBusy} onClick={() => setEditingCollectionId(null)}>Cancel</Button>{collectionError && <p role="alert" className="text-sm text-destructive sm:col-span-3">{collectionError}</p>}</form>}
 
         <h2 id="library-items-heading" className="sr-only">{collectionId ? "Collection items" : "Saved items"}</h2>
         <form onSubmit={applyFilters} className="grid gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-2 sm:p-4 xl:grid-cols-[minmax(0,1fr)_10rem_12rem_auto] xl:items-end" aria-label="Library filters">
           <label className="space-y-1"><span className="text-xs font-medium">Search saved items</span><span className="relative block"><Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input type="search" value={filters.query} maxLength={200} onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))} placeholder="Search your library" className="pl-9" /></span></label>
           <label className="space-y-1"><span className="text-xs font-medium">Resource type</span><select value={filters.resourceType} onChange={(event) => setFilters((current) => ({ ...current, resourceType: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="all">All types</option><option value="article">Articles</option><option value="research">Research</option><option value="document">Documents</option><option value="topic">Topics</option></select></label>
           <label className="space-y-1"><span className="text-xs font-medium">Sort by</span><select value={filters.sort} onChange={(event) => setFilters((current) => ({ ...current, sort: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="recent">Recently saved</option><option value="oldest">Oldest saved</option><option value="title">Title</option></select></label>
-          <div className="flex flex-wrap gap-2 xl:justify-end"><Button type="submit" variant="outline" disabled={status === "loading"}><Search aria-hidden="true" />Apply filters</Button>{hasActiveFilters && <Button type="button" variant="ghost" onClick={clearFilters}>Clear filters</Button>}</div>
+          <div className="flex flex-wrap gap-2 xl:justify-end"><Button type="submit" variant="outline" disabled={status === "loading" || loadingMore || Boolean(busyItemId) || creatingCollection || collectionBusy}><Search aria-hidden="true" />Apply filters</Button>{hasActiveFilters && <Button type="button" variant="ghost" onClick={clearFilters} disabled={Boolean(busyItemId) || creatingCollection || collectionBusy}>Clear filters</Button>}</div>
         </form>
 
         {actionError && <p role="alert" className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{actionError}</p>}
-        {status === "loading" && <p role="status" className="mt-4 rounded-lg border border-border px-4 py-10 text-center text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />Loading your private library...</p>}
-        {status === "error" && <div role="alert" className="mt-4 rounded-lg border border-border px-4 py-8 text-center"><p className="text-sm">{error}</p><p className="mt-2 text-xs text-muted-foreground">Required API: {collectionId ? `GET /api/v1/library/collections/${collectionId}` : "GET /api/v1/library"}</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((value) => value + 1)}>Retry library</Button></div>}
-        {status === "ready" && items.length === 0 && <div className="mt-4 rounded-lg border border-border bg-card"><EmptyState icon={collectionId ? FolderPlus : Bookmark} title={hasActiveFilters ? "No saved items match these filters" : collectionId ? "This collection is empty" : "Your library is ready for its first save"} description={hasActiveFilters ? "Try another search term or resource type. No unrelated resources are substituted." : collectionId ? "Move saved articles, research, documents, or topics into this collection when the service supports it." : "Articles, completed research, documents, and topics you save will appear here. Nothing is pre-filled."} /></div>}
-        {status === "ready" && items.length > 0 && <><p className="mt-4 text-xs tabular-nums text-muted-foreground" role="status">Showing {items.length} saved {items.length === 1 ? "item" : "items"}{nextCursor ? " on this page" : ""}.</p><ul className="mt-2 divide-y divide-border rounded-lg border border-border bg-card px-3 sm:px-5">{items.map((item) => {
+        {status === "loading" && <p role="status" className="mt-4 border-t border-border px-4 py-10 text-center text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 motion-safe:animate-spin" />Loading your library...</p>}
+        {status === "error" && <div role="alert" className="mt-4 rounded-lg border border-border px-4 py-8 text-center"><p className="text-sm">{error}</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((value) => value + 1)}>Retry library</Button></div>}
+        {status === "ready" && items.length === 0 && <div className="mt-4 rounded-lg border border-border bg-card"><EmptyState icon={collectionId ? FolderPlus : Bookmark} title={hasSearchFilters ? "No saved items match these filters" : collectionId ? "This collection is empty" : "Your library is ready for its first save"} description={hasSearchFilters ? "Try another search term or resource type. No unrelated resources are substituted." : collectionId ? "Saved resources returned for this collection will appear here." : "Saved resources returned by the library will appear here. Nothing is pre-filled."} /></div>}
+        {status === "ready" && items.length > 0 && <><p className="mt-5 text-xs tabular-nums text-muted-foreground" role="status">Showing {items.length} saved {items.length === 1 ? "item" : "items"}{nextCursor ? " so far" : ""}.</p><ul className="mt-2 divide-y divide-border border-y border-border">{items.map((item) => {
           const href = resourceHref(item);
           return <li key={item.id} className="py-4 sm:py-5">
             <article className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="min-w-0 flex-1"><div className="mb-1 flex flex-wrap items-center gap-2"><span className="inline-flex rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{resourceTypeLabels[item.resourceType]}</span>{item.collectionName && <span className="text-xs text-muted-foreground">in {item.collectionName}</span>}</div><h3 className="break-words font-editorial text-lg leading-snug tracking-tight">{href ? <Link href={href} className="underline decoration-border underline-offset-4 hover:text-primary">{item.title}</Link> : item.title}</h3>{item.description && <p className="mt-1 max-w-reading break-words text-sm leading-relaxed text-muted-foreground">{item.description}</p>}<p className="mt-2 text-xs text-muted-foreground">Saved {formatDiscoverDate(item.savedAt)}{item.resourceType === "research" && <> · Saved research report</>}</p></div>
+              <div className="min-w-0 flex-1"><div className="mb-1 flex flex-wrap items-center gap-2"><span className="inline-flex rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{resourceTypeLabels[item.resourceType]}</span>{item.collectionName && <span className="text-xs text-muted-foreground">in {item.collectionName}</span>}</div><h3 className="break-words font-editorial text-lg leading-snug tracking-tight">{href ? <Link href={href} className="underline decoration-border underline-offset-4 hover:text-primary">{item.title}</Link> : item.title}</h3>{item.description && <p className="mt-1 max-w-reading break-words text-sm leading-relaxed text-muted-foreground">{item.description}</p>}{item.sourceName && <p className="mt-2 break-words text-xs text-muted-foreground">Source: {item.sourceName}</p>}{item.savedAt && <p className="mt-2 text-xs text-muted-foreground">Saved {formatDiscoverDate(item.savedAt)}</p>}{!href && <p className="mt-2 text-xs text-muted-foreground">Resource link unavailable</p>}{item.tags.length > 0 && <p className="mt-2 break-words text-xs text-muted-foreground">Tags: {item.tags.join(", ")}</p>}</div>
               <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                 {item.actions.move && <label className="sr-only" htmlFor={`move-${item.id}`}>Move {item.title} to a collection</label>}
-                {item.actions.move && <select id={`move-${item.id}`} aria-label={`Move ${item.title} to a collection`} value={item.collectionId ?? ""} disabled={Boolean(busyItemId)} onChange={(event) => void mutateItem(item, "move", event.target.value || null)} className="h-9 max-w-full rounded-md border border-input bg-background px-2 text-xs sm:max-w-48 sm:text-sm"><option value="">No collection</option>{collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}</select>}
-                {item.actions.remove && <ConfirmationDialog trigger={<Button type="button" variant="outline" size="sm" aria-label={`Remove ${item.title} from library`} disabled={Boolean(busyItemId)}>{busyItemId === item.id ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Trash2 aria-hidden="true" />}Remove</Button>} title="Remove saved item?" description={`“${item.title}” will be removed from your personal library. The original resource is not deleted.`} confirmLabel="Remove saved item" variant="destructive" onConfirm={() => void mutateItem(item, "remove")} />}
+                {item.actions.move && <select id={`move-${item.id}`} aria-label={`Move ${item.title} to a collection`} value={item.collectionId ?? ""} disabled={actionsDisabled} onChange={(event) => void mutateItem(item, "move", event.target.value || null)} className="h-9 max-w-full rounded-md border border-input bg-background px-2 text-xs sm:max-w-48 sm:text-sm"><option value="">No collection</option>{collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}</select>}
+                {item.actions.remove && <ConfirmationDialog trigger={<Button type="button" variant="outline" size="sm" aria-label={`Remove ${item.title} from library`} disabled={actionsDisabled}>{busyItemId === item.id ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <Trash2 aria-hidden="true" />}Remove</Button>} title="Remove saved item?" description={`This requests removal of “${item.title}” from your library, not deletion of the original resource.`} confirmLabel="Remove saved item" variant="destructive" onConfirm={() => void mutateItem(item, "remove")} />}
               </div>
             </article>
           </li>;

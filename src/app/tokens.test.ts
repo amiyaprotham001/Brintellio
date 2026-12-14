@@ -54,6 +54,9 @@ describe.each([":root", ".dark"])("%s color tokens", (theme) => {
     ["muted-foreground", "secondary"], ["accent-foreground", "accent"],
     ["destructive-foreground", "destructive"], ["success-foreground", "success"],
     ["warning-foreground", "warning"], ["info-foreground", "info"],
+    ["brand-soft-foreground", "brand-soft"], ["destructive-soft-foreground", "destructive-soft"],
+    ["success-soft-foreground", "success-soft"], ["warning-soft-foreground", "warning-soft"],
+    ["info-soft-foreground", "info-soft"],
     ["disabled-foreground", "disabled"], ["disabled-foreground", "background"],
     ["disabled-foreground", "card"],
   ];

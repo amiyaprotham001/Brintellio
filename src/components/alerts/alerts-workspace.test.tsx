@@ -5,7 +5,7 @@ import { AlertsWorkspace } from "./alerts-workspace";
 
 beforeEach(() => {
   class TestResizeObserver implements ResizeObserver {
-    constructor(_callback: ResizeObserverCallback) {}
+    constructor() {}
     observe() {}
     unobserve() {}
     disconnect() {}
@@ -44,7 +44,7 @@ const initialAlert = {
 function workspaceResponse(alerts = [initialAlert]) {
   return { data: {
     alerts,
-    capabilities: { create: true, topic: true, keywords: true, sourceFilters: [{ id: "source-a", label: "Agency sources" }], schedules: [{ id: "daily", label: "Daily" }], history: true, notificationPreferences: true },
+    capabilities: { create: true, topic: true, keywords: true, sourceFilters: [{ id: "source-a", label: "Agency sources" }], schedules: [{ id: "daily", label: "Daily" }], history: true, notificationPreferences: true, scheduler: true, delivery: true },
     preferences: [{ id: "email", label: "Email notifications", enabled: true, editable: true }, { id: "inApp", label: "In-app notifications", enabled: true, editable: false }],
   } };
 }
@@ -67,6 +67,13 @@ describe("Alerts workspace", () => {
 
     expect(await screen.findByRole("heading", { name: "No alerts returned" })).toBeDefined();
     expect(screen.getByText(/does not imply that unreported monitoring is running/)).toBeDefined();
+  });
+
+  it("distinguishes a permission denial from an empty alert list", async () => {
+    installFetch(async () => httpResponse({}, 403));
+    render(<AlertsWorkspace />);
+    expect((await screen.findByRole("alert")).textContent).toContain("not authorized");
+    expect(screen.queryByText("No alerts returned")).toBeNull();
   });
 
   it("creates an alert using only backend-supplied source and schedule options", async () => {
@@ -93,7 +100,6 @@ describe("Alerts workspace", () => {
   });
 
   it("does not infer a monitoring schedule when none is advertised", async () => {
-    const user = userEvent.setup();
     const body = workspaceResponse([]);
     body.data.capabilities.keywords = false;
     body.data.capabilities.sourceFilters = [];
@@ -104,14 +110,30 @@ describe("Alerts workspace", () => {
     });
     render(<AlertsWorkspace />);
 
-    await user.click((await screen.findAllByRole("button", { name: "Create alert" }))[0] as HTMLElement);
-    expect(screen.getByRole("note").textContent).toContain("does not select or imply a monitoring frequency");
-    await user.type(screen.getByRole("textbox", { name: "Alert name" }), "Coastal watch");
-    await user.type(screen.getByRole("textbox", { name: "Monitoring topic" }), "Coastal flooding");
-    await user.click(screen.getByRole("button", { name: "Create alert" }));
+    expect((await screen.findByText(/Alert creation is unavailable/)).textContent).toContain("supported frequency");
+    expect(screen.queryByRole("button", { name: "Create alert" })).toBeNull();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
 
-    const createCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
-    expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({ name: "Coastal watch", topic: "Coastal flooding" });
+  it("keeps monitoring and delivery controls disabled without explicit confirmation", async () => {
+    const body = workspaceResponse();
+    body.data.capabilities.scheduler = false;
+    body.data.capabilities.delivery = false;
+    const fetchMock = installFetch(async () => httpResponse(body));
+    render(<AlertsWorkspace />);
+    const card = await screen.findByRole("article", { name: /Transit watch/ });
+    expect((within(card).getByRole("button", { name: "Edit" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("checkbox", { name: /Email notifications/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(/Delivery service availability has not been confirmed/)).toBeDefined();
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+  });
+
+  it("displays the service-provided schedule time zone", async () => {
+    const body = workspaceResponse([{ ...initialAlert, timeZone: "Asia/Dhaka" } as typeof initialAlert]);
+    installFetch(async () => httpResponse(body));
+    render(<AlertsWorkspace />);
+    expect(await screen.findByText("Schedule time zone: Asia/Dhaka")).toBeDefined();
+    expect(screen.getByText(/Next scheduled check reported by service \(local time\)/).textContent).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
   });
 
   it("validates alert fields and saves changes only after backend confirmation", async () => {

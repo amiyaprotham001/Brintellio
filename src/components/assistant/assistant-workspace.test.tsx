@@ -75,7 +75,7 @@ describe("global AI assistant", () => {
     await user.click(screen.getByRole("button", { name: "Send message" }));
 
     expect(await screen.findByText("The policy sets a deadline.")).toBeDefined();
-    expect(screen.getByRole("link", { name: "Policy.pdf" }).getAttribute("href")).toBe("/app/documents/doc-1");
+    expect(screen.getByRole("link", { name: "Policy.pdf" }).getAttribute("href")).toBe("/app/documents/doc-1?page=4");
     expect(screen.getByText("Submit by June 30.")).toBeDefined();
     const followUp = screen.getByRole("button", { name: "Compare the exceptions." });
     await user.click(followUp);

@@ -28,13 +28,16 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
-      command: "npm run dev -- --hostname 127.0.0.1 --port 3101",
+      command: process.env.PLAYWRIGHT_PRODUCTION === "1"
+        ? "npm run start -- --hostname 127.0.0.1 --port 3101"
+        : "npm run dev -- --hostname 127.0.0.1 --port 3101",
       url: `${webServerHost}/login`,
       reuseExistingServer: false,
       timeout: 120_000,
       env: {
         NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
         NEXT_PUBLIC_SUPABASE_ANON_KEY: "responsive-test-anon",
+        BRINTELLIO_PLAYWRIGHT_TASK_FIXTURES: process.env.PLAYWRIGHT_PRODUCTION === "1" ? "0" : "1",
       },
     },
   ],

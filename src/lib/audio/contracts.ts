@@ -1,4 +1,5 @@
 import { isRecord, optionalText, safeHttpUrl, validDate } from "@/lib/discover/contracts";
+import { isNavigableResearchTaskId } from "@/lib/research-task-id";
 
 export type AudioResourceType = "article" | "document" | "research" | "topic";
 export type AudioResource = { type: AudioResourceType; id: string; title: string };
@@ -26,6 +27,11 @@ export type AudioLibrary = {
 const resourceTypes: AudioResourceType[] = ["article", "document", "research", "topic"];
 const allowedPlaybackRates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
+export function isSafeAudioId(value: unknown): value is string {
+  if (typeof value !== "string" || !value.trim() || value === "." || value === ".." || /[\u0000-\u001f\u007f]/.test(value)) return false;
+  try { encodeURIComponent(value); return true; } catch { return false; }
+}
+
 function parseRates(value: unknown) {
   if (!Array.isArray(value)) return null;
   const rates = value.filter((rate): rate is number => typeof rate === "number" && allowedPlaybackRates.includes(rate));
@@ -34,18 +40,18 @@ function parseRates(value: unknown) {
 }
 
 function parseResource(value: unknown): AudioResource | null {
-  if (!isRecord(value) || !resourceTypes.includes(value.type as AudioResourceType) || typeof value.id !== "string" || !value.id || typeof value.title !== "string" || !value.title.trim()) return null;
+  if (!isRecord(value) || !resourceTypes.includes(value.type as AudioResourceType) || !isSafeAudioId(value.id) || (value.type === "research" && !isNavigableResearchTaskId(value.id)) || typeof value.title !== "string" || !value.title.trim()) return null;
   return { type: value.type as AudioResourceType, id: value.id, title: value.title.trim() };
 }
 
 function parseAsset(value: unknown, libraryRates: number[], queueSupported: boolean): AudioAsset | null {
-  if (!isRecord(value) || typeof value.id !== "string" || !value.id || value.status !== "ready" || typeof value.title !== "string" || !value.title.trim()) return null;
+  if (!isRecord(value) || !isSafeAudioId(value.id) || value.status !== "ready" || typeof value.title !== "string" || !value.title.trim()) return null;
   const url = safeHttpUrl(value.audioUrl);
   const resource = parseResource(value.resource);
   const durationSeconds = value.durationSeconds;
   const positionSeconds = value.positionSeconds ?? 0;
   const playbackRates = value.playbackRates === undefined ? libraryRates : parseRates(value.playbackRates);
-  if (!url || !resource || (durationSeconds !== null && durationSeconds !== undefined && (typeof durationSeconds !== "number" || !Number.isFinite(durationSeconds) || durationSeconds <= 0)) || typeof positionSeconds !== "number" || !Number.isFinite(positionSeconds) || positionSeconds < 0 || (typeof durationSeconds === "number" && positionSeconds > durationSeconds) || !playbackRates) return null;
+  if (!url || !resource || (durationSeconds !== null && durationSeconds !== undefined && (typeof durationSeconds !== "number" || !Number.isFinite(durationSeconds) || durationSeconds <= 0)) || typeof positionSeconds !== "number" || !Number.isFinite(positionSeconds) || positionSeconds < 0 || (typeof durationSeconds === "number" && positionSeconds > durationSeconds) || !playbackRates || playbackRates.some((rate) => !libraryRates.includes(rate))) return null;
   if (value.transcript !== undefined && value.transcript !== null && (typeof value.transcript !== "string" || value.transcript.length > 1_000_000)) return null;
   if (value.lastPlayedAt !== undefined && value.lastPlayedAt !== null && !validDate(value.lastPlayedAt)) return null;
   return {

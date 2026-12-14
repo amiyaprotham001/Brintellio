@@ -7,10 +7,10 @@ import { PricingPage } from "@/components/marketing/pricing-page";
 const sections = {
   features: {
     title: "Features",
-    description: "Explore Brintellio's connected product blueprint for discovery, research, documents, listening, verification, and personal knowledge.",
+    description: "Explore Brintellio's intended discovery, research and knowledge workflows and their current readiness.",
   },
   pricing: {
-    title: "Pricing",
+    title: "Pricing Status",
     description: "Brintellio has no published plans, prices, billing frequency, usage limits, or feature entitlements yet.",
   },
   about: {
@@ -19,15 +19,17 @@ const sections = {
   },
   contact: {
     title: "Contact",
-    description: "Contact form preview and the integrations required before Brintellio can receive messages.",
+    description: "Brintellio contact delivery is not connected. The contact form preview validates locally and does not send messages.",
   },
   privacy: {
-    title: "Privacy Policy",
-    description: "Privacy policy structure only. Approved policy wording and operational details are pending review.",
+    title: "Privacy Policy Status",
+    description: "Brintellio's approved privacy policy is not yet available.",
+    robots: { index: false, follow: true },
   },
   terms: {
-    title: "Terms of Service",
-    description: "Terms of service structure only. Approved legal wording is pending review.",
+    title: "Terms of Service Status",
+    description: "Brintellio's approved terms of service are not yet available.",
+    robots: { index: false, follow: true },
   },
 } as const;
 
@@ -39,8 +41,10 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }: { params: Promise<{ section: string }> }): Promise<Metadata> {
   const { section } = await params;
-  const page = sections[section as PublicSection];
-  return page ?? { title: "Not found", description: "This Brintellio page could not be found." };
+  const page = Object.hasOwn(sections, section) ? sections[section as PublicSection] : undefined;
+  return page
+    ? { ...page, openGraph: { title: `${page.title} | Brintellio`, description: page.description, type: "website" } }
+    : { title: "Not found", description: "This Brintellio page could not be found." };
 }
 
 export default async function PublicSectionPage({ params }: { params: Promise<{ section: string }> }) {

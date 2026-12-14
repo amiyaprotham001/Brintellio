@@ -14,7 +14,7 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-function listResponse(items = [savedItem], collections = [collection], createCollection = true) {
+function listResponse(items: Array<typeof savedItem & { sourceName?: string; tags?: string[] }> = [savedItem], collections = [collection], createCollection = true) {
   return { data: { items, collections, capabilities: { createCollection } }, page: { nextCursor: null } };
 }
 
@@ -61,6 +61,13 @@ describe("personal library", () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => String(input) === "/api/v1/library?")).toBe(true));
     expect((screen.getByRole("combobox", { name: "Resource type" }) as HTMLSelectElement).value).toBe("all");
     expect((screen.getByRole("combobox", { name: "Sort by" }) as HTMLSelectElement).value).toBe("recent");
+  });
+
+  it("displays only returned source and tag metadata", async () => {
+    installFetch(async () => httpResponse(listResponse([{ ...savedItem, sourceName: "City Desk", tags: ["Transit", "Budget"] }])));
+    render(<PersonalLibrary />);
+    expect(await screen.findByText("Source: City Desk")).toBeDefined();
+    expect(screen.getByText("Tags: Transit, Budget")).toBeDefined();
   });
 
   it("creates and renames collections only after successful API responses", async () => {
@@ -135,7 +142,7 @@ describe("personal library", () => {
 
     await user.click(await screen.findByRole("button", { name: "Remove An authorized article from library" }));
     const dialog = screen.getByRole("dialog", { name: "Remove saved item?" });
-    expect(within(dialog).getByText(/The original resource is not deleted/)).toBeDefined();
+    expect(within(dialog).getByText(/not deletion of the original resource/)).toBeDefined();
     await user.click(within(dialog).getByRole("button", { name: "Remove saved item" }));
 
     expect(await screen.findByRole("region", { name: "Your library is ready for its first save" })).toBeDefined();
@@ -169,5 +176,60 @@ describe("personal library", () => {
 
     await user.click(screen.getByRole("button", { name: "Retry loading saved items" }));
     expect(await screen.findByRole("link", { name: "Second saved item" })).toBeDefined();
+  });
+
+  it("keeps mutation outcomes unconfirmed and prevents duplicate creation until refresh", async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch(async (input, init) => {
+      if (init?.method === "POST") throw new Error("network");
+      return httpResponse(listResponse([], [], true));
+    });
+    render(<PersonalLibrary />);
+
+    await user.type(await screen.findByRole("textbox", { name: "Create collection" }), "Field notes");
+    await user.click(screen.getByRole("button", { name: "Create collection" }));
+    expect(await screen.findByText(/The change could not be confirmed/)).toBeDefined();
+    expect((screen.getByRole("button", { name: "Create collection" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Refresh library" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Create collection" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("does not show mutation controls or fabricate results when the service is unavailable", async () => {
+    installFetch(async () => httpResponse({}, 404));
+    render(<PersonalLibrary />);
+    expect(await screen.findByText("Your personal library is not connected yet.")).toBeDefined();
+    expect(screen.queryByRole("form", { name: "Create collection form" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Your library is ready for its first save" })).toBeNull();
+  });
+
+  it("does not navigate malformed collection IDs or unopenable research IDs", async () => {
+    const fetchMock = installFetch(async () => httpResponse(listResponse([{ ...savedItem, resourceType: "research", resourceId: "x".repeat(201) }])));
+    const { unmount } = render(<PersonalLibrary />);
+    expect(await screen.findByText("Resource link unavailable", { exact: false })).toBeDefined();
+    expect(screen.queryByRole("link", { name: savedItem.title })).toBeNull();
+    unmount();
+    fetchMock.mockClear();
+    render(<PersonalLibrary collectionId=".." />);
+    expect(await screen.findByText("This collection could not be found or you do not have permission to view it.")).toBeDefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("ignores a superseded response even if the fetch does not honor abort", async () => {
+    const user = userEvent.setup();
+    let resolveOld!: (response: unknown) => void;
+    installFetch(async (input) => {
+      if (String(input) === "/api/v1/library?") return new Promise((resolve) => { resolveOld = resolve; });
+      return httpResponse(listResponse([{ ...savedItem, title: "Current result" }]));
+    });
+    render(<PersonalLibrary />);
+    await user.type(screen.getByRole("searchbox", { name: "Search saved items" }), "new");
+    // Browser history navigation can change the query while the initial request is pending.
+    window.history.pushState(null, "", "?q=new");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(await screen.findByRole("link", { name: "Current result" })).toBeDefined();
+    resolveOld(httpResponse(listResponse()));
+    await waitFor(() => expect(screen.queryByRole("link", { name: savedItem.title })).toBeNull());
+    expect(screen.getByRole("link", { name: "Current result" })).toBeDefined();
   });
 });

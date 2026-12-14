@@ -15,6 +15,7 @@ test("public entry page remains usable across mobile through wide desktop", asyn
 
   for (const viewport of viewports) {
     await page.setViewportSize(viewport);
+    await page.goto("/");
     const dimensions = await page.evaluate(() => ({
       viewport: window.innerWidth,
       document: document.documentElement.scrollWidth,

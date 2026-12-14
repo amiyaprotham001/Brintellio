@@ -341,34 +341,17 @@ test("populated readers, reports, forms, and the audio player fit each device cl
     await page.goto("/app/articles/responsive-article", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: /responsive story/i })).toBeVisible();
     await expectNoPageOverflow(page, `Article reader at ${viewport.name}`);
-    await page.evaluate(() => {
-      const main = document.querySelector("main");
-      const progress = document.querySelector<HTMLElement>('[aria-label="Reading progress"]');
-      const sticky = progress?.parentElement;
-      if (!sticky) return;
-      const stickyTop = window.innerWidth >= 1024 ? 0 : document.querySelector("header")?.getBoundingClientRect().height ?? 0;
-      const delta = sticky.getBoundingClientRect().top - stickyTop;
-      if (window.innerWidth >= 1024 && main) main.scrollTop += delta;
-      else window.scrollBy(0, delta);
-    });
-    const articleProgress = page.getByRole("progressbar", { name: "Reading progress" });
-    await expect(articleProgress).toBeVisible();
-    const articleToolbar = articleProgress.locator("xpath=..");
-    const toolbarLayout = await articleToolbar.evaluate((element) => ({ top: element.getBoundingClientRect().top, position: getComputedStyle(element).position, cssTop: getComputedStyle(element).top, className: element.className }));
-    expect(toolbarLayout.position, `article controls should remain sticky at ${viewport.name}`).toBe("sticky");
-    expect(toolbarLayout.top, `sticky article controls at ${viewport.name}`).toBeGreaterThanOrEqual(-1);
-    if (viewport.width < 1024) {
-      const headerBox = await page.getByRole("banner").boundingBox();
-      expect(toolbarLayout.top, `article controls clear sticky header at ${viewport.name}`).toBeGreaterThanOrEqual((headerBox ? headerBox.y + headerBox.height : 0) - 1);
-    } else {
-      const mainTop = await page.evaluate(() => document.querySelector("main")?.getBoundingClientRect().top ?? 0);
-      expect(Math.abs(toolbarLayout.top - mainTop), `desktop article controls remain at top of scroll pane at ${viewport.name}: ${JSON.stringify({ toolbarLayout, mainTop })}`).toBeLessThanOrEqual(1);
-    }
+    await expect(page.getByRole("progressbar", { name: "Reading progress" })).toHaveCount(0);
 
     await page.goto("/app/documents/responsive-document", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("region", { name: "Document content" })).toBeVisible();
+    const pageReference = page.getByText(/^Current page · Page 1/);
+    expect(await pageReference.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), `page reference wraps at ${viewport.name}`).toBe(true);
+    if (viewport.width < 1024) await page.getByRole("button", { name: "Document context" }).click();
     const documentQuestion = page.getByRole("textbox", { name: "Your question" });
     await expect(documentQuestion).toBeVisible();
-    await expect(page.getByRole("region", { name: "Document content" })).toBeVisible();
+    const contextLabel = page.getByText(/^Document context: Report/);
+    expect(await contextLabel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), `document context wraps at ${viewport.name}`).toBe(true);
     await documentQuestion.fill(longToken);
     await expect(documentQuestion).toBeFocused();
     const questionFontSize = await documentQuestion.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
@@ -405,6 +388,7 @@ test("populated readers, reports, forms, and the audio player fit each device cl
     await page.goto("/app/workspace/projects/responsive-project?workspaceId=workspace-1", { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Edit project" }).click();
     await expect(page.getByRole("textbox", { name: "Project description" })).toBeVisible();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "Delete project" }).click();
     const deleteDialog = page.getByRole("dialog");
     await expect(deleteDialog).toBeVisible();
@@ -451,6 +435,56 @@ test("populated readers, reports, forms, and the audio player fit each device cl
   }
 });
 
+test("capture test-fixture core journeys in both themes", async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.context().addCookies([{
+    name: "sb-127-auth-token", value: mockSessionCookie(),
+    url: "http://127.0.0.1:3101", httpOnly: true, sameSite: "Lax",
+  }]);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("theme", sessionStorage.getItem("visual-theme") ?? "light"));
+  await installResponsiveApis(page);
+  for (const theme of ["light", "dark"]) {
+    if (theme === "dark") await page.evaluate(() => sessionStorage.setItem("visual-theme", "dark"));
+    for (const viewport of [
+      { width: 375, height: 844 }, { width: 390, height: 844 },
+      { width: 768, height: 1024 }, { width: 1440, height: 900 },
+    ]) {
+      await page.setViewportSize(viewport);
+      const capture = (name: string, fullPage = true) => page.screenshot({
+        path: `test-results/visual-quality-captures/fixtures/${name}-${theme}-${viewport.width}x${viewport.height}.png`,
+        fullPage, animations: "disabled",
+      });
+
+      await page.goto("/app/discover", { waitUntil: "domcontentloaded" });
+      await expect(page.getByText(/responsive story with an unusually long title/i)).toBeVisible();
+      await capture("discover-populated");
+
+      await page.goto("/app/articles/responsive-article", { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("heading", { name: /responsive story/i })).toBeVisible();
+      await capture("article-populated");
+
+      await page.goto("/app/documents/responsive-document", { waitUntil: "domcontentloaded" });
+      await expect(page.getByRole("region", { name: "Document content" })).toBeVisible();
+      await capture("document-reader-populated");
+      if (viewport.width < 1024) await page.getByRole("button", { name: "Document context" }).click();
+      await expect(page.getByRole("textbox", { name: "Your question" })).toBeVisible();
+      await capture("document-context-open");
+
+      await page.goto("/app/research", { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: "View report" }).click();
+      await expect(page.getByRole("heading", { name: "Executive summary" })).toBeVisible();
+      await capture("research-report-open");
+
+      await page.goto("/app/listen", { waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: /Continue Audio briefing/ }).click();
+      await page.getByRole("button", { name: "Expand audio player" }).click();
+      await expect(page.getByRole("region", { name: "Audio player" })).toBeVisible();
+      await capture("listen-player-open", false);
+    }
+  }
+});
+
 test("mobile navigation and search dialogs fit and stay keyboard reachable", async ({ page }) => {
   test.setTimeout(90_000);
 
@@ -463,6 +497,7 @@ test("mobile navigation and search dialogs fit and stay keyboard reachable", asy
   }]);
   await installResponsiveApis(page);
   await page.goto("/app", { waitUntil: "domcontentloaded" });
+  await page.waitForLoadState("networkidle");
 
   for (const viewport of viewports) {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
@@ -527,6 +562,7 @@ test("populated feature interfaces pass automated accessibility checks", async (
     await auditWcag22(page, `Article reader at ${viewport.width}px`);
 
     await page.goto("/app/documents/responsive-document", { waitUntil: "domcontentloaded" });
+    if (viewport.width < 1024) await page.getByRole("button", { name: "Document context" }).click();
     await expect(page.getByRole("textbox", { name: "Your question" })).toBeVisible();
     await auditWcag22(page, `Document viewer and chat at ${viewport.width}px`);
 

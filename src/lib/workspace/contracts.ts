@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { validDate } from "@/lib/discover/contracts";
 
-const idSchema = z.string().trim().min(1);
+export function isSafeWorkspaceId(value: string) {
+  if (!value.trim() || value !== value.trim() || value === "." || value === ".." || /[\u0000-\u001f\u007f]/.test(value)) return false;
+  try { encodeURIComponent(value); return true; } catch { return false; }
+}
+
+const idSchema = z.string().refine(isSafeWorkspaceId);
 const displayTextSchema = z.string().trim().min(1);
 const nullableTextSchema = z.preprocess(
   (value) => value ?? null,

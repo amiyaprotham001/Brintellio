@@ -38,6 +38,29 @@ describe("verification contracts", () => {
     expect(result?.assessment).toBeNull();
   });
 
+  it("distinguishes incomplete collections and unresolved references from empty ones", () => {
+    const result = parseVerificationTask({ id: "task", claim: "A claim", status: "completed", result: {
+      evidence: [
+        { kind: "supporting", statement: "A statement", sourceIds: ["duplicate", "missing", 42, "safe"] },
+        { kind: "unrecognized", statement: "Not classified" },
+      ],
+      sources: [
+        { id: "duplicate", title: "First", url: "https://example.com/a" },
+        { id: "duplicate", title: "Second", url: "https://example.com/b" },
+        { id: "unsafe", title: "Unsafe", url: "https://user:pass@example.com/" },
+        { id: "safe", title: "Original", url: "https://EXAMPLE.com:443/a?x=1#part" },
+      ],
+    } });
+    expect(result?.evidenceIncomplete).toBe(true);
+    expect(result?.sourcesIncomplete).toBe(true);
+    expect(result?.evidence[0].sourceIds).toEqual(["safe"]);
+    expect(result?.evidence[0].unresolvedReferenceCount).toBe(2);
+    expect(result?.evidence[0].referencesIncomplete).toBe(true);
+    expect(result?.sources[0].url).toBe("https://EXAMPLE.com:443/a?x=1#part");
+    expect(parseVerificationTask({ id: "task", claim: "A claim", status: "completed", evidence: [], sources: [] })?.evidenceIncomplete).toBe(false);
+    expect(parseVerificationTask({ id: "task", claim: "A claim", status: "completed" })?.sourcesIncomplete).toBe(true);
+  });
+
   it("rejects malformed task status and returns only valid history entries", () => {
     expect(parseVerificationTask({ id: "verify-3", claim: "Claim", status: "true" })).toBeNull();
     const history = parseVerificationHistory({ data: { items: [
@@ -45,6 +68,10 @@ describe("verification contracts", () => {
       { id: "bad", claim: "Invalid date", status: "completed", createdAt: "yesterday" },
     ] }, page: { nextCursor: null } });
     expect(history?.items).toHaveLength(1);
+    expect(history?.incomplete).toBe(true);
+    expect(parseVerificationTask({ id: "..", claim: "Claim", status: "completed" })).toBeNull();
+    expect(parseVerificationTask({ id: "bad\nidentifier", claim: "Claim", status: "completed" })).toBeNull();
+    expect(parseVerificationTask({ id: "x".repeat(201), claim: "Claim", status: "completed" })).toBeNull();
     expect(verificationTaskUrl("id/with space")).toBe("/api/v1/verify/id%2Fwith%20space");
     expect(parseVerificationTask({ id: "verify-failed", claim: "Returned claim", status: "failed", failure: { message: "database password leaked" } })?.failure).toBe("The verification service reported that this task failed.");
   });

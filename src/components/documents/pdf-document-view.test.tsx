@@ -1,10 +1,10 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getDocument } from "pdfjs-dist";
+import { getDocument } from "pdfjs-dist/build/pdf.min.mjs";
 import { PdfDocumentView } from "./pdf-document-view";
 
-vi.mock("pdfjs-dist", () => ({
+vi.mock("pdfjs-dist/build/pdf.min.mjs", () => ({
   GlobalWorkerOptions: { workerSrc: "" },
   getDocument: vi.fn(),
   TextLayer: class {
@@ -45,11 +45,33 @@ describe("PDF document view", () => {
 
     render(<PdfDocumentView url="/authorized.pdf" pageNumber={1} zoom={1} fitToWidth={false} textSelection={false} onPageCount={vi.fn()} />);
 
-    await screen.findByText("Accessible extracted PDF text");
-    const pageText = screen.getByRole("document", { name: "Text content for PDF page 1" });
+    const pageText = await screen.findByRole("document", { name: "Text content for PDF page 1" });
     expect(pageText.textContent).toBe("Accessible extracted PDF text");
     expect(pageText.className).toContain("select-none");
     expect(pageText.getAttribute("aria-hidden")).toBeNull();
+  });
+
+  it("does not present the previous canvas as the requested page while rendering or after failure", async () => {
+    let rejectPage: ((error: Error) => void) | undefined;
+    const page = {
+      getViewport: ({ scale }: { scale: number }) => ({ width: 500 * scale, height: 700 * scale }),
+      render: () => ({ promise: Promise.resolve(), cancel: vi.fn() }),
+      getTextContent: async () => ({ items: [] }),
+    };
+    const pdf = { numPages: 2, getPage: (number: number) => number === 1 ? Promise.resolve(page) : new Promise((_, reject) => { rejectPage = reject; }) };
+    vi.mocked(getDocument).mockReturnValue({ promise: Promise.resolve(pdf), destroy: vi.fn() } as never);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ setTransform: vi.fn() } as never);
+    const onPageCount = vi.fn();
+    const view = render(<PdfDocumentView url="/authorized.pdf" pageNumber={1} zoom={1} fitToWidth={false} textSelection onPageCount={onPageCount} />);
+    expect(await screen.findByRole("document", { name: "Text content for PDF page 1" })).toBeDefined();
+    view.rerender(<PdfDocumentView url="/authorized.pdf" pageNumber={2} zoom={1} fitToWidth={false} textSelection onPageCount={onPageCount} />);
+    expect(screen.getByRole("status").textContent).toContain("Rendering page 2");
+    expect(screen.queryByRole("document", { name: "Text content for PDF page 2" })).toBeNull();
+    await act(async () => rejectPage?.(new Error("bad page")));
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be rendered");
+    expect(screen.queryByRole("document", { name: "Text content for PDF page 2" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry page render" })).toBeDefined();
   });
 
   it("offers a functional retry after the secure PDF stream fails", async () => {
@@ -71,7 +93,7 @@ describe("PDF document view", () => {
 
     expect((await screen.findByRole("alert")).textContent).toContain("authorized PDF stream could not be loaded");
     await user.click(screen.getByRole("button", { name: "Retry PDF preview" }));
-    expect(await screen.findByText("Accessible extracted PDF text")).toBeDefined();
+    expect((await screen.findByRole("document", { name: "Text content for PDF page 1" })).textContent).toBe("Accessible extracted PDF text");
     expect(getDocument).toHaveBeenCalledTimes(2);
   });
 

@@ -18,7 +18,7 @@ describe("public website shell", () => {
       expect(within(mainNavigation).getByRole("link", { name: label }).getAttribute("href")).toBe(href);
     }
     expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/login");
-    expect(screen.getByRole("link", { name: "Create account" }).getAttribute("href")).toBe("/register");
+    expect(screen.getByRole("link", { name: "Registration status" }).getAttribute("href")).toBe("/register");
     expect(screen.getByRole("link", { name: /^Brintellio/ }).getAttribute("href")).toBe("/");
   });
 
@@ -39,7 +39,7 @@ describe("public website shell", () => {
       expect(within(mobileNavigation).getByRole("link", { name: label }).getAttribute("href")).toBe(href);
     }
     expect(within(mobileNavigation).getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/login");
-    expect(within(mobileNavigation).getByRole("link", { name: "Create account" }).getAttribute("href")).toBe("/register");
+    expect(within(mobileNavigation).getByRole("link", { name: "Registration status" }).getAttribute("href")).toBe("/register");
 
     await user.click(screen.getByRole("button", { name: "Close navigation" }));
     expect(toggle.getAttribute("aria-expanded")).toBe("false");

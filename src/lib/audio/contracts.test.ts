@@ -34,6 +34,24 @@ describe("audio library contracts", () => {
     expect(parseAudioLibrary({ ...base, data: { ...base.data, capabilities: { queue: true, playbackRates: [1, 1] } } })).toBeNull();
   });
 
+  it.each(["", "  ", ".", "..", "a\nb", "\ud800"])("rejects unsafe resource and audio IDs: %s", (id) => {
+    const base = { data: { items: [audio], recentlyPlayed: [], continueListening: [], capabilities: { queue: false, playbackRates: [1] } }, page: { nextCursor: null } };
+    expect(parseAudioLibrary({ ...base, data: { ...base.data, items: [{ ...audio, resource: { ...audio.resource, id } }] } })).toBeNull();
+    expect(parseAudioLibrary({ ...base, data: { ...base.data, items: [{ ...audio, id }] } })).toBeNull();
+  });
+
+  it("accepts encoded route characters but rejects invalid research task IDs", () => {
+    const base = { data: { items: [{ ...audio, resource: { ...audio.resource, id: "a/%2F" } }], recentlyPlayed: [], continueListening: [], capabilities: { queue: false, playbackRates: [1] } }, page: { nextCursor: null } };
+    expect(parseAudioLibrary(base)?.items[0].resource.id).toBe("a/%2F");
+    expect(parseAudioLibrary({ ...base, data: { ...base.data, items: [{ ...audio, resource: { type: "research", id: "a".repeat(201), title: "Research" } }] } })).toBeNull();
+  });
+
+  it("requires item playback rates to be a subset of global capabilities", () => {
+    const base = { data: { items: [{ ...audio, playbackRates: [1, 1.5] }], recentlyPlayed: [], continueListening: [], capabilities: { queue: false, playbackRates: [1] } }, page: { nextCursor: null } };
+    expect(parseAudioLibrary(base)).toBeNull();
+    expect(parseAudioLibrary({ ...base, data: { ...base.data, capabilities: { queue: false, playbackRates: [0.75, 1, 1.5] } } })?.items[0].playbackRates).toEqual([1, 1.5]);
+  });
+
   it("builds a server-side audio library search URL", () => {
     expect(audioLibraryUrl(" briefing ", "page+1")).toBe("/api/v1/audio/library?q=briefing&cursor=page%2B1");
   });

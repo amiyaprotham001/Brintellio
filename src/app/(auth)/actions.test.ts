@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { requestPasswordReset, resendVerification, signIn, signOut, signUp, updateAccountPassword, updateAccountProfile, updatePassword } from "./actions";
 
 const mocks = vi.hoisted(() => ({
+  isPublicRegistrationOpen: vi.fn(),
   createSupabaseServerClient: vi.fn(),
   redirect: vi.fn(),
   signInWithPassword: vi.fn(),
@@ -18,6 +19,10 @@ vi.mock("@/lib/supabase/server", () => ({
   getAuthCallbackUrl: (next: string) => `https://brintellio.example/auth/callback?next=${encodeURIComponent(next)}`,
 }));
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
+vi.mock("@/lib/auth/registration-readiness", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/auth/registration-readiness")>(),
+  isPublicRegistrationOpen: mocks.isPublicRegistrationOpen,
+}));
 
 function mockSupabase() {
   mocks.createSupabaseServerClient.mockResolvedValue({
@@ -35,6 +40,7 @@ function mockSupabase() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.isPublicRegistrationOpen.mockReturnValue(false);
 });
 
 describe("Supabase authentication actions", () => {
@@ -59,6 +65,14 @@ describe("Supabase authentication actions", () => {
     expect(unconfirmed.error).not.toMatch(/verify|confirm/i);
   });
 
+  it("distinguishes service failures without exposing provider details", async () => {
+    mockSupabase();
+    mocks.signInWithPassword.mockResolvedValue({ error: { code: "unexpected_failure", message: "private provider details" } });
+    const result = await signIn({ email: "person@example.test", password: "valid-password" });
+    expect(result.error).toMatch(/could not be completed/i);
+    expect(result.error).not.toContain("private provider details");
+  });
+
   it("revokes the current Supabase session before redirecting after sign-out", async () => {
     mockSupabase();
     mocks.signOut.mockResolvedValue({ error: null });
@@ -79,7 +93,16 @@ describe("Supabase authentication actions", () => {
     expect(mocks.redirect).not.toHaveBeenCalled();
   });
 
+  it("rejects direct signup before contacting the provider while registration is closed", async () => {
+    mockSupabase();
+    const result = await signUp({ name: "Avery Example", email: "avery@example.test", password: "a-safe-passphrase" });
+    expect(result.error).toMatch(/public registration is closed/i);
+    expect(mocks.createSupabaseServerClient).not.toHaveBeenCalled();
+    expect(mocks.signUp).not.toHaveBeenCalled();
+  });
+
   it("registers through Supabase and sends verification to the auth callback", async () => {
+    mocks.isPublicRegistrationOpen.mockReturnValue(true);
     mockSupabase();
     mocks.signUp.mockResolvedValue({ data: { session: null }, error: null });
 
@@ -93,7 +116,26 @@ describe("Supabase authentication actions", () => {
         data: { full_name: "Avery Example" },
       },
     });
-    expect(result.success).toMatch(/verification link will arrive/);
+    expect(result.success).toMatch(/verification link may be sent/);
+  });
+
+  it.each(["email_exists", "user_already_exists"])("does not reveal duplicate-account error %s", async (code) => {
+    mocks.isPublicRegistrationOpen.mockReturnValue(true);
+    mockSupabase();
+    mocks.signUp.mockResolvedValueOnce({ data: { session: null }, error: null }).mockResolvedValueOnce({ data: { session: null }, error: { code } });
+    const values = { name: "Avery Example", email: "avery@example.test", password: "a-safe-passphrase" };
+    const pending = await signUp(values);
+    const duplicate = await signUp(values);
+    expect(duplicate).toEqual(pending);
+  });
+
+  it("reports rejected provider password requirements without raw details", async () => {
+    mocks.isPublicRegistrationOpen.mockReturnValue(true);
+    mockSupabase();
+    mocks.signUp.mockResolvedValue({ data: { session: null }, error: { code: "weak_password", message: "private provider detail" } });
+    const result = await signUp({ name: "Avery Example", email: "avery@example.test", password: "a-safe-passphrase" });
+    expect(result.error).toMatch(/did not accept this password/);
+    expect(result.error).not.toContain("private provider detail");
   });
 
   it("requests recovery without exposing whether the address has an account", async () => {
@@ -105,10 +147,24 @@ describe("Supabase authentication actions", () => {
     expect(mocks.resetPasswordForEmail).toHaveBeenCalledWith("person@example.test", {
       redirectTo: "https://brintellio.example/auth/callback?next=%2Freset-password",
     });
-    expect(result.success).toMatch(/If an account matches this address/);
+    expect(result.success).toMatch(/If an eligible account exists/);
   });
 
-  it("resends email verification and requires an authenticated recovery session to change passwords", async () => {
+  it("retains a safe requested destination in recovery and verification links", async () => {
+    mockSupabase();
+    mocks.resetPasswordForEmail.mockResolvedValue({ error: null });
+    mocks.resend.mockResolvedValue({ error: null });
+    const next = "/app/library?type=document&page=2";
+    await requestPasswordReset({ email: "person@example.test" }, next);
+    await resendVerification({ email: "person@example.test" }, next);
+    const recovery = `/reset-password?next=${encodeURIComponent(next)}`;
+    expect(mocks.resetPasswordForEmail).toHaveBeenCalledWith("person@example.test", { redirectTo: `https://brintellio.example/auth/callback?next=${encodeURIComponent(recovery)}` });
+    expect(mocks.resend).toHaveBeenCalledWith({ type: "signup", email: "person@example.test", options: { emailRedirectTo: `https://brintellio.example/auth/callback?next=${encodeURIComponent(next)}` } });
+    await resendVerification({ email: "person@example.test" }, "//attacker.example");
+    expect(mocks.resend).toHaveBeenLastCalledWith({ type: "signup", email: "person@example.test", options: { emailRedirectTo: "https://brintellio.example/auth/callback?next=%2Fapp" } });
+  });
+
+  it("resends verification and requires an authenticated session to change passwords", async () => {
     mockSupabase();
     mocks.resend.mockResolvedValue({ error: null });
     expect((await resendVerification({ email: "person@example.test" })).success).toMatch(/pending account/);
@@ -119,7 +175,7 @@ describe("Supabase authentication actions", () => {
     });
 
     mocks.getUser.mockResolvedValue({ data: { user: null }, error: null });
-    expect((await updatePassword({ password: "new-safe-password" })).error).toMatch(/invalid or expired/);
+    expect((await updatePassword({ password: "new-safe-password" })).error).toMatch(/session is unavailable/);
     expect(mocks.updateUser).not.toHaveBeenCalled();
 
     mocks.getUser.mockResolvedValue({ data: { user: { id: "auth-user" } }, error: null });

@@ -1,12 +1,12 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { applicationNavigationGroups } from "./application-navigation";
 import { ApplicationShell, useShellAccountProfile, useUpdateShellAccountName } from "./application-shell";
 
-const mocks = vi.hoisted(() => ({ signOut: vi.fn(), notifyError: vi.fn(), setTheme: vi.fn(), pathname: "/app" }));
-vi.mock("next/navigation", () => ({ usePathname: () => mocks.pathname }));
+const mocks = vi.hoisted(() => ({ signOut: vi.fn(), notifyError: vi.fn(), rethrow: vi.fn(), setTheme: vi.fn(), pathname: "/app", search: "" }));
+vi.mock("next/navigation", () => ({ usePathname: () => mocks.pathname, useSearchParams: () => new URLSearchParams(mocks.search), unstable_rethrow: mocks.rethrow }));
 vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "light", setTheme: mocks.setTheme }) }));
 vi.mock("@/app/(auth)/actions", () => ({ signOut: mocks.signOut }));
 vi.mock("@/components/ui/notifications", () => ({ notifyError: mocks.notifyError }));
@@ -16,6 +16,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.signOut.mockResolvedValue({});
   mocks.pathname = "/app";
+  mocks.search = "";
 });
 
 function renderShell() {
@@ -50,59 +51,24 @@ describe("authenticated application shell", () => {
     expect(within(accountMenu).getByText("person@example.test")).toBeDefined();
   });
 
-  it("provides grouped navigation with only the implemented route active", () => {
+  it("provides five linked groups with independently operable disclosures", async () => {
+    const user = userEvent.setup();
     renderShell();
 
-    expect(applicationNavigationGroups.map(({ label }) => label)).toEqual(["Your space", "Intelligence", "Knowledge", "Workspace"]);
-    expect(applicationNavigationGroups.flatMap(({ items }) => items.map(({ label }) => label))).toEqual([
-      "Overview",
-      "Discover",
-      "Digest",
-      "Research",
-      "Verify",
-      "AI Assistant",
-      "Translate",
-      "Sources",
-      "Documents",
-      "Listen",
-      "Library",
-      "Notes & Highlights",
-      "Alerts",
-      "Workspace",
-      "Developer",
-      "Settings",
-    ]);
+    expect(applicationNavigationGroups.map(({ label }) => label)).toEqual(["Home", "Discover", "Research", "Library", "Workspace"]);
     expect(screen.getByRole("link", { name: "Skip to content" }).getAttribute("href")).toBe("#main-content");
     const navigation = screen.getByRole("navigation", { name: "Main navigation" });
-    const overview = within(navigation).getByRole("link", { name: "Overview" });
-    expect(overview.getAttribute("href")).toBe("/app");
-    expect(overview.getAttribute("aria-current")).toBe("page");
-    const discover = within(navigation).getByRole("link", { name: "Discover" });
-    expect(discover.getAttribute("href")).toBe("/app/discover");
-    expect(within(navigation).getByRole("link", { name: "Digest" }).getAttribute("href")).toBe("/app/digest");
-    expect(within(navigation).getByRole("link", { name: "Research" }).getAttribute("href")).toBe("/app/research");
-    expect(within(navigation).getByRole("link", { name: "Research" }).getAttribute("href")).toBe("/app/research");
-    expect(within(navigation).getByRole("link", { name: "Verify" }).getAttribute("href")).toBe("/app/verify");
-    expect(within(navigation).getByRole("link", { name: "Sources" }).getAttribute("href")).toBe("/app/sources");
-    expect(within(navigation).getByRole("link", { name: "Documents" }).getAttribute("href")).toBe("/app/documents");
-    expect(within(navigation).getByRole("link", { name: "Listen" }).getAttribute("href")).toBe("/app/listen");
-    expect(within(navigation).getByRole("link", { name: "Library" }).getAttribute("href")).toBe("/app/library");
-    expect(within(navigation).getByRole("link", { name: "Notes & Highlights" }).getAttribute("href")).toBe("/app/notes");
-    expect(within(navigation).getByRole("link", { name: "AI Assistant" }).getAttribute("href")).toBe("/app/assistant");
-    expect(within(navigation).getByRole("link", { name: "Translate" }).getAttribute("href")).toBe("/app/translate");
-    expect(within(navigation).getByRole("link", { name: "Alerts" }).getAttribute("href")).toBe("/app/alerts");
-    expect(within(navigation).getByRole("link", { name: "Workspace" }).getAttribute("href")).toBe("/app/workspace");
-    expect(within(navigation).getByRole("link", { name: "Developer" }).getAttribute("href")).toBe("/app/developer");
-    expect(within(navigation).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/app/settings");
-
-    const plannedItems = applicationNavigationGroups.flatMap(({ items }) => items.filter((item) => item.availability === "planned"));
-    for (const item of plannedItems) {
-      const control = within(navigation).getByRole("button", { name: `${item.label}, planned` });
-      expect((control as HTMLButtonElement).disabled).toBe(true);
-      expect(control.hasAttribute("href")).toBe(false);
-      expect(within(navigation).queryByRole("link", { name: item.label })).toBeNull();
+    expect(within(navigation).getByRole("link", { name: "Home" }).getAttribute("aria-current")).toBe("page");
+    expect(within(navigation).getAllByRole("link")).toHaveLength(5);
+    for (const group of applicationNavigationGroups.filter((item) => item.children.length)) {
+      expect(within(navigation).getByRole("link", { name: group.label }).getAttribute("href")).toBe(group.href);
+      const disclosure = within(navigation).getByRole("button", { name: `Expand ${group.label} navigation` });
+      await user.click(disclosure);
+      expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+      for (const child of group.children) expect(within(navigation).getByRole("link", { name: child.label }).getAttribute("href")).toBe(child.href);
     }
-    expect(within(navigation).getAllByRole("link")).toHaveLength(16);
+    expect(within(navigation).queryByRole("link", { name: "Developer" })).toBeNull();
+    expect(within(navigation).queryByRole("link", { name: "Settings" })).toBeNull();
     expect(screen.getByRole("banner")).toBeDefined();
     expect(screen.getByRole("main").id).toBe("main-content");
     expect(screen.getByText("Workspace content")).toBeDefined();
@@ -120,19 +86,20 @@ describe("authenticated application shell", () => {
 
     await user.click(screen.getByRole("button", { name: "Open navigation" }));
     const mobileNavigation = screen.getByRole("navigation", { name: "Main navigation" });
-    expect(within(mobileNavigation).getByRole("link", { name: "Overview" }).className).toContain("h-control-lg");
+    expect(within(mobileNavigation).getByRole("link", { name: "Home" }).className).toContain("h-control-lg");
     expect(within(mobileNavigation).getByRole("link", { name: "Discover" }).getAttribute("href")).toBe("/app/discover");
+    await user.click(within(mobileNavigation).getByRole("button", { name: "Expand Discover navigation" }));
     expect(within(mobileNavigation).getByRole("link", { name: "Digest" }).getAttribute("href")).toBe("/app/digest");
-    expect(within(mobileNavigation).getByRole("link", { name: "Research" }).getAttribute("href")).toBe("/app/research");
-    expect(within(mobileNavigation).getByRole("link", { name: "Research" }).getAttribute("href")).toBe("/app/research");
+    await user.click(within(mobileNavigation).getByRole("button", { name: "Expand Research navigation" }));
     expect(within(mobileNavigation).getByRole("link", { name: "Verify" }).getAttribute("href")).toBe("/app/verify");
     expect(within(mobileNavigation).getByRole("link", { name: "Translate" }).getAttribute("href")).toBe("/app/translate");
     expect(within(mobileNavigation).getByRole("link", { name: "Workspace" }).getAttribute("href")).toBe("/app/workspace");
-    expect(within(mobileNavigation).getByRole("link", { name: "Developer" }).getAttribute("href")).toBe("/app/developer");
-    expect(within(mobileNavigation).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/app/settings");
+    await user.click(within(mobileNavigation).getByRole("button", { name: "Expand Workspace navigation" }));
     expect(within(mobileNavigation).getByRole("link", { name: "Alerts" }).getAttribute("href")).toBe("/app/alerts");
+    await user.click(within(mobileNavigation).getByRole("button", { name: "Expand Library navigation" }));
     expect(within(mobileNavigation).getByRole("link", { name: "Documents" }).getAttribute("href")).toBe("/app/documents");
     await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open navigation" })));
 
     await user.click(screen.getByRole("button", { name: "Account menu" }));
     expect(screen.getByText("person@example.test")).toBeDefined();
@@ -159,11 +126,61 @@ describe("authenticated application shell", () => {
     renderShell();
 
     const navigation = screen.getByRole("navigation", { name: "Main navigation" });
-    expect(within(navigation).getByRole("link", { name: "Documents" }).getAttribute("aria-current")).toBe("page");
+    expect(within(navigation).getByRole("button", { name: "Collapse Library navigation" }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(navigation).getByRole("link", { name: "Documents" }).getAttribute("aria-current")).toBe("location");
     const breadcrumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(breadcrumbs).getByRole("link", { name: "Documents" }).getAttribute("href")).toBe("/app/documents");
     expect(within(breadcrumbs).getByText("Document details").getAttribute("aria-current")).toBe("page");
     expect(within(breadcrumbs).queryByText("2af57153f89e4de8a98c12ad")).toBeNull();
+  });
+
+  it("exposes the parent location in a collapsed rail for an active child", async () => {
+    const user = userEvent.setup();
+    mocks.pathname = "/app/documents/example";
+    renderShell();
+    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+    const navigation = screen.getByRole("navigation", { name: "Main navigation" });
+    expect(within(navigation).getByRole("link", { name: "Library" }).getAttribute("aria-current")).toBe("location");
+    await user.click(screen.getByRole("button", { name: "Expand sidebar" }));
+    expect(within(navigation).getByRole("link", { name: "Documents" }).getAttribute("aria-current")).toBe("location");
+  });
+
+  it("keeps the active parent location when its child disclosure is closed", async () => {
+    const user = userEvent.setup();
+    mocks.pathname = "/app/documents/example";
+    renderShell();
+    const navigation = screen.getByRole("navigation", { name: "Main navigation" });
+    await user.click(within(navigation).getByRole("button", { name: "Collapse Library navigation" }));
+    expect(within(navigation).getByRole("link", { name: "Library" }).getAttribute("aria-current")).toBe("location");
+    expect(within(navigation).queryByRole("link", { name: "Documents" })).toBeNull();
+    await user.click(within(navigation).getByRole("button", { name: "Expand Library navigation" }));
+    expect(within(navigation).getByRole("link", { name: "Documents" }).getAttribute("aria-current")).toBe("location");
+    expect(within(navigation).getByRole("link", { name: "Library" }).hasAttribute("aria-current")).toBe(false);
+  });
+
+  it("closes the mobile drawer when only the query changes", async () => {
+    const user = userEvent.setup();
+    mocks.search = "page=1";
+    const { rerender } = renderShell();
+    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    expect(screen.getByRole("dialog", { name: "Main navigation" })).toBeDefined();
+    mocks.search = "page=2";
+    rerender(<ApplicationShell userEmail="person@example.test"><p>Workspace content</p></ApplicationShell>);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Main navigation" })).toBeNull());
+  });
+
+  it.each([
+    ["/app/articles/article-1", "Discover", "Article"],
+    ["/app/topics/topic-1", "Discover", "Topic"],
+    ["/app/library/collections/collection-1", "Library", "Collection details"],
+    ["/app/workspace/projects/project-1", "Workspace", "Project details"],
+  ])("maps contextual route %s to its parent without exposing the ID", (path, parent, detail) => {
+    mocks.pathname = path;
+    renderShell();
+    const navigation = screen.getByRole("navigation", { name: "Main navigation" });
+    expect(within(navigation).getByRole("link", { name: parent }).getAttribute("aria-current")).toBe("location");
+    expect(within(navigation).getByRole("button", { name: `Collapse ${parent} navigation` }).getAttribute("aria-expanded")).toBe("true");
+    expect(within(screen.getByRole("navigation", { name: "Breadcrumb" })).getByText(detail).getAttribute("aria-current")).toBe("page");
   });
 
   it("keeps notification and account utilities honest and session-aware", async () => {
@@ -178,6 +195,7 @@ describe("authenticated application shell", () => {
     await user.click(screen.getByRole("button", { name: "Account menu" }));
     expect(screen.getByText("person@example.test")).toBeDefined();
     expect(screen.getByRole("menuitem", { name: "Profile and settings" }).getAttribute("href")).toBe("/app/settings");
+    expect(screen.getByRole("menuitem", { name: /Developer and API/ }).getAttribute("href")).toBe("/app/developer");
     await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
     expect(mocks.signOut).toHaveBeenCalledOnce();
   });
@@ -200,5 +218,16 @@ describe("authenticated application shell", () => {
     await user.click(screen.getByRole("button", { name: "Account menu" }));
     await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
     expect(mocks.notifyError).toHaveBeenCalledWith("Sign-out service unavailable.");
+    expect(screen.getByRole("alert").textContent).toContain("Sign-out service unavailable.");
+  });
+
+  it("keeps unexpected sign-out errors visible in the account menu", async () => {
+    const user = userEvent.setup();
+    mocks.signOut.mockRejectedValue(new Error("network detail"));
+    renderShell();
+    await user.click(screen.getByRole("button", { name: "Account menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    expect(screen.getByRole("alert").textContent).toContain("Sign out could not be completed");
+    expect(screen.getByRole("alert").textContent).not.toContain("network detail");
   });
 });

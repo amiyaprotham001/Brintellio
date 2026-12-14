@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
@@ -20,12 +20,15 @@ const contactSchema = z.object({
 type ContactValues = z.infer<typeof contactSchema>;
 
 export function ContactForm() {
+  const [ready, setReady] = useState(false);
   const [submissionState, setSubmissionState] = useState<"idle" | "validated">("idle");
   const form = useForm<ContactValues>({
     resolver: zodResolver(contactSchema),
     mode: "onBlur",
     defaultValues: { name: "", email: "", subject: "", message: "" },
   });
+
+  useEffect(() => setReady(true), []);
 
   function onSubmit() {
     setSubmissionState("validated");
@@ -41,6 +44,10 @@ export function ContactForm() {
         <div role="note" className="rounded-md border border-warning/30 bg-warning/5 p-4 text-sm leading-6 text-foreground">
           Contact delivery is not connected. This form is a validated interface only; its values stay in this page and are not sent to a service.
         </div>
+
+        {!ready && <p role="status" className="text-sm text-muted-foreground">Local validation requires JavaScript.</p>}
+        <fieldset disabled={!ready} className="space-y-5">
+          <legend className="sr-only">Local contact form preview</legend>
 
         <FormField control={form.control} name="name" render={({ field }) => (
           <FormItem>
@@ -83,6 +90,7 @@ export function ContactForm() {
         <FormSubmitButton isLoading={form.formState.isSubmitting} loadingText="Validating details...">
           Validate details (not sent)
         </FormSubmitButton>
+        </fieldset>
       </form>
     </Form>
   );

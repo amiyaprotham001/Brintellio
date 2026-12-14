@@ -38,6 +38,15 @@ function installFetch(implementation: (input: RequestInfo | URL, init?: RequestI
 }
 
 describe("Discover feed", () => {
+  it("stops pagination and explains repeated cursors", async () => {
+    const user = userEvent.setup();
+    installFetch(async (input) => httpResponse(feedResponse([String(input).includes("cursor=") ? { ...leadStory, id: "second", title: "Second story" } : leadStory], "same")));
+    render(<DiscoverFeed />);
+    await user.click(await screen.findByRole("button", { name: "Load more stories" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("repeated pagination cursor");
+    expect(screen.queryByRole("button", { name: "Load more stories" })).toBeNull();
+  });
+
   it("shows publisher and publication/retrieval dates separately and only renders backend-related coverage", async () => {
     const user = userEvent.setup();
     installFetch(async () => httpResponse(feedResponse([{
@@ -57,6 +66,7 @@ describe("Discover feed", () => {
     expect(within(card).getByRole("link", { name: "Example Publisher" }).getAttribute("href")).toBe("/app/sources?q=Example%20Publisher#source-source-1");
     expect(within(card).getAllByRole("link", { name: "Visit source website" })[0].getAttribute("href")).toBe("https://publisher.example.test/about");
     expect(within(card).getByRole("link", { name: "Read original" }).getAttribute("href")).toBe("https://publisher.example.test/story-a");
+    expect(within(card).getByRole("link", { name: "Read original" }).getAttribute("rel")).toBe("noreferrer");
     expect(within(card).getByText("Freshness: Recently found")).toBeDefined();
     expect(within(card).getByRole("link", { name: "A reported story" }).getAttribute("href")).toBe("/app/articles/story-a");
     expect(within(card).getByText("Dec 10, 2026, 9:00 AM UTC")).toBeDefined();
@@ -92,6 +102,18 @@ describe("Discover feed", () => {
     expect(within(card).getByText("Original story URL not provided")).toBeDefined();
   });
 
+  it("keeps an unknown publication date distinct from a known retrieval date and renders only returned topics", async () => {
+    installFetch(async () => httpResponse(feedResponse([{ ...leadStory, publishedAt: null, topicId: "climate/1", topicName: "Climate" }])));
+    render(<DiscoverFeed />);
+
+    const row = await screen.findByRole("article");
+    expect(within(row).getByText((_, element) => element?.tagName === "DT" && element.textContent?.trim() === "Publication date")).toBeDefined();
+    expect(within(row).getByText((_, element) => element?.tagName === "DD" && element.textContent === "not provided")).toBeDefined();
+    expect(within(row).getByText("Dec 11, 2026, 7:00 AM UTC")).toBeDefined();
+    expect(within(row).getByRole("link", { name: "Climate" }).getAttribute("href")).toBe("/app/topics/climate%2F1");
+    expect(within(row).queryByText(/Other stories grouped by Discover/)).toBeNull();
+  });
+
   it("applies search, topic, source, date, and sorting filters to the feed request", async () => {
     const user = userEvent.setup();
     const fetchMock = installFetch(async () => httpResponse(feedResponse([])));
@@ -115,6 +137,29 @@ describe("Discover feed", () => {
     expect(params.get("from")).toBe("2026-12-01");
     expect(params.get("to")).toBe("2026-12-11");
     expect(params.get("sort")).toBe("relevance");
+    expect(screen.getByLabelText("Applied filters").textContent).toContain("Search: water policy");
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("water policy");
+  });
+
+  it("restores applied filters on browser history navigation and clears them without losing unrelated URL state", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/app/discover?view=compact");
+    installFetch(async () => httpResponse(feedResponse([])));
+    render(<DiscoverFeed />);
+    await screen.findByText("No stories found");
+    await user.type(screen.getByLabelText("Search stories"), "water");
+    await user.click(screen.getByRole("button", { name: "Apply filters" }));
+    await waitFor(() => expect(screen.getByLabelText("Applied filters").textContent).toContain("Search: water"));
+
+    act(() => window.history.back());
+    await waitFor(() => expect(screen.getByLabelText("Applied filters").textContent).toContain("None"));
+    expect((screen.getByLabelText("Search stories") as HTMLInputElement).value).toBe("");
+    act(() => window.history.forward());
+    await waitFor(() => expect((screen.getByLabelText("Search stories") as HTMLInputElement).value).toBe("water"));
+    await user.click(screen.getByRole("button", { name: "Clear applied filters" }));
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("compact");
+    expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+    expect(screen.getByLabelText("Applied filters").textContent).toContain("None");
   });
 
   it("rejects reversed date ranges without issuing another request", async () => {
@@ -160,6 +205,16 @@ describe("Discover feed", () => {
     expect(await screen.findByRole("heading", { name: "Next page story" })).toBeDefined();
     expect(new URLSearchParams(window.location.search).get("page")).toBe("2");
     expect(String(fetchMock.mock.calls[2][0])).toContain("cursor=cursor-next");
+  });
+
+  it("allows loading more when a page has no stories but has a next cursor", async () => {
+    const user = userEvent.setup();
+    installFetch(async (input) => new URL(String(input), "https://example.test").searchParams.has("cursor")
+      ? httpResponse(feedResponse([leadStory])) : httpResponse(feedResponse([], "next")));
+    render(<DiscoverFeed />);
+    expect(await screen.findByText("No stories on this page")).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Load more stories" }));
+    expect(await screen.findByRole("heading", { name: "A reported story" })).toBeDefined();
   });
 
   it("persists save and unsave only after successful server responses", async () => {
@@ -243,6 +298,141 @@ describe("Discover feed", () => {
     expect(await screen.findByRole("button", { name: "Remove A reported story from saved items" })).toBeDefined();
   });
 
+  it("does not claim success for accepted or unreadable save and removal responses", async () => {
+    const user = userEvent.setup();
+    let postCount = 0;
+    installFetch(async (input, init) => {
+      if (String(input).includes("/api/v1/discover")) return httpResponse(feedResponse([leadStory]));
+      if (init?.method === "POST") {
+        postCount += 1;
+        return postCount === 1 ? httpResponse({ data: { id: "pending" } }, 202) : postCount === 2 ? httpResponse({ data: {} }, 201) : httpResponse({ data: { id: "saved-1" } }, 201);
+      }
+      return httpResponse(null, 202);
+    });
+    render(<DiscoverFeed />);
+    await user.click(await screen.findByRole("button", { name: "Save A reported story" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("did not confirm");
+    expect(screen.getByRole("button", { name: "Save A reported story" })).toBeDefined();
+    await user.click(screen.getByRole("button", { name: "Save A reported story" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("did not confirm");
+    await user.click(screen.getByRole("button", { name: "Save A reported story" }));
+    await user.click(await screen.findByRole("button", { name: "Remove A reported story from saved items" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove saved story" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("did not confirm");
+    expect(screen.getByRole("button", { name: "Remove A reported story from saved items" })).toBeDefined();
+  });
+
+  it("preserves a confirmed save when an older feed reload completes later", async () => {
+    const user = userEvent.setup();
+    let resolvePage!: (value: unknown) => void;
+    const delayedPage = new Promise<unknown>((resolve) => { resolvePage = resolve; });
+    let feedCalls = 0;
+    installFetch(async (input, init) => {
+      if (init?.method === "POST") return httpResponse({ data: { id: "saved-1" } }, 201);
+      feedCalls += 1;
+      return feedCalls === 1 ? httpResponse(feedResponse([leadStory], "next")) : delayedPage;
+    });
+    render(<DiscoverFeed />);
+    await screen.findByRole("article");
+    await user.click(screen.getByRole("button", { name: "Load more stories" }));
+    await user.click(screen.getByRole("button", { name: "Save A reported story" }));
+    await screen.findByRole("button", { name: "Remove A reported story from saved items" });
+    await act(async () => resolvePage(httpResponse(feedResponse([leadStory]))));
+    expect(await screen.findByRole("button", { name: "Remove A reported story from saved items" })).toBeDefined();
+  });
+
+  it("preserves a confirmed removal when an older feed reload completes later", async () => {
+    const user = userEvent.setup();
+    let resolvePage!: (value: unknown) => void;
+    const delayedPage = new Promise<unknown>((resolve) => { resolvePage = resolve; });
+    let feedCalls = 0;
+    const savedStory = { ...leadStory, savedItemId: "saved-1" };
+    installFetch(async (_input, init) => {
+      if (init?.method === "DELETE") return httpResponse(null, 204);
+      feedCalls += 1;
+      return feedCalls === 1 ? httpResponse(feedResponse([savedStory], "next")) : delayedPage;
+    });
+    render(<DiscoverFeed />);
+    await screen.findByRole("article");
+    await user.click(screen.getByRole("button", { name: "Load more stories" }));
+    await user.click(screen.getByRole("button", { name: "Remove A reported story from saved items" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove saved story" }));
+    await screen.findByRole("button", { name: "Save A reported story" });
+    await act(async () => resolvePage(httpResponse(feedResponse([savedStory]))));
+    expect(await screen.findByRole("button", { name: "Save A reported story" })).toBeDefined();
+  });
+
+  it("uses a later refresh to reconcile saved state changed elsewhere", async () => {
+    const user = userEvent.setup();
+    let savedItemId: string | null = null;
+    installFetch(async (input, init) => {
+      if (init?.method === "POST") return httpResponse({ data: { id: "saved-1" } }, 201);
+      if (init?.method === "DELETE") return httpResponse(null, 204);
+      if (String(input).includes("/api/v1/discover")) return httpResponse(feedResponse([{ ...leadStory, savedItemId }]));
+      return httpResponse({}, 404);
+    });
+    render(<DiscoverFeed />);
+    await user.click(await screen.findByRole("button", { name: "Save A reported story" }));
+    await screen.findByRole("button", { name: "Remove A reported story from saved items" });
+    await user.click(screen.getByRole("button", { name: "Refresh feed" }));
+    await screen.findByRole("button", { name: "Save A reported story" });
+
+    savedItemId = "saved-2";
+    await user.click(screen.getByRole("button", { name: "Save A reported story" }));
+    await user.click(await screen.findByRole("button", { name: "Remove A reported story from saved items" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Remove saved story" }));
+    await screen.findByRole("button", { name: "Save A reported story" });
+    await user.click(screen.getByRole("button", { name: "Refresh feed" }));
+    await screen.findByRole("button", { name: "Remove A reported story from saved items" });
+  });
+
+  it("preserves a save confirmed after an explicit refresh began", async () => {
+    const user = userEvent.setup();
+    let resolveSave!: (value: unknown) => void;
+    let resolveRefresh!: (value: unknown) => void;
+    const save = new Promise<unknown>((resolve) => { resolveSave = resolve; });
+    const refresh = new Promise<unknown>((resolve) => { resolveRefresh = resolve; });
+    let reads = 0;
+    installFetch(async (_input, init) => {
+      if (init?.method === "POST") return save;
+      reads += 1;
+      return reads === 1 ? httpResponse(feedResponse([leadStory])) : refresh;
+    });
+    render(<DiscoverFeed />);
+    await user.click(await screen.findByRole("button", { name: "Save A reported story" }));
+    await user.click(screen.getByRole("button", { name: "Refresh feed" }));
+    await act(async () => resolveSave(httpResponse({ data: { id: "saved-1" } }, 201)));
+    await act(async () => resolveRefresh(httpResponse(feedResponse([leadStory]))));
+    expect(await screen.findByRole("button", { name: "Remove A reported story from saved items" })).toBeDefined();
+  });
+
+  it("discards late results and does not retain stories when a different filter page fails", async () => {
+    let resolveOld!: (value: unknown) => void;
+    const oldResponse = new Promise<unknown>((resolve) => { resolveOld = resolve; });
+    installFetch(async (input) => {
+      const params = new URL(String(input), "https://example.test").searchParams;
+      if (params.get("q") === "old") return oldResponse;
+      if (params.get("q") === "new") return httpResponse({}, 500);
+      return httpResponse(feedResponse([leadStory], "next"));
+    });
+    render(<DiscoverFeed />);
+    await screen.findByRole("article");
+    act(() => {
+      window.history.pushState(null, "", "/?q=old&page=2");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitFor(() => expect(screen.queryByRole("article")).toBeNull());
+    act(() => {
+      window.history.pushState(null, "", "/?q=new&page=2");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be loaded");
+    await act(async () => { resolveOld(httpResponse(feedResponse([{ ...leadStory, title: "Stale result" }]))); });
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(screen.queryByText("Stale result")).toBeNull();
+    expect(screen.getByLabelText("Applied filters").textContent).toContain("Search: new");
+  });
+
   it("preserves loaded stories and retries a failed next page without skipping a cursor", async () => {
     const user = userEvent.setup();
     let failNextPage = true;
@@ -274,7 +464,7 @@ describe("Discover feed", () => {
     render(<DiscoverFeed />);
 
     expect(screen.getByRole("status").textContent).toContain("Loading Discover stories");
-    expect((await screen.findByRole("alert")).textContent).toContain("Discover is not connected yet");
+    expect((await screen.findByRole("alert")).textContent).toContain("Discover is unavailable");
     expect(screen.queryByRole("article")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));

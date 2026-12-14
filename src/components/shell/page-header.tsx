@@ -9,9 +9,9 @@ export function PageHeader({ eyebrow, title, description, actions, className }: 
   className?: string;
 }) {
   return (
-    <div className={cn("flex flex-col gap-4 border-b border-border pb-6 sm:gap-6 sm:flex-row sm:items-end sm:justify-between", className)}>
+    <div className={cn("section-header border-b border-border pb-6 sm:gap-6", className)}>
       <div className="min-w-0 flex-1">
-        {eyebrow && <p className="type-metadata mb-3 font-semibold uppercase tracking-[0.14em] text-primary">{eyebrow}</p>}
+        {eyebrow && <p className="type-metadata mb-2 font-medium text-muted-foreground">{eyebrow}</p>}
         <h1 className="type-title break-words font-editorial leading-tight tracking-tight text-balance">{title}</h1>
         {description && <p className="type-body mt-3 max-w-reading text-muted-foreground">{description}</p>}
       </div>

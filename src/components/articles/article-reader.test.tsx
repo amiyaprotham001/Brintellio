@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ArticleReader } from "./article-reader";
@@ -64,16 +64,7 @@ describe("article reader", () => {
     expect(articleText.className).toContain("type-article");
     expect(articleText.getAttribute("dir")).toBe("auto");
     expect(screen.getByText(/This is a permitted excerpt, not the complete article/)).toBeDefined();
-    const content = articleText as HTMLDivElement;
-    Object.defineProperty(content, "offsetHeight", { configurable: true, value: 1000 });
-    let contentTop = window.innerHeight - 500;
-    vi.spyOn(content, "getBoundingClientRect").mockImplementation(() => ({ top: contentTop } as DOMRect));
-    const readingProgress = screen.getByRole("progressbar", { name: "Reading progress" }) as HTMLProgressElement;
-    fireEvent.scroll(window);
-    await waitFor(() => expect(readingProgress.value).toBe(50));
-    contentTop = window.innerHeight - 1000;
-    fireEvent.scroll(window);
-    await waitFor(() => expect(readingProgress.value).toBe(100));
+    expect(screen.queryByRole("progressbar", { name: "Reading progress" })).toBeNull();
 
     const summary = screen.getByRole("region", { name: "Summary" });
     expect(within(summary).getByRole("heading", { name: /AI-generated summary/ })).toBeDefined();
@@ -85,17 +76,12 @@ describe("article reader", () => {
     expect(screen.getByText(/does not establish independent confirmation of the same claim/i)).toBeDefined();
     expect(screen.getByRole("link", { name: "Visit source website" }).getAttribute("href")).toBe("https://publisher.example.test/");
     expect(screen.getByRole("link", { name: "A publisher" }).getAttribute("href")).toBe("/app/sources?q=A%20publisher");
-    expect(screen.getByRole("progressbar", { name: "Reading progress" })).toBeDefined();
     expect(screen.getByRole("link", { name: "Open Notes & Highlights" }).getAttribute("href")).toBe("/app/notes?resourceType=article&resourceId=article-1");
   });
 
-  it("uses only the provided audio URL and reads or saves through real links and APIs", async () => {
+  it("uses only the provided audio and does not offer unverified saving", async () => {
     const user = userEvent.setup();
-    const fetchMock = installFetch(async (input, init) => {
-      if (String(input).includes("/api/v1/articles/")) return httpResponse(articleResponse());
-      if (init?.method === "POST") return httpResponse({ data: { id: "saved-article" } }, 201);
-      return httpResponse(null, 204);
-    });
+    const fetchMock = installFetch(async () => httpResponse(articleResponse()));
     render(<ArticleReader articleId="article-1" />);
     await screen.findByRole("heading", { level: 1, name: "A rights-cleared article" });
 
@@ -104,15 +90,9 @@ describe("article reader", () => {
     expect(audioMocks.load).toHaveBeenCalledWith({ url: "https://media.example.test/article.mp3", title: "A rights-cleared article" });
     expect(audioMocks.play).toHaveBeenCalledOnce();
 
-    await user.click(screen.getByRole("button", { name: "Save article" }));
-    expect(await screen.findByRole("button", { name: "Remove article from saved items" })).toBeDefined();
-    expect(fetchMock.mock.calls[1][1]?.body).toBe(JSON.stringify({ resourceType: "article", resourceId: "article-1" }));
-    await user.click(screen.getByRole("button", { name: "Remove article from saved items" }));
-    const removeDialog = screen.getByRole("dialog", { name: "Remove article from your library?" });
-    expect(within(removeDialog).getByText(/The article itself is not deleted/)).toBeDefined();
-    await user.click(within(removeDialog).getByRole("button", { name: "Remove saved article" }));
-    await waitFor(() => expect(fetchMock.mock.calls[2][1]?.method).toBe("DELETE"));
-    expect(await screen.findByRole("button", { name: "Save article" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Save article" })).toBeNull();
+    expect(screen.getByText(/Saving and annotations require a connected library service/)).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not substitute full article text when the service provides no authorized content", async () => {
@@ -123,7 +103,14 @@ describe("article reader", () => {
     expect(screen.getByText(/does not retrieve or reproduce unavailable publisher content/i)).toBeDefined();
     expect(screen.queryByRole("progressbar", { name: "Reading progress" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Listen" })).toBeNull();
-    expect(screen.getByText("No summary is available for this article.")).toBeDefined();
+    expect(screen.getByText(/No summary was returned/)).toBeDefined();
+  });
+
+  it("rejects a response for another article instead of displaying it at this URL", async () => {
+    installFetch(async () => httpResponse(articleResponse()));
+    render(<ArticleReader articleId="different-id" />);
+    expect((await screen.findByRole("alert")).textContent).toContain("unreadable response");
+    expect(screen.queryByRole("heading", { name: "A rights-cleared article" })).toBeNull();
   });
 
   it("shows loading and unavailable states and retries without inventing content", async () => {

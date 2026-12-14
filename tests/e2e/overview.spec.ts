@@ -18,7 +18,9 @@ test("signs in with synthetic credentials, navigates a protected route, then sig
   await expect(page.getByRole("navigation", { name: "Main navigation" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
 
-  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Documents" }).click();
+  const navigation = page.getByRole("navigation", { name: "Main navigation" });
+  await navigation.getByRole("button", { name: "Expand Library navigation" }).click();
+  await navigation.getByRole("link", { name: "Documents" }).click();
   await expect(page).toHaveURL(/\/app\/documents$/);
   await expect(page.getByRole("main")).toBeVisible();
 

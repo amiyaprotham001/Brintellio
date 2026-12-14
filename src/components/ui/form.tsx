@@ -20,7 +20,13 @@ function FormField<TFieldValues extends FieldValues, TName extends FieldPath<TFi
 
 type FormFieldContextValue = { name: string };
 const FormFieldContext = React.createContext<FormFieldContextValue | null>(null);
-type FormItemContextValue = { id: string };
+type FormItemContextValue = {
+  id: string;
+  controlId: string | null;
+  setControlId: React.Dispatch<React.SetStateAction<string | null>>;
+  hasDescription: boolean;
+  setHasDescription: React.Dispatch<React.SetStateAction<boolean>>;
+};
 const FormItemContext = React.createContext<FormItemContextValue | null>(null);
 
 function useFormField() {
@@ -43,9 +49,12 @@ function useFormField() {
 
   return {
     name: field.name,
-    formItemId: `${item.id}-form-item`,
+    formItemId: item.controlId ?? `${item.id}-form-item`,
     formDescriptionId: `${item.id}-form-item-description`,
     formMessageId: `${item.id}-form-item-message`,
+    hasDescription: item.hasDescription,
+    setControlId: item.setControlId,
+    setHasDescription: item.setHasDescription,
     error: typeof message === "string" ? message : undefined,
     control: form.control,
   };
@@ -53,8 +62,10 @@ function useFormField() {
 
 function FormItem({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   const id = React.useId();
+  const [controlId, setControlId] = React.useState<string | null>(null);
+  const [hasDescription, setHasDescription] = React.useState(false);
   return (
-    <FormItemContext.Provider value={{ id }}>
+    <FormItemContext.Provider value={{ id, controlId, setControlId, hasDescription, setHasDescription }}>
       <div className={cn("space-y-2", className)} {...props} />
     </FormItemContext.Provider>
   );
@@ -66,16 +77,20 @@ function FormLabel({ className, ...props }: React.ComponentProps<typeof Label>) 
 }
 
 function FormControl({ children, id, "aria-describedby": callerDescribedBy, "aria-invalid": callerInvalid, ...props }: React.ComponentProps<typeof Slot>) {
-  const { error, formDescriptionId, formItemId, formMessageId } = useFormField();
+  const { error, formDescriptionId, formItemId, formMessageId, hasDescription, setControlId } = useFormField();
+  React.useEffect(() => {
+    setControlId(id ?? null);
+    return () => setControlId(null);
+  }, [id, setControlId]);
   const childProps = React.isValidElement(children)
     ? (children.props as { "aria-describedby"?: string; "aria-invalid"?: boolean | "true" | "false" })
     : {};
   const describedBy = Array.from(new Set([
-    formDescriptionId,
+    hasDescription ? formDescriptionId : undefined,
     error ? formMessageId : undefined,
     callerDescribedBy,
     childProps["aria-describedby"],
-  ].flatMap((value) => value?.split(/\s+/).filter(Boolean) ?? []))).join(" ");
+  ].flatMap((value) => value?.split(/\s+/).filter(Boolean) ?? []))).join(" ") || undefined;
   const controlId = id ?? formItemId;
   const invalid = Boolean(error) || callerInvalid === true || callerInvalid === "true" || childProps["aria-invalid"] === true || childProps["aria-invalid"] === "true";
   const control = React.isValidElement(children)
@@ -94,7 +109,11 @@ function FormControl({ children, id, "aria-describedby": callerDescribedBy, "ari
 }
 
 function FormDescription({ className, ...props }: React.HTMLAttributes<HTMLParagraphElement>) {
-  const { formDescriptionId } = useFormField();
+  const { formDescriptionId, setHasDescription } = useFormField();
+  React.useEffect(() => {
+    setHasDescription(true);
+    return () => setHasDescription(false);
+  }, [setHasDescription]);
   return <p id={formDescriptionId} className={cn("text-ui leading-relaxed text-muted-foreground", className)} {...props} />;
 }
 

@@ -36,7 +36,7 @@ function requestErrorMessage(reason: string, subject: string) {
   if (reason === "type") return "The document service rejected this file type after verification.";
   if (reason === "quota") return "The document service rejected this upload because the account quota is unavailable or exceeded.";
   if (reason === "response") return "The document service returned an unreadable response.";
-  return `${subject} could not be completed. No document state was changed in this interface.`;
+  return `${subject} could not be confirmed. Refresh the document list to check its current state.`;
 }
 
 function safeUploadUrl(value: unknown) {
@@ -86,17 +86,15 @@ function transferToPrivateStorage(grant: UploadGrant, file: File, onProgress: (p
 }
 
 function uploadErrorMessage(reason: string, phase: UploadProgress["phase"] | null) {
+  if (phase === "finalizing") return "The file transfer finished, but the finalization outcome is unknown. Check the document list and its filters before selecting this file again; another upload could create a duplicate.";
   if (reason === "session") return "Your session could not be verified. Sign in again before uploading.";
   if (reason === "permission") return "Your account is not authorized to upload documents to this private workspace.";
   if (reason === "size") return "The document service rejected the file because it exceeds the configured size limit.";
   if (reason === "type") return "The document service rejected this file type after verification.";
   if (reason === "quota") return "The document service rejected this upload because the account quota is unavailable or exceeded.";
-  if (phase === "finalizing") return reason === "unavailable"
-    ? "File transfer finished, but upload finalization is not connected. The document is not shown as processed; refresh the list before retrying."
-    : "File transfer finished, but the document service did not confirm processing. Refresh the list before retrying.";
   if (reason === "unavailable") return "The secure upload service is not connected. No file was uploaded.";
-  if (reason === "response") return "The upload service returned incomplete or invalid instructions. No upload was started.";
-  if (reason === "upload_network" || reason.startsWith("upload_")) return "The private storage transfer failed. The document has not been marked as processed.";
+  if (reason === "response") return "The upload service returned incomplete or invalid instructions. No file transfer was started.";
+  if (reason === "upload_network" || reason.startsWith("upload_")) return "The private storage transfer was not confirmed. Finalization was not requested.";
   return "The document could not be uploaded. The service did not confirm a completed upload.";
 }
 
@@ -108,7 +106,7 @@ function FileMetadata({ document }: { document: DocumentItem }) {
   return <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
     <div className="min-w-0"><dt className="sr-only">File type</dt><dd className="break-all">{document.mimeType}</dd></div>
     <div className="min-w-0"><dt className="sr-only">File size</dt><dd>{formatDocumentSize(document.sizeBytes)}</dd></div>
-    <div className="min-w-0"><dt className="sr-only">Uploaded</dt><dd className="break-words">Uploaded {formatDiscoverDate(document.createdAt)}</dd></div>
+    <div className="min-w-0"><dt className="sr-only">Created</dt><dd className="break-words">Created {formatDiscoverDate(document.createdAt)}</dd></div>
   </dl>;
 }
 
@@ -140,12 +138,16 @@ export function DocumentsDashboard() {
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [uploadError, setUploadError] = useState("");
   const [uploadNotice, setUploadNotice] = useState("");
+  const [finalizationUnconfirmed, setFinalizationUnconfirmed] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
   const [mutatingDocumentId, setMutatingDocumentId] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const loadedFilterKey = useRef<string | null>(null);
+  const loadedCursors = useRef<(string | null)[]>([]);
+  const pollPage = useRef(0);
+  const listInFlight = useRef(false);
   useEffect(() => {
     if (ready) setFilters(JSON.parse(urlFilterKey) as Filters);
   }, [ready, urlFilterKey]);
@@ -158,6 +160,7 @@ export function DocumentsDashboard() {
         if (!response.ok) throw new Error(requestError(response.status));
         const result = parseDocumentCapabilities(await response.json());
         if (!result) throw new Error("response");
+        if (controller.signal.aborted) return;
         setCapabilities(result);
         setCapabilityStatus("ready");
         setCapabilityError("");
@@ -176,8 +179,11 @@ export function DocumentsDashboard() {
     if (!ready) return;
     const activeFilters = JSON.parse(urlFilterKey) as Filters;
     const controller = new AbortController();
-    const continuing = urlPage.page > 1 && loadedFilterKey.current === urlFilterKey;
-    if (!continuing) {
+    const cursors: (string | null)[] = [];
+    listInFlight.current = true;
+    const refreshing = loadedFilterKey.current === urlFilterKey;
+    const continuing = urlPage.page > 1 && refreshing;
+    if (!refreshing) {
       loadedFilterKey.current = null;
       setDocuments([]);
       setNextCursor(null);
@@ -188,6 +194,7 @@ export function DocumentsDashboard() {
       setMoreError("");
     }
     void fetchCursorPages(urlPage.page, async (cursor) => {
+      cursors.push(cursor);
       const response = await fetch(documentListUrl(activeFilters, cursor), { cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal });
       if (!response.ok) throw new Error(requestError(response.status));
       const result = parseDocumentList(await response.json());
@@ -195,6 +202,10 @@ export function DocumentsDashboard() {
       return result;
     }, (current, incoming) => ({ items: [...current.items, ...incoming.items], nextCursor: incoming.nextCursor }))
       .then(({ result, loadedPages }) => {
+        if (controller.signal.aborted) return;
+        listInFlight.current = false;
+        loadedCursors.current = cursors;
+        pollPage.current = 0;
         loadedFilterKey.current = urlFilterKey;
         setDocuments(result.items);
         setNextCursor(result.nextCursor);
@@ -209,9 +220,10 @@ export function DocumentsDashboard() {
       })
       .catch((cause) => {
         if (controller.signal.aborted) return;
+        listInFlight.current = false;
         const reason = cause instanceof Error ? cause.message : "request";
-        if (continuing) {
-          setMoreError(`The next page could not be loaded. ${requestErrorMessage(reason, "Documents")}`);
+        if (refreshing) {
+          setMoreError(`${continuing ? "The next page could not be loaded." : "The document list could not be refreshed."} ${requestErrorMessage(reason, "Documents")}`);
           setListStatus("ready");
         } else {
           setListError(requestErrorMessage(reason, "Documents"));
@@ -219,7 +231,7 @@ export function DocumentsDashboard() {
         }
         setLoadingMore(false);
       });
-    return () => controller.abort();
+    return () => { controller.abort(); listInFlight.current = false; };
   }, [ready, urlFilterKey, search, urlPage.page, listRefreshKey, writeSearchParams]);
 
   useEffect(() => {
@@ -232,19 +244,37 @@ export function DocumentsDashboard() {
   const hasProcessingDocuments = documents.some((item) => ["awaiting_upload", "uploaded", "queued", "processing", "delete_requested"].includes(item.status));
 
   useEffect(() => {
-    if (listStatus !== "ready" || !hasProcessingDocuments) return;
-    const timer = setTimeout(() => setListRefreshKey((key) => key + 1), 5000);
-    return () => clearTimeout(timer);
-  }, [hasProcessingDocuments, listStatus]);
+    if (!ready || listStatus !== "ready" || !hasProcessingDocuments || moreError || loadingMore || mutatingDocumentId || uploadProgress || listInFlight.current || loadedFilterKey.current !== urlFilterKey || !loadedCursors.current.length) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      const cursor = loadedCursors.current[pollPage.current % loadedCursors.current.length];
+      try {
+        const response = await fetch(documentListUrl(JSON.parse(urlFilterKey) as Filters, cursor), { cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal });
+        if (!response.ok) throw new Error(requestError(response.status));
+        const result = parseDocumentList(await response.json());
+        if (!result) throw new Error("response");
+        if (controller.signal.aborted || listInFlight.current) return;
+        pollPage.current = (pollPage.current + 1) % loadedCursors.current.length;
+        const updated = new Map(result.items.map((item) => [item.id, item]));
+        setDocuments((current) => current.map((item) => updated.get(item.id) ?? item));
+      } catch (cause) {
+        if (controller.signal.aborted || listInFlight.current) return;
+        const reason = cause instanceof Error ? cause.message : "request";
+        setMoreError(`The document list could not be refreshed. ${requestErrorMessage(reason, "Documents")}`);
+      }
+    }, 5000);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [ready, documents, hasProcessingDocuments, listStatus, moreError, loadingMore, mutatingDocumentId, uploadProgress, urlFilterKey, search, listRefreshKey]);
 
   function acceptFile(file: File | undefined) {
     if (!file) return;
     setUploadError("");
     setUploadNotice("");
-    if (!capabilities) {
+    if (capabilityStatus !== "ready" || !capabilities) {
       setFileError("The upload service has not provided supported formats or limits. No file was selected for upload.");
       return;
     }
+    setFinalizationUnconfirmed(false);
     const validation = validateDocumentFile(file, capabilities);
     if (validation.error) {
       setSelectedFile(null);
@@ -283,7 +313,7 @@ export function DocumentsDashboard() {
   }
 
   function loadMore() {
-    if (moreError && urlPage.page > 1) {
+    if (moreError) {
       setLoadingMore(true);
       setMoreError("");
       setListRefreshKey((key) => key + 1);
@@ -299,7 +329,7 @@ export function DocumentsDashboard() {
 
   async function uploadSelectedFile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selectedFile || !capabilities || uploadProgress) return;
+    if (!selectedFile || capabilityStatus !== "ready" || !capabilities || uploadProgress || finalizationUnconfirmed) return;
     const validation = validateDocumentFile(selectedFile, capabilities);
     if (validation.error || !validation.format) {
       setFileError(validation.error || "This file is not supported.");
@@ -307,6 +337,7 @@ export function DocumentsDashboard() {
     }
 
     let phase: UploadProgress["phase"] | null = "requesting";
+    let documentId: string | null = null;
     setUploadError("");
     setUploadNotice("");
     setUploadProgress({ name: selectedFile.name, phase, percent: null });
@@ -345,6 +376,7 @@ export function DocumentsDashboard() {
       if (initResponse.status !== 201) throw new Error("response");
       const grant = parseUploadGrant(await initResponse.json());
       if (!grant) throw new Error("response");
+      documentId = grant.id;
 
       phase = "transferring";
       setUploadProgress({ name: selectedFile.name, phase, percent: null });
@@ -374,11 +406,11 @@ export function DocumentsDashboard() {
       if (completeResponse.status !== 200 && completeResponse.status !== 202) throw new Error("response");
       const completeResult: unknown = await completeResponse.json();
       const completeData = isRecord(completeResult) && isRecord(completeResult.data) ? completeResult.data : null;
-      if (!completeData || typeof completeData.id !== "string" || typeof completeData.status !== "string") throw new Error("response");
+      if (!completeData || typeof completeData.id !== "string" || !completeData.id || typeof completeData.status !== "string" || !allowedStatuses.includes(completeData.status)) throw new Error("response");
       if (completeData.duplicate === true && capabilities.duplicateBehavior === "reuse") {
         setUploadNotice(`The service reused existing document ${completeData.id}; the duplicate was not added as a new document.`);
         setSelectedFile(null);
-          setListRefreshKey((key) => key + 1);
+        setListRefreshKey((key) => key + 1);
         return;
       }
       if (completeData.id !== grant.id) throw new Error("response");
@@ -389,7 +421,11 @@ export function DocumentsDashboard() {
       setListRefreshKey((key) => key + 1);
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : "request";
-      setUploadError(uploadErrorMessage(reason, phase));
+      setUploadError(`${uploadErrorMessage(reason, phase)}${phase === "finalizing" && documentId ? ` Document ID: ${documentId}.` : ""}`);
+      if (phase === "finalizing") {
+        setFinalizationUnconfirmed(true);
+        setListRefreshKey((key) => key + 1);
+      }
     } finally {
       setUploadProgress(null);
     }
@@ -443,40 +479,43 @@ export function DocumentsDashboard() {
     }
   }
 
-  const accept = capabilities ? fileAccept(capabilities) : undefined;
+  const currentCapabilities = capabilityStatus === "ready" ? capabilities : null;
+  const selectedFileError = selectedFile && currentCapabilities ? validateDocumentFile(selectedFile, currentCapabilities).error : "";
+  const displayedFileError = fileError || selectedFileError;
+  const accept = currentCapabilities ? fileAccept(currentCapabilities) : undefined;
   const phaseLabel = uploadProgress?.phase === "requesting" ? "Requesting private upload permission" : uploadProgress?.phase === "transferring" ? "Transferring file to private storage" : "Finalizing upload with the document service";
 
   return (
     <div className="page-container py-8 sm:py-10 lg:py-12">
-      <PageHeader eyebrow="Knowledge" title="Documents" description="Upload private files, follow service-reported processing, and work with page-aware previews and document chat when those capabilities are available." actions={<Button type="button" variant="outline" onClick={() => { setRefreshKey((key) => key + 1); setListRefreshKey((key) => key + 1); }} disabled={listStatus === "loading"}><RefreshCw aria-hidden="true" />Refresh</Button>} />
+      <PageHeader eyebrow="Knowledge" title="Documents" description="Upload private files and follow processing reported by the document service." actions={<Button type="button" variant="outline" onClick={() => { setCapabilityStatus("loading"); setRefreshKey((key) => key + 1); setListRefreshKey((key) => key + 1); }} disabled={listStatus === "loading" || capabilityStatus === "loading"}><RefreshCw aria-hidden="true" />Refresh</Button>} />
 
       <section id="document-upload" aria-labelledby="document-upload-title" className="mt-7 grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,0.7fr)]">
         <div className="rounded-lg border border-border bg-card p-4 sm:p-6">
           <h2 id="document-upload-title" className="font-editorial text-2xl tracking-tight">Upload a document</h2>
-          <p className="mt-1 max-w-reading text-sm leading-relaxed text-muted-foreground">Files use a short-lived, backend-issued object grant. The backend must keep originals in private storage; public object URLs are never requested or exposed here.</p>
+          <p className="mt-1 max-w-reading text-sm leading-relaxed text-muted-foreground">When connected, upload uses a service-issued, short-lived transfer grant. A completed transfer does not mean the document is ready to read.</p>
 
           {capabilityStatus === "loading" && <p role="status" className="mt-4 text-sm text-muted-foreground">Checking document service capabilities...</p>}
           {capabilityStatus === "error" && <div role="alert" className="mt-4 rounded-md border border-border bg-muted/30 p-3 text-sm"><p>{capabilityError}</p><p className="mt-1 text-xs text-muted-foreground">Required API: GET /api/v1/documents/capabilities. No supported formats or size limits are assumed.</p></div>}
 
-          {capabilities && <div className="mt-4 rounded-md border border-border bg-muted/30 p-3 text-sm"><p className="font-medium">Backend-supported formats</p><p className="mt-1 text-muted-foreground">{capabilities.formats.map((format) => format.label).join(", ")}</p><p className="mt-1 text-xs text-muted-foreground">Maximum file size: {formatDocumentSize(capabilities.maxFileSizeBytes)} · Duplicate handling: {capabilities.duplicateBehavior === "reuse" ? "reuse existing document when matched" : "reject duplicate content"}</p></div>}
+          {currentCapabilities && <div className="mt-4 border-l-2 border-primary pl-3 text-sm"><p className="font-medium">Service-supported formats</p><p className="mt-1 text-muted-foreground">{currentCapabilities.formats.map((format) => format.label).join(", ")}</p><p className="mt-1 text-xs text-muted-foreground">Maximum file size: {formatDocumentSize(currentCapabilities.maxFileSizeBytes)} · Duplicate handling: {currentCapabilities.duplicateBehavior === "reuse" ? "reuse existing document when matched" : "reject duplicate content"}</p></div>}
 
           <form onSubmit={uploadSelectedFile} className="mt-5 space-y-4">
             <div role="group" aria-label="Document drop area" onDragEnter={(event) => { event.preventDefault(); setDragActive(true); }} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDragActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragActive(false); }} onDrop={handleDrop} className={`rounded-lg border border-dashed p-4 transition-colors sm:p-5 ${dragActive ? "border-primary bg-primary/5 ring-2 ring-primary/20" : "border-border bg-muted/20"}`}>
-              <div className="flex items-start gap-3"><div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-background text-primary"><Upload aria-hidden="true" className="size-4" /></div><div className="min-w-0 flex-1"><label htmlFor="document-file" className="text-sm font-medium">Choose one file or drag and drop here</label><p className="mt-1 text-xs leading-relaxed text-muted-foreground">Keyboard users can choose a file below. Only formats and file sizes reported by the document service are accepted.</p><Input ref={fileInputRef} id="document-file" type="file" accept={accept} disabled={!capabilities || uploadProgress !== null} className="mt-3 max-w-full file:mr-3 file:rounded file:bg-secondary file:px-2 file:py-1" onChange={(event) => { acceptFile(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></div></div>
+              <div className="flex items-start gap-3"><div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-background text-primary"><Upload aria-hidden="true" className="size-4" /></div><div className="min-w-0 flex-1"><label htmlFor="document-file" className="text-sm font-medium">Choose one file or drag and drop here</label><p id="document-file-help" className="mt-1 text-xs leading-relaxed text-muted-foreground">Choose a file below or drop it here. Browser checks are preliminary; the service must verify the file.</p><Input ref={fileInputRef} id="document-file" type="file" accept={accept} aria-describedby={`document-file-help${displayedFileError ? " document-file-error" : ""}${uploadError ? " document-upload-error" : ""}`} aria-invalid={displayedFileError ? true : undefined} disabled={!currentCapabilities || uploadProgress !== null} className="mt-3 max-w-full file:mr-3 file:rounded file:bg-secondary file:px-2 file:py-1" onChange={(event) => { acceptFile(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} /></div></div>
             </div>
 
             {selectedFile && <div className="rounded-md border border-border px-3 py-2 text-sm"><p className="break-all font-medium">{selectedFile.name}</p><p className="mt-1 text-xs text-muted-foreground">{formatDocumentSize(selectedFile.size)} · {selectedFile.type || "Browser did not report a MIME type"}</p></div>}
-            {fileError && <p role="alert" className="text-sm text-destructive">{fileError}</p>}
-            {uploadError && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{uploadError}</p>}
+            {displayedFileError && <p id="document-file-error" role="alert" className="text-sm text-destructive">{displayedFileError}</p>}
+            {uploadError && <p id="document-upload-error" role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{uploadError}</p>}
             {uploadNotice && <p role="status" className="rounded-md border border-border bg-muted/30 p-3 text-sm">{uploadNotice}</p>}
 
             {uploadProgress && <div className="rounded-md border border-border p-3"><p role="status" className="flex items-center gap-2 text-sm"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{phaseLabel}: {uploadProgress.name}</p>{uploadProgress.phase === "transferring" && uploadProgress.percent !== null && <div className="mt-3"><div className="mb-1 flex justify-between text-xs text-muted-foreground"><span>Bytes transferred</span><span>{uploadProgress.percent}%</span></div><div role="progressbar" aria-label="File upload progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={uploadProgress.percent} className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary" style={{ width: `${uploadProgress.percent}%` }} /></div></div>}</div>}
 
-            <div className="flex justify-end border-t border-border pt-4"><Button type="submit" disabled={!selectedFile || !capabilities || uploadProgress !== null}>{uploadProgress && <LoaderCircle aria-hidden="true" className="animate-spin" />}{uploadProgress ? "Uploading..." : "Upload document"}</Button></div>
+            <div className="flex justify-end border-t border-border pt-4"><Button type="submit" disabled={!selectedFile || !currentCapabilities || !!selectedFileError || finalizationUnconfirmed || uploadProgress !== null}>{uploadProgress && <LoaderCircle aria-hidden="true" className="animate-spin" />}{uploadProgress ? "Uploading..." : "Upload document"}</Button></div>
           </form>
         </div>
 
-        <aside className="rounded-lg border border-border bg-muted/20 p-4 sm:p-5" aria-labelledby="private-processing-title"><h2 id="private-processing-title" className="font-editorial text-xl">Private processing</h2><ul className="mt-3 space-y-2 text-sm leading-relaxed text-muted-foreground"><li>The browser receives no storage-service credential; it uses only a short-lived, exact-object grant.</li><li>The backend must verify actual size, MIME, file signature, ownership, and processing limits before finalizing.</li><li>A completed transfer is not a successful parse. Status changes only after the document service confirms them.</li></ul></aside>
+        <aside className="border-t border-border pt-4 xl:border-l xl:border-t-0 xl:pl-5 xl:pt-1" aria-labelledby="private-processing-title"><h2 id="private-processing-title" className="font-editorial text-xl">Private processing</h2><ul className="mt-3 space-y-2 text-sm leading-relaxed text-muted-foreground"><li>Upload requires a short-lived, exact-object storage grant from the service.</li><li>The backend must verify actual size, MIME, file signature, ownership, and processing limits before finalizing.</li><li>A completed transfer is not a successful parse. Processing status comes from the document service.</li></ul></aside>
       </section>
 
       <section aria-labelledby="document-list-title" className="mt-10 border-t border-border pt-8">
@@ -491,20 +530,20 @@ export function DocumentsDashboard() {
 
         {actionError && <p role="alert" className="mb-3 text-sm text-destructive">{actionError}</p>}
         {actionNotice && <p role="status" className="mb-3 rounded-md border border-border bg-muted/30 p-3 text-sm">{actionNotice}</p>}
-        {listStatus === "ready" && hasProcessingDocuments && <p role="status" className="mb-3 text-xs text-muted-foreground">Active document states refresh from the service every five seconds. No processing progress is estimated.</p>}
+        {listStatus === "ready" && hasProcessingDocuments && !moreError && <p role="status" className="mb-3 text-xs text-muted-foreground">One loaded page is checked every five seconds while documents are active. Shown states are the last reported; moved or missing documents may require a full refresh. No processing progress is estimated.</p>}
         {listStatus === "loading" && <p role="status" className="rounded-md border border-border px-4 py-7 text-center text-sm text-muted-foreground">Loading private documents...</p>}
         {listStatus === "error" && <div role="alert" className="rounded-md border border-border px-4 py-6 text-center"><p className="text-sm">{listError}</p><p className="mt-2 text-xs text-muted-foreground">Required API: GET /api/v1/documents</p><Button type="button" variant="outline" className="mt-3" onClick={() => setListRefreshKey((key) => key + 1)}>Retry document list</Button></div>}
-        {listStatus === "ready" && documents.length === 0 && <p className="rounded-md border border-border px-4 py-8 text-center text-sm text-muted-foreground">No documents match these filters.</p>}
+        {listStatus === "ready" && documents.length === 0 && <div className="rounded-lg border border-dashed border-border bg-card px-4 py-10 text-center"><FileText aria-hidden="true" className="mx-auto size-6 text-muted-foreground" /><p className="mt-3 font-editorial text-xl">No documents found</p><p className="mt-2 text-sm text-muted-foreground">{urlFilters.query || urlFilters.status !== "all" || urlFilters.mimeType !== "all" ? "Try changing the search or filters." : currentCapabilities ? "Choose a file above to start an upload." : "Upload is unavailable until the document service provides its capabilities."}</p></div>}
 
          {listStatus === "ready" && documents.length > 0 && <ul className="divide-y divide-border rounded-lg border border-border bg-card px-4 sm:px-5">{documents.map((item) => <li key={item.id} className="min-w-0 py-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
              <div className="flex min-w-0 gap-3"><div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"><FileText aria-hidden="true" className="size-4" /></div><div className="min-w-0"><h3 className="break-words text-sm font-medium leading-relaxed [overflow-wrap:anywhere]">{item.name}</h3><FileMetadata document={item} />{item.progress?.stage && <p className="mt-2 break-words text-xs text-muted-foreground">Processing stage reported by service: {item.progress.stage.replaceAll("_", " ")}</p>}{item.progress?.percent !== null && item.progress?.percent !== undefined && <div className="mt-2 max-w-sm"><div className="mb-1 text-xs text-muted-foreground">Service-reported processing progress: {item.progress.percent}%</div><div role="progressbar" aria-label={`Processing progress for ${item.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={item.progress.percent} className="h-1.5 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary" style={{ width: `${item.progress.percent}%` }} /></div></div>}{item.status === "failed" && <p role="alert" className="mt-2 text-sm text-destructive">{item.failureMessage ?? "The document service reported a processing failure without an explanation."}</p>}</div></div>
-             <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 lg:justify-end"><Badge variant={documentStatusVariant(item.status)} className="max-w-full whitespace-normal break-words">{documentStatusLabel(item.status)}</Badge><Button asChild variant="ghost" size="sm"><Link href={`/app/documents/${encodeURIComponent(item.id)}`}>Open</Link></Button>{item.actions.retry && <Button type="button" variant="outline" size="sm" className="whitespace-normal" disabled={mutatingDocumentId !== null} onClick={() => void retryProcessing(item)}>{mutatingDocumentId === item.id && <LoaderCircle aria-hidden="true" className="animate-spin" />}{mutatingDocumentId === item.id ? "Retrying..." : "Retry processing"}</Button>}{item.actions.remove && <ConfirmationDialog trigger={<Button type="button" variant="outline" size="sm" disabled={mutatingDocumentId !== null}>{mutatingDocumentId === item.id ? "Removing..." : "Remove"}</Button>} title="Remove this document?" description="The service will revoke access and remove the private original and derived processing data according to its retention workflow." confirmLabel="Remove document" onConfirm={() => void removeDocument(item)} />}</div>
+             <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 lg:justify-end"><Badge variant={documentStatusVariant(item.status)} className="max-w-full whitespace-normal break-words">{documentStatusLabel(item.status)}</Badge><Button asChild variant="ghost" size="sm"><Link href={`/app/documents/${encodeURIComponent(item.id)}`}>Open</Link></Button>{item.actions.retry && <Button type="button" variant="outline" size="sm" className="whitespace-normal" disabled={mutatingDocumentId !== null} onClick={() => void retryProcessing(item)}>{mutatingDocumentId === item.id && <LoaderCircle aria-hidden="true" className="animate-spin" />}{mutatingDocumentId === item.id ? "Retrying..." : "Retry processing"}</Button>}{item.actions.remove && <ConfirmationDialog trigger={<Button type="button" variant="outline" size="sm" disabled={mutatingDocumentId !== null}>{mutatingDocumentId === item.id ? "Removing..." : "Remove"}</Button>} title="Remove this document?" description="A removal request will be sent to the document service. Deletion and retention are managed by that service." confirmLabel="Remove document" onConfirm={() => void removeDocument(item)} />}</div>
           </div>
         </li>)}</ul>}
 
         {moreError && <p role="alert" className="mt-3 text-sm text-destructive">{moreError}</p>}
-        {listStatus === "ready" && nextCursor && urlPage.page < MAX_URL_PAGE && <div className="mt-4 text-center"><Button type="button" variant="outline" disabled={loadingMore} onClick={loadMore}>{loadingMore && <LoaderCircle aria-hidden="true" className="animate-spin" />}{loadingMore ? "Loading more..." : moreError ? "Retry loading documents" : "Load more documents"}</Button></div>}
+        {listStatus === "ready" && (moreError || (nextCursor && urlPage.page < MAX_URL_PAGE)) && <div className="mt-4 text-center"><Button type="button" variant="outline" disabled={loadingMore} onClick={loadMore}>{loadingMore && <LoaderCircle aria-hidden="true" className="animate-spin" />}{loadingMore ? "Loading..." : moreError ? "Retry loading documents" : "Load more documents"}</Button></div>}
       </section>
     </div>
   );

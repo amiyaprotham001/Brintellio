@@ -63,7 +63,7 @@ export function parseConversationSummaries(value: unknown): DocumentConversation
 }
 
 export function parseDocumentChatCitations(value: unknown, documentId: string, pageCount: number | null = null) {
-  if (!Array.isArray(value)) return { citations: [] as DocumentChatCitation[], omitted: 0 };
+  if (!Array.isArray(value)) return { citations: [] as DocumentChatCitation[], omitted: value == null ? 0 : 1 };
   const citations: DocumentChatCitation[] = [];
   let omitted = 0;
   for (const item of value) {
@@ -72,7 +72,7 @@ export function parseDocumentChatCitations(value: unknown, documentId: string, p
       continue;
     }
     const pageNumber = typeof item.pageNumber === "number" ? item.pageNumber : item.page;
-    if (typeof pageNumber !== "number" || !Number.isSafeInteger(pageNumber) || pageNumber < 1 || (pageCount !== null && pageNumber > pageCount)) {
+    if (typeof pageNumber !== "number" || !Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > 10_000 || (pageCount !== null && pageNumber > pageCount)) {
       omitted += 1;
       continue;
     }
@@ -102,7 +102,7 @@ export function parseDocumentConversation(value: unknown, documentId: string, co
 
 export function parseDocumentChatAnswer(value: unknown, documentId: string, pageCount: number | null = null) {
   const data = responseData(value, documentId);
-  if (!data || typeof data.conversationId !== "string") return null;
+  if (!data || typeof data.conversationId !== "string" || !data.conversationId) return null;
   const message = parseDocumentChatMessage(data.assistantMessage, documentId, pageCount);
   if (!message || message.role !== "assistant") return null;
   return { conversationId: data.conversationId, message };
@@ -110,7 +110,7 @@ export function parseDocumentChatAnswer(value: unknown, documentId: string, page
 
 export function parseDocumentChatTask(value: unknown, documentId: string, taskId: string, pageCount: number | null = null) {
   const data = responseData(value, documentId);
-  if (!data || data.taskId !== taskId || typeof data.conversationId !== "string") return null;
+  if (!data || !taskId || data.taskId !== taskId || typeof data.conversationId !== "string" || !data.conversationId) return null;
   if (data.status !== "queued" && data.status !== "running" && data.status !== "completed" && data.status !== "failed" && data.status !== "cancelled") return null;
   const message = data.status === "completed" ? parseDocumentChatMessage(data.assistantMessage, documentId, pageCount) : null;
   if (data.status === "completed" && (!message || message.role !== "assistant")) return null;

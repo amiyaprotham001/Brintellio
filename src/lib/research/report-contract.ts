@@ -47,11 +47,11 @@ function textList(value: unknown) {
 }
 
 function sourceIdList(value: unknown, sourceIds: Set<string>, onUnlinked: () => void) {
-  if (!Array.isArray(value)) return [];
+  if (!Array.isArray(value)) { if (value != null) onUnlinked(); return []; }
   const ids = new Set<string>();
   for (const item of value) {
-    if (typeof item !== "string" || !item.trim()) continue;
-    const id = item.trim();
+    if (typeof item !== "string" || !item.trim()) { onUnlinked(); continue; }
+    const id = item;
     if (sourceIds.has(id)) ids.add(id);
     else onUnlinked();
   }
@@ -61,13 +61,18 @@ function sourceIdList(value: unknown, sourceIds: Set<string>, onUnlinked: () => 
 export function parseResearchSources(value: unknown): ResearchSource[] {
   if (!Array.isArray(value)) return [];
   const sources: ResearchSource[] = [];
-  const ids = new Set<string>();
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.id !== "string" || !item.id.trim()) continue;
+    if (seen.has(item.id)) duplicates.add(item.id);
+    seen.add(item.id);
+  }
   for (const item of value) {
     if (!isRecord(item) || typeof item.id !== "string" || !item.id.trim() || typeof item.title !== "string" || !item.title.trim()) continue;
-    const id = item.id.trim();
-    const url = safeHttpUrl(item.url);
-    if (!url || ids.has(id)) continue;
-    ids.add(id);
+    const id = item.id;
+    const url = typeof item.url === "string" && /^https:\/\//i.test(item.url) && !/[\s\\\u0000-\u001f\u007f]/.test(item.url) && safeHttpUrl(item.url) ? item.url : null;
+    if (!url || duplicates.has(id)) continue;
     sources.push({
       id,
       title: item.title.trim(),
@@ -83,7 +88,22 @@ export function parseResearchSources(value: unknown): ResearchSource[] {
 function parseReportExport(value: unknown): ReportExport | null {
   if (!isRecord(value) || (value.format !== "pdf" && value.format !== "markdown" && value.format !== "docx")) return null;
   let url = safeHttpUrl(value.url);
-  if (!url && typeof value.url === "string" && value.url.startsWith("/api/v1/research/") && !value.url.startsWith("//") && !value.url.includes("\\")) url = value.url;
+  if (!url && typeof value.url === "string" && value.url.startsWith("/api/v1/research/") && !value.url.includes("\\") && !/[\u0000-\u001f\u007f]/.test(value.url)) {
+    try {
+      const parsed = new URL(value.url, "https://research.invalid");
+      const safeSegments = parsed.pathname.split("/").every((segment) => {
+        let current = segment;
+        for (let index = 0; index < 4; index += 1) {
+          const decoded = decodeURIComponent(current);
+          if (decoded === "." || decoded === ".." || /[\\/\u0000-\u001f\u007f]/.test(decoded)) return false;
+          if (decoded === current) return true;
+          current = decoded;
+        }
+        return false;
+      });
+      if (parsed.origin === "https://research.invalid" && parsed.pathname.startsWith("/api/v1/research/") && safeSegments) url = value.url;
+    } catch { /* Invalid percent encoding is not a usable export path. */ }
+  }
   if (!url) return null;
   const format = value.format;
   return { format, label: optionalText(value.label) ?? format.toUpperCase(), url };

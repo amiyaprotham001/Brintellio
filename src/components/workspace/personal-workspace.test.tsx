@@ -71,4 +71,11 @@ describe("Personal workspace", () => {
     expect(await screen.findByText("No projects in your personal workspace")).toBeDefined();
     expect(screen.queryByRole("button", { name: "Create project" })).toBeNull();
   });
+
+  it("distinguishes authorization failure from an empty workspace", async () => {
+    installFetch(async () => httpResponse({}, 403));
+    render(<PersonalWorkspace />);
+    expect((await screen.findByRole("alert")).textContent).toContain("not authorized");
+    expect(screen.queryByText("No projects in your personal workspace")).toBeNull();
+  });
 });

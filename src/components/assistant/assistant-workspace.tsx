@@ -53,7 +53,7 @@ function requestId() {
 function citationHref(citation: AssistantCitation) {
   const id = encodeURIComponent(citation.resourceId);
   if (citation.resourceType === "article") return `/app/articles/${id}`;
-  if (citation.resourceType === "document") return `/app/documents/${id}`;
+  if (citation.resourceType === "document") return `/app/documents/${id}${citation.pageNumber && citation.pageNumber <= 10_000 ? `?page=${citation.pageNumber}` : ""}`;
   if (citation.resourceType === "topic") return `/app/topics/${id}`;
   return `/app/research?taskId=${id}`;
 }

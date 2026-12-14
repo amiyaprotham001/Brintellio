@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { GET as getPersonalWorkspace } from "./personal/route";
 import { POST as createProject } from "./[workspaceId]/projects/route";
+import { PATCH as updateProject, DELETE as deleteProject } from "./[workspaceId]/projects/[projectId]/route";
+import { personalWorkspaceResponseSchema, projectCreateRequestSchema, projectMutationResponseSchema } from "@/lib/workspace/contracts";
 
 const mocks = vi.hoisted(() => ({ createSupabaseServerClient: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: mocks.createSupabaseServerClient }));
@@ -44,6 +46,27 @@ function request(path: string, init?: RequestInit) {
 }
 
 describe("personal workspace project API", () => {
+  it("local compatibility contract: implemented route responses satisfy the frontend DTOs", async () => {
+    setupClient((table, operation) => {
+      if (table === "personal_workspaces") return { data: ownedWorkspace, error: null };
+      if (table === "projects" && operation === "select") return { data: [insertedProject], error: null };
+      if (table === "projects" && operation === "insert") return { data: insertedProject, error: null };
+      return { data: null, error: null };
+    });
+    const personalResponse = await getPersonalWorkspace();
+    expect(personalResponse.status).toBe(200);
+    const personal = personalWorkspaceResponseSchema.parse(await personalResponse.json());
+    expect(personal.id).toBe("workspace-1");
+    expect(personal.projects[0].id).toBe("project-1");
+
+    const body = projectCreateRequestSchema.parse({ name: "Ocean study", description: "Track research." });
+    const createResponse = await createProject(request("/api/v1/workspaces/workspace-1/projects", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }), { params: Promise.resolve({ workspaceId: "workspace-1" }) });
+    expect(createResponse.status).toBe(201);
+    expect(projectMutationResponseSchema.parse(await createResponse.json())).toMatchObject({ id: "project-1", name: "Ocean study" });
+  });
+
   it("reads only the authenticated actor's personal workspace and projects", async () => {
     const client = setupClient((table, operation, filters) => {
       if (table === "personal_workspaces" && operation === "select") {
@@ -93,5 +116,24 @@ describe("personal workspace project API", () => {
 
     expect(response.status).toBe(400);
     expect(resolveQuery).not.toHaveBeenCalled();
+  });
+
+  it.each(["PATCH", "DELETE"] as const)("does not %s a project in another actor's workspace", async (method) => {
+    const resolveQuery = vi.fn(() => ({ data: null, error: null }));
+    const client = setupClient(resolveQuery);
+    const path = "/api/v1/workspaces/another-workspace/projects/private-project";
+    const init = method === "PATCH"
+      ? { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Changed name" }) }
+      : { method };
+    const context = { params: Promise.resolve({ workspaceId: "another-workspace", projectId: "private-project" }) };
+    const response = method === "PATCH"
+      ? await updateProject(request(path, init), context)
+      : await deleteProject(request(path, init), context);
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toMatchObject({ error: { code: "WORKSPACE_NOT_FOUND" } });
+    expect(resolveQuery).toHaveBeenCalledWith("personal_workspaces", "select", [["owner_id", "actor-1"], ["id", "another-workspace"]], undefined);
+    expect(client.from).not.toHaveBeenCalledWith("projects");
   });
 });

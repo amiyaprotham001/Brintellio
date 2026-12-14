@@ -2,27 +2,28 @@
 
 import { Bell } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
 export function NotificationCenter() {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" aria-label="Notifications" className="!h-[44px] !w-[44px]">
-          <Bell aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72">
-        <DropdownMenuLabel>Notifications</DropdownMenuLabel>
-        <p role="status" className="px-2 py-3 text-xs leading-relaxed text-muted-foreground">
-          The notification service is not connected. No notifications have been loaded.
-        </p>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Dialog>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DialogTrigger asChild>
+            <Button type="button" variant="ghost" size="icon" aria-label="Notifications" className="!h-[44px] !w-[44px]">
+              <Bell aria-hidden="true" />
+            </Button>
+          </DialogTrigger>
+        </TooltipTrigger>
+        <TooltipContent>Notifications</TooltipContent>
+      </Tooltip>
+      <DialogContent className="max-w-sm">
+        <DialogTitle>Notifications</DialogTitle>
+        <DialogDescription role="status" className="text-sm leading-relaxed">
+          Notifications are unavailable in this interface. No notifications have been loaded.
+        </DialogDescription>
+      </DialogContent>
+    </Dialog>
   );
 }

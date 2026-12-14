@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Eye, EyeOff } from "lucide-react";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -9,7 +9,7 @@ import { z } from "zod";
 import { requestPasswordReset, resendVerification, signIn, signUp, updatePassword, type AuthActionResult } from "@/app/(auth)/actions";
 import { FormSuccess, FormSubmitButton } from "@/components/ui/form-feedback";
 import { Input } from "@/components/ui/input";
-import { emailOnlySchema, passwordUpdateSchema, signInSchema, signUpSchema } from "@/lib/auth/schemas";
+import { emailOnlySchema, getSafeNextPath, passwordUpdateSchema, signInSchema, signUpSchema } from "@/lib/auth/schemas";
 
 type AuthFormKind = "login" | "register" | "verify" | "forgot" | "reset";
 type AuthFormValues = { name: string; email: string; password: string; confirmPassword: string };
@@ -91,7 +91,7 @@ function PasswordField({ id, label, hint, error, registration, disabled = false,
         />
         <button
           type="button"
-          aria-label={visible ? "Hide password" : "Show password"}
+          aria-label={`${visible ? "Hide" : "Show"} ${id === "auth-confirm-password" ? "confirmation password" : "password"}`}
           aria-pressed={visible}
           disabled={disabled}
           onClick={() => setVisible(!visible)}
@@ -116,6 +116,12 @@ const submitLabels: Record<AuthFormKind, { idle: string; loading: string }> = {
 
 export function AuthForm({ kind, nextPath = "/app" }: { kind: AuthFormKind; nextPath?: string }) {
   const [feedback, setFeedback] = useState<AuthActionResult>({});
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const pendingRef = useRef<HTMLParagraphElement>(null);
+  const successRef = useRef<HTMLDivElement>(null);
+  const successLinkRef = useRef<HTMLAnchorElement>(null);
+  const safeNext = getSafeNextPath(nextPath);
+  const nextQuery = safeNext === "/app" ? "" : `?next=${encodeURIComponent(safeNext)}`;
   const form = useForm<AuthFormValues>({
     resolver: zodResolver(authSchema(kind)),
     mode: "onBlur",
@@ -126,20 +132,27 @@ export function AuthForm({ kind, nextPath = "/app" }: { kind: AuthFormKind; next
   const submitting = form.formState.isSubmitting;
   const nameValue = form.watch("name");
 
+  useEffect(() => {
+    if (submitting) pendingRef.current?.focus();
+    else if (feedback.error) errorRef.current?.focus();
+    else if (kind === "reset" && feedback.success) successLinkRef.current?.focus();
+    else if (feedback.success) successRef.current?.focus();
+  }, [feedback.error, feedback.success, kind, submitting]);
+
   async function onSubmit(values: AuthFormValues) {
     setFeedback({});
     let result: AuthActionResult;
     try {
-      if (kind === "login") result = await signIn({ email: values.email, password: values.password }, nextPath);
-      else if (kind === "register") result = await signUp({ name: values.name, email: values.email, password: values.password }, nextPath);
-      else if (kind === "verify") result = await resendVerification({ email: values.email });
-      else if (kind === "forgot") result = await requestPasswordReset({ email: values.email });
+      if (kind === "login") result = await signIn({ email: values.email, password: values.password }, safeNext);
+      else if (kind === "register") result = await signUp({ name: values.name, email: values.email, password: values.password }, safeNext);
+      else if (kind === "verify") result = await resendVerification({ email: values.email }, safeNext);
+      else if (kind === "forgot") result = await requestPasswordReset({ email: values.email }, safeNext);
       else result = await updatePassword({ password: values.password });
     } catch {
       result = { error: "Authentication could not be completed. Please try again." };
     }
     setFeedback(result);
-    if (kind === "reset" && result.success) {
+    if (kind === "login" || kind === "register" || kind === "reset") {
       form.resetField("password");
       form.resetField("confirmPassword");
     }
@@ -149,11 +162,11 @@ export function AuthForm({ kind, nextPath = "/app" }: { kind: AuthFormKind; next
   const complete = kind === "reset" && Boolean(feedback.success);
 
   return (
-    <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
-      {kind === "register" && <Field id="auth-name" label="Your name" hint={`${nameValue.length}/100 characters. Use 2–100 characters.`} autoComplete="name" registration={form.register("name")} error={errorFor("name")} disabled={submitting} onValueChange={clearFeedback} />}
+    <form method="post" noValidate onSubmit={form.handleSubmit(onSubmit)} className="space-y-5">
+      {kind === "register" && <Field id="auth-name" label="Your name" hint={`Used to greet you in your workspace. ${nameValue.length}/100 characters. Use 2–100 characters.`} autoComplete="name" registration={form.register("name")} error={errorFor("name")} disabled={submitting} onValueChange={clearFeedback} />}
       {kind !== "reset" && <Field id="auth-email" label="Email address" type="email" autoComplete="email" registration={form.register("email")} error={errorFor("email")} disabled={submitting} onValueChange={clearFeedback} />}
 
-      {(kind === "login" || kind === "register" || kind === "reset") && (
+      {(kind === "login" || kind === "register" || kind === "reset") && !complete && (
         <PasswordField
           id="auth-password"
           label={kind === "reset" ? "New password" : "Password"}
@@ -166,7 +179,7 @@ export function AuthForm({ kind, nextPath = "/app" }: { kind: AuthFormKind; next
         />
       )}
 
-      {(kind === "register" || kind === "reset") && (
+      {(kind === "register" || kind === "reset") && !complete && (
         <PasswordField
           id="auth-confirm-password"
           label="Confirm password"
@@ -178,26 +191,27 @@ export function AuthForm({ kind, nextPath = "/app" }: { kind: AuthFormKind; next
         />
       )}
 
-      {kind === "login" && <div className="-mt-2 flex justify-end"><Link href="/forgot-password" className="rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline">Forgot password?</Link></div>}
-      {feedback.error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-sm leading-5 text-destructive">{feedback.error}</p>}
-      {feedback.success && <FormSuccess className="rounded-md border border-success/25 bg-success/5 px-3 py-2.5 leading-5">{feedback.success}</FormSuccess>}
-      {feedback.success && kind === "register" && <Link href="/verify-email" className="inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline">Go to email verification</Link>}
-      {feedback.success && kind === "reset" && <Link href="/app" className="inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline">Continue to workspace</Link>}
+      {kind === "login" && <div className="-mt-2 flex flex-wrap justify-between gap-x-4 gap-y-2"><Link href={`/verify-email${nextQuery}`} className="rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline">Verification help</Link><Link href={`/forgot-password${nextQuery}`} className="rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline">Forgot password?</Link></div>}
+      {feedback.error && <p ref={errorRef} tabIndex={-1} role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-sm leading-5 text-destructive">{feedback.error}</p>}
+      {submitting && <p ref={pendingRef} tabIndex={-1} role="status" className="text-sm text-muted-foreground">Please wait while your request is processed.</p>}
+      {feedback.success && <div ref={successRef} tabIndex={-1}><FormSuccess className="rounded-md border border-success/25 bg-success/5 px-3 py-2.5 leading-5">{feedback.success}</FormSuccess></div>}
+      {feedback.success && kind === "register" && <Link href={`/verify-email${nextQuery}`} className="inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline">Go to email verification</Link>}
+      {feedback.success && kind === "reset" && <Link ref={successLinkRef} href={safeNext} className="inline-flex text-sm font-medium text-primary underline-offset-4 hover:underline">Continue to workspace</Link>}
 
-      <FormSubmitButton className="w-full" isLoading={form.formState.isSubmitting} loadingText={loading} disabled={complete}>
+      {!complete && <FormSubmitButton className="w-full" isLoading={form.formState.isSubmitting} loadingText={loading}>
         {idle}
-      </FormSubmitButton>
+      </FormSubmitButton>}
 
       {(kind === "login" || kind === "register") && (
         <p className="pt-1 text-center text-sm text-muted-foreground">
           {kind === "login" ? "New to Brintellio? " : "Already have an account? "}
-          <Link href={kind === "login" ? `/register${nextPath === "/app" ? "" : `?next=${encodeURIComponent(nextPath)}`}` : `/login${nextPath === "/app" ? "" : `?next=${encodeURIComponent(nextPath)}`}`} className="font-medium text-primary underline-offset-4 hover:underline">
-            {kind === "login" ? "Create an account" : "Sign in"}
+          <Link href={`${kind === "login" ? "/register" : "/login"}${nextQuery}`} className="font-medium text-primary underline-offset-4 hover:underline">
+            {kind === "login" ? "Registration status" : "Sign in"}
           </Link>
         </p>
       )}
-      {(kind === "verify" || kind === "forgot" || kind === "reset") && (
-        <p className="pt-1 text-center text-sm"><Link href="/login" className="font-medium text-primary underline-offset-4 hover:underline">Return to sign in</Link></p>
+      {(kind === "verify" || kind === "forgot" || kind === "reset") && !complete && (
+        <p className="pt-1 text-center text-sm"><Link href={`/login${nextQuery}`} className="font-medium text-primary underline-offset-4 hover:underline">Return to sign in</Link></p>
       )}
     </form>
   );

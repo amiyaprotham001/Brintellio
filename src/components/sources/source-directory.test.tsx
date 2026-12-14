@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SourceDirectory } from "./source-directory";
@@ -47,6 +47,27 @@ const source = {
 };
 
 describe("source directory", () => {
+  it("does not retain unrelated sources when a different filter page fails", async () => {
+    window.history.replaceState(null, "", "/app/sources?q=old&page=2");
+    installFetch(async (input) => {
+      const url = new URL(String(input), "https://brintellio.example.test");
+      if (url.searchParams.get("q") === "new") return httpResponse({}, 503);
+      return httpResponse(directoryResponse([{ ...source, id: url.searchParams.has("cursor") ? "old-2" : "old-1", name: url.searchParams.has("cursor") ? "Old second source" : "Old first source" }], url.searchParams.has("cursor") ? null : "next"));
+    });
+    render(<SourceDirectory />);
+    expect(await screen.findByRole("heading", { name: "Old second source" })).toBeDefined();
+    await act(async () => { window.history.pushState(null, "", "/app/sources?q=new&page=2"); window.dispatchEvent(new PopStateEvent("popstate")); });
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.queryByRole("heading", { name: "Old first source" })).toBeNull();
+  });
+
+  it("does not display numeric source trust scores without a verified methodology and API", async () => {
+    installFetch(async () => httpResponse(directoryResponse([{ ...source, reliability: { label: "Trust score", value: "98/100", methodology: "Catalog supplied", assessedAt: null } }])));
+    render(<SourceDirectory />);
+    expect(await screen.findByText(/Numeric reliability scores are not shown/)).toBeDefined();
+    expect(screen.queryByText(/98\/100/)).toBeNull();
+  });
+
   it("shows provided identifying and reliability metadata without manufacturing absent fields", async () => {
     installFetch(async () => httpResponse(directoryResponse([source])));
     render(<SourceDirectory />);
@@ -61,7 +82,7 @@ describe("source directory", () => {
     expect(within(card as HTMLElement).getByText((_, element) => element?.tagName === "DD" && element.textContent === "not provided")).toBeDefined();
     expect(within(card as HTMLElement).getByText("Dec 11, 2026, 12:00 AM UTC")).toBeDefined();
     expect(within(card as HTMLElement).getByText("Freshness: Recently found")).toBeDefined();
-    expect(within(card as HTMLElement).getAllByRole("link", { name: "Visit source website" }).some((link) => link.getAttribute("href") === "https://publisher.example.test/")).toBe(true);
+    expect(within(card as HTMLElement).getByRole("link", { name: "Visit source website (publisher.example.test)" }).getAttribute("href")).toBe("https://publisher.example.test/");
     expect(within(card as HTMLElement).getByRole("link", { name: "Read original" }).getAttribute("href")).toBe("https://publisher.example.test/article-1");
     expect(within(card as HTMLElement).getAllByRole("link", { name: "Catalog publisher" })[0].getAttribute("href")).toBe("/app/sources?q=Catalog%20publisher#source-source-1");
     expect(within(card as HTMLElement).getByRole("link", { name: "Topic: Topic reference" }).getAttribute("href")).toBe("/app/topics/topic-1");
@@ -113,8 +134,33 @@ describe("source directory", () => {
     const fetchMock = installFetch(async () => httpResponse({ error: {} }, 404));
     render(<SourceDirectory />);
 
-    expect((await screen.findByRole("alert")).textContent).toContain("source directory is not connected yet");
+    expect((await screen.findByRole("alert")).textContent).toContain("source directory is unavailable");
     expect(screen.queryByRole("article")).toBeNull();
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("decodes source fragments safely and labels the actual website host", async () => {
+    const scrollIntoView = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async () => httpResponse(directoryResponse([{ ...source, id: "id /% café", domain: "catalog.example.test", homepageUrl: "https://actual.example.test/" }]))));
+    window.history.replaceState(null, "", "/app/sources#source-id%20%2F%25%20caf%C3%A9");
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      render(<SourceDirectory />);
+      await screen.findByRole("heading", { name: "Catalog publisher" });
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" }));
+      expect(screen.getByRole("link", { name: "Visit source website (actual.example.test)" }).getAttribute("href")).toBe("https://actual.example.test/");
+      expect(screen.getByText("catalog.example.test")).toBeDefined();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("ignores malformed fragments and shows genuine empty results", async () => {
+    window.history.replaceState(null, "", "/app/sources#source-%E0%A4%A");
+    installFetch(async () => httpResponse(directoryResponse([])));
+    render(<SourceDirectory />);
+    expect(await screen.findByText("No sources match this search.")).toBeDefined();
+    expect(screen.queryByRole("article")).toBeNull();
   });
 });

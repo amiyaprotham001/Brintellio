@@ -8,7 +8,9 @@ export type LibrarySavedItem = {
   resourceId: string;
   title: string;
   description: string | null;
-  savedAt: string;
+  sourceName: string | null;
+  tags: string[];
+  savedAt: string | null;
   collectionId: string | null;
   collectionName: string | null;
   actions: { move: boolean; remove: boolean };
@@ -35,25 +37,32 @@ export type LibraryCollectionData = {
   nextCursor: string | null;
 };
 
+export function isLibraryRouteId(value: unknown): value is string {
+  if (typeof value !== "string" || !value.trim() || value === "." || value === ".." || /[\u0000-\u001f\u007f]/.test(value)) return false;
+  try { encodeURIComponent(value); return true; } catch { return false; }
+}
+
 function parseSavedItem(value: unknown): LibrarySavedItem | null {
-  if (!isRecord(value) || typeof value.id !== "string" || !value.id || typeof value.resourceId !== "string" || !value.resourceId || !libraryResourceTypes.includes(value.resourceType as LibraryResourceType) || typeof value.title !== "string" || !value.title.trim()) return null;
+  if (!isRecord(value) || !isLibraryRouteId(value.id) || !isLibraryRouteId(value.resourceId) || (value.collectionId != null && !isLibraryRouteId(value.collectionId)) || !libraryResourceTypes.includes(value.resourceType as LibraryResourceType) || typeof value.title !== "string" || !value.title.trim()) return null;
   const savedAt = validDate(value.savedAt);
-  if (!savedAt) return null;
+  if (value.savedAt != null && !savedAt) return null;
   return {
     id: value.id,
     resourceType: value.resourceType as LibraryResourceType,
     resourceId: value.resourceId,
     title: value.title.trim(),
     description: optionalText(value.description),
+    sourceName: optionalText(value.sourceName),
+    tags: Array.isArray(value.tags) ? value.tags.filter((tag): tag is string => typeof tag === "string" && Boolean(tag.trim())).map((tag) => tag.trim()) : [],
     savedAt,
-    collectionId: optionalText(value.collectionId),
+    collectionId: value.collectionId ?? null,
     collectionName: optionalText(value.collectionName),
     actions: isRecord(value.actions) ? { move: value.actions.move === true, remove: value.actions.remove === true } : { move: false, remove: false },
   };
 }
 
 export function parseLibraryCollection(value: unknown): LibraryCollection | null {
-  if (!isRecord(value) || typeof value.id !== "string" || !value.id || typeof value.name !== "string" || !value.name.trim() || typeof value.itemCount !== "number" || !Number.isSafeInteger(value.itemCount) || value.itemCount < 0) return null;
+  if (!isRecord(value) || !isLibraryRouteId(value.id) || typeof value.name !== "string" || !value.name.trim() || typeof value.itemCount !== "number" || !Number.isSafeInteger(value.itemCount) || value.itemCount < 0) return null;
   if (value.updatedAt !== undefined && value.updatedAt !== null && !validDate(value.updatedAt)) return null;
   return {
     id: value.id,

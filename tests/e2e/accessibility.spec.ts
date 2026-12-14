@@ -90,12 +90,12 @@ async function auditWcag22(page: Page, description: string, scopeSelector?: stri
 test("public and authentication routes have no automated WCAG 2.2 AA violations", async ({ page }) => {
   test.setTimeout(180_000);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.addInitScript(() => localStorage.setItem("theme", "light"));
-
+  await page.addInitScript(() => localStorage.setItem("theme", sessionStorage.getItem("qa-theme") ?? "light"));
   for (const theme of ["light", "dark"]) {
-    if (theme === "dark") await page.evaluate(() => localStorage.setItem("theme", "dark"));
+    if (theme === "dark") await page.evaluate(() => sessionStorage.setItem("qa-theme", "dark"));
     for (const route of publicAndAuthRoutes) {
       await page.goto(route, { waitUntil: "domcontentloaded" });
+      await expect(page.locator("html")).toHaveClass(theme === "dark" ? /dark/ : /^(?!.*dark).*$/);
       await expect(page.getByRole("main")).toBeVisible();
       await expect(page.locator("main h1").first()).toBeVisible();
       await page.mouse.move(0, 0);
@@ -114,12 +114,12 @@ test("authenticated product routes have no automated WCAG 2.2 AA violations", as
     httpOnly: true,
     sameSite: "Lax",
   }]);
-  await page.addInitScript(() => localStorage.setItem("theme", "light"));
-
+  await page.addInitScript(() => localStorage.setItem("theme", sessionStorage.getItem("qa-theme") ?? "light"));
   for (const theme of ["light", "dark"]) {
-    if (theme === "dark") await page.evaluate(() => localStorage.setItem("theme", "dark"));
+    if (theme === "dark") await page.evaluate(() => sessionStorage.setItem("qa-theme", "dark"));
     for (const route of productRoutes) {
       await page.goto(route, { waitUntil: "domcontentloaded" });
+      await expect(page.locator("html")).toHaveClass(theme === "dark" ? /dark/ : /^(?!.*dark).*$/);
       await expect(page.getByRole("main")).toBeVisible();
       await expect(page.locator("main h1").first()).toBeVisible();
       await page.mouse.move(0, 0);
@@ -132,7 +132,7 @@ test("keyboard navigation, menus, dialog focus, and form errors are accessible",
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/login", { waitUntil: "domcontentloaded" });
   await page.keyboard.press("Tab");
-  const skipLink = page.getByRole("link", { name: "Skip to sign in form" });
+  const skipLink = page.getByRole("link", { name: "Skip to account form" });
   await expect(skipLink).toBeFocused();
   expect((await skipLink.boundingBox())?.width).toBeGreaterThan(0);
 
@@ -148,6 +148,7 @@ test("keyboard navigation, menus, dialog focus, and form errors are accessible",
     sameSite: "Lax",
   }]);
   await page.goto("/app", { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Checking your workspace services...")).toHaveCount(0);
 
   const searchButton = page.getByRole("banner").getByRole("button", { name: "Search workspace" });
   await searchButton.focus();
@@ -209,10 +210,12 @@ test("product shell and forms remain usable with 200% text resizing", async ({ p
   }
 
   await page.context().clearCookies();
+  await page.setViewportSize({ width: 375, height: 812 });
   await page.goto("/login", { waitUntil: "domcontentloaded" });
   await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
   const email = page.getByRole("textbox", { name: "Email address" });
   await expect(email).toBeVisible();
+  expect(Number.parseFloat(await email.evaluate((element) => getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(32);
   await email.fill("person@example.test");
   await expect(email).toHaveValue("person@example.test");
   await auditWcag22(page, "login form with 200% text resizing");

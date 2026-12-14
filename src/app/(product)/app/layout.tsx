@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 import { AudioPlayer, AudioProvider } from "@/components/audio";
 import { ApplicationShell, type ShellAccountProfile } from "@/components/shell/application-shell";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getSafeNextPath } from "@/lib/auth/schemas";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +30,10 @@ export default async function ProductLayout({ children }: { children: ReactNode 
   } catch {
     authenticated = false;
   }
-  if (!authenticated) redirect("/login?next=%2Fapp");
+  if (!authenticated) {
+    const nextPath = getSafeNextPath((await headers()).get("x-brintellio-return-path"));
+    redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+  }
 
   return (
     <TooltipProvider delayDuration={300} skipDelayDuration={200}>

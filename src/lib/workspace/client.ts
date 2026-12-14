@@ -5,13 +5,19 @@ import {
   projectMutationResponseSchema,
   projectUpdateRequestSchema,
   personalWorkspaceResponseSchema,
+  isSafeWorkspaceId,
   type PersonalWorkspace,
   type ProjectDetail,
   type ProjectSummary,
 } from "@/lib/workspace/contracts";
 
-const projectCollectionUrl = (workspaceId: string) => `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/projects`;
-const projectUrl = (workspaceId: string, projectId: string) => `${projectCollectionUrl(workspaceId)}/${encodeURIComponent(projectId)}`;
+function pathId(id: string) {
+  if (!isSafeWorkspaceId(id)) throw new ApiError("Invalid identifier.", 404, "PROJECT_NOT_FOUND");
+  return encodeURIComponent(id);
+}
+
+const projectCollectionUrl = (workspaceId: string) => `/api/v1/workspaces/${pathId(workspaceId)}/projects`;
+const projectUrl = (workspaceId: string, projectId: string) => `${projectCollectionUrl(workspaceId)}/${pathId(projectId)}`;
 
 export async function getPersonalWorkspace(signal?: AbortSignal): Promise<PersonalWorkspace> {
   return requestJson("/api/v1/workspaces/personal", personalWorkspaceResponseSchema, { signal });

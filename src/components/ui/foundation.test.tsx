@@ -51,6 +51,23 @@ describe("shared interactive controls", () => {
     expect(checkbox.querySelector("svg.hidden")).not.toBeNull();
   });
 
+  it("exposes invalid and pressed states without relying on color alone", () => {
+    render(<>
+      <Checkbox aria-label="Required consent" aria-invalid="true" checked />
+      <Switch aria-label="Required setting" aria-invalid="true" checked />
+      <Button aria-pressed="true">Selected view</Button>
+    </>);
+    const checkbox = screen.getByRole("checkbox", { name: "Required consent" });
+    const toggle = screen.getByRole("switch", { name: "Required setting" });
+    for (const control of [checkbox, toggle]) {
+      expect(control.getAttribute("aria-invalid")).toBe("true");
+      expect(control.getAttribute("aria-checked")).toBe("true");
+      expect(control.className).toContain("aria-[invalid=true]:border-destructive");
+      expect(control.className).toContain("aria-[invalid=true]:focus-visible:ring-destructive");
+    }
+    expect(screen.getByRole("button", { name: "Selected view", pressed: true }).className).toContain("aria-[pressed=true]:ring-inset");
+  });
+
   it("keeps disabled controls out of keyboard navigation and uses disabled tokens", async () => {
     const user = userEvent.setup();
     const onClick = vi.fn();
@@ -197,5 +214,12 @@ describe("shared structural primitives", () => {
     expect(screen.getByText("Ready").className).toContain("text-success");
     expect(screen.getByTestId("skeleton").getAttribute("aria-hidden")).toBe("true");
     expect(screen.getByTestId("skeleton").className).toContain("motion-reduce:animate-none");
+  });
+
+  it("keeps surface variants explicit", () => {
+    render(<><Card data-testid="flat" /><Card variant="inset" data-testid="inset" /><Card variant="raised" data-testid="raised" /></>);
+    expect(screen.getByTestId("flat").className).not.toContain("shadow-soft");
+    expect(screen.getByTestId("inset").className).toContain("bg-surface-inset");
+    expect(screen.getByTestId("raised").className).toContain("shadow-soft");
   });
 });

@@ -10,6 +10,7 @@ export type Annotation = {
   kind: AnnotationKind;
   title: string | null;
   body: string;
+  origin: "user" | "ai" | null;
   highlightedText: string | null;
   resource: AnnotationResource;
   sourceReference: AnnotationSourceReference | null;
@@ -23,8 +24,13 @@ export type AnnotationCapabilities = { createNote: boolean; createHighlight: boo
 export type AnnotationLibrary = { items: Annotation[]; collections: AnnotationCollection[]; capabilities: AnnotationCapabilities; nextCursor: string | null };
 export type AnnotationResourceResult = { resources: AnnotationResource[]; nextCursor: string | null };
 
+function validRouteId(value: unknown): value is string {
+  if (typeof value !== "string" || !value.trim() || value === "." || value === ".." || /[\u0000-\u001f\u007f]/.test(value)) return false;
+  try { encodeURIComponent(value); return true; } catch { return false; }
+}
+
 function parseResource(value: unknown): AnnotationResource | null {
-  if (!isRecord(value) || typeof value.id !== "string" || !value.id || (value.type !== "article" && value.type !== "document") || typeof value.title !== "string" || !value.title.trim()) return null;
+  if (!isRecord(value) || !validRouteId(value.id) || (value.type !== "article" && value.type !== "document") || typeof value.title !== "string" || !value.title.trim()) return null;
   return { id: value.id, type: value.type, title: value.title.trim() };
 }
 
@@ -45,7 +51,7 @@ function parseSourceReference(value: unknown): AnnotationSourceReference | null 
 }
 
 function parseAnnotation(value: unknown): Annotation | null {
-  if (!isRecord(value) || typeof value.id !== "string" || !value.id || (value.kind !== "note" && value.kind !== "highlight") || typeof value.body !== "string" || !isRecord(value.resource)) return null;
+  if (!isRecord(value) || !validRouteId(value.id) || (value.kind !== "note" && value.kind !== "highlight") || typeof value.body !== "string" || !isRecord(value.resource)) return null;
   const resource = parseResource(value.resource);
   const createdAt = validDate(value.createdAt);
   const updatedAt = validDate(value.updatedAt);
@@ -58,6 +64,7 @@ function parseAnnotation(value: unknown): Annotation | null {
     kind: value.kind,
     title: optionalText(value.title),
     body: value.body,
+    origin: value.origin === "user" || value.origin === "ai" ? value.origin : null,
     highlightedText: typeof value.highlightedText === "string" ? value.highlightedText : null,
     resource,
     sourceReference,

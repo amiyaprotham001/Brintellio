@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { formatDiscoverDate } from "@/lib/discover/contracts";
 import type { ResearchReport } from "@/lib/research/report-contract";
@@ -35,7 +36,7 @@ function SourceCitations({
   return (
     <p
       className="type-citation mt-3 flex flex-wrap gap-x-3 gap-y-1"
-      aria-label="Supporting citations"
+      aria-label="Source citations"
     >
       <span className="font-medium text-muted-foreground">Sources:</span>
       {sources.map(({ source, number }) => (
@@ -57,12 +58,15 @@ export function ResearchReportView({
   partial,
   onFollowUp,
 }: ResearchReportViewProps) {
-  const findingsId = reportAnchorId(reportId, "findings");
-  const evidenceId = reportAnchorId(reportId, "evidence");
-  const sourcesId = reportAnchorId(reportId, "sources");
-  const summaryId = reportAnchorId(reportId, "summary");
+  const instanceId = useId();
+  const anchorScope = `${reportId}\u0000${instanceId}`;
+  const findingsId = reportAnchorId(anchorScope, "findings");
+  const evidenceId = reportAnchorId(anchorScope, "evidence");
+  const sourcesId = reportAnchorId(anchorScope, "sources");
+  const summaryId = reportAnchorId(anchorScope, "summary");
   return (
     <section
+      role="group"
       aria-label={partial ? "Partial research report" : "Completed research report"}
       className="mt-5 min-w-0 border-t border-border pt-5"
     >
@@ -84,7 +88,6 @@ export function ResearchReportView({
           )}
           {report.executiveSummary && (
             <section
-              aria-labelledby={summaryId}
               className="border-l-2 border-primary pl-4 sm:pl-5"
             >
               <h3
@@ -104,7 +107,8 @@ export function ResearchReportView({
           report.sections.length > 0 ||
           report.evidence.length > 0 ||
           report.sources.length > 0) && (
-          <nav
+          <div
+            role="group"
             aria-label="Report contents"
             className="rounded-lg border border-border px-4 py-4 sm:px-5"
           >
@@ -126,7 +130,7 @@ export function ResearchReportView({
                 <li key={`${index}-${section.title}`}>
                   <a
                     className="underline decoration-border underline-offset-4"
-                    href={`#${reportAnchorId(reportId, `section-${index}`)}`}
+                    href={`#${reportAnchorId(anchorScope, `section-${index}`)}`}
                   >
                     {section.title}
                   </a>
@@ -138,7 +142,7 @@ export function ResearchReportView({
                     className="underline decoration-border underline-offset-4"
                     href={`#${evidenceId}`}
                   >
-                    Supporting evidence
+                    Evidence
                   </a>
                 </li>
               )}
@@ -153,13 +157,12 @@ export function ResearchReportView({
                 </li>
               )}
             </ul>
-          </nav>
+          </div>
         )}
 
         {report.mainFindings.length > 0 && (
           <section
             id={findingsId}
-            aria-labelledby={`${findingsId}-title`}
           >
             <h3
               id={`${findingsId}-title`}
@@ -253,7 +256,7 @@ export function ResearchReportView({
                             <SourceCitations
                               sourceIds={conflict.sourceIds}
                               report={report}
-                              reportId={reportId}
+                              reportId={anchorScope}
                             />
                           </div>
                         ),
@@ -263,7 +266,7 @@ export function ResearchReportView({
                   <SourceCitations
                     sourceIds={finding.sourceIds}
                     report={report}
-                    reportId={reportId}
+                    reportId={anchorScope}
                   />
                 </li>
               ))}
@@ -274,12 +277,11 @@ export function ResearchReportView({
         {report.sections.map((section, index) => (
           <section
             key={`${index}-${section.title}`}
-            id={reportAnchorId(reportId, `section-${index}`)}
-            aria-labelledby={`${reportAnchorId(reportId, `section-${index}`)}-title`}
+            id={reportAnchorId(anchorScope, `section-${index}`)}
             className="min-w-0 scroll-mt-8"
           >
             <h3
-              id={`${reportAnchorId(reportId, `section-${index}`)}-title`}
+              id={`${reportAnchorId(anchorScope, `section-${index}`)}-title`}
               className="type-heading font-editorial tracking-tight"
             >
               {section.title}
@@ -287,20 +289,19 @@ export function ResearchReportView({
             <div className="type-body break-words whitespace-pre-wrap">
               {section.content}
             </div>
-            <SourceCitations sourceIds={section.sourceIds} report={report} reportId={reportId} />
+            <SourceCitations sourceIds={section.sourceIds} report={report} reportId={anchorScope} />
           </section>
         ))}
 
         {report.evidence.length > 0 && (
           <section
             id={evidenceId}
-            aria-labelledby={`${evidenceId}-title`}
           >
             <h3
               id={`${evidenceId}-title`}
               className="type-heading font-editorial tracking-tight"
             >
-              Supporting evidence
+              Evidence
             </h3>
             <ul className="mt-4 space-y-3">
               {report.evidence.map((item, index) => (
@@ -326,32 +327,28 @@ export function ResearchReportView({
                       {item.interpretation}
                     </p>
                   )}
-                  <SourceCitations sourceIds={item.sourceIds} report={report} reportId={reportId} />
+                  <SourceCitations sourceIds={item.sourceIds} report={report} reportId={anchorScope} />
                 </li>
               ))}
             </ul>
           </section>
         )}
 
-        <section
-            aria-labelledby={`${reportAnchorId(reportId, "limitations")}-title`}
+        {report.limitations.length > 0 ? <section
             className="rounded-lg border border-border bg-muted/30 p-4 sm:p-5"
           >
             <h3
-              id={`${reportAnchorId(reportId, "limitations")}-title`}
+              id={`${reportAnchorId(anchorScope, "limitations")}-title`}
               className="type-subheading font-editorial"
             >
               Limitations and uncertainty
             </h3>
-            {report.limitations.length > 0
-              ? <ul className="type-body mt-3 list-disc space-y-2 pl-5">{report.limitations.map((limitation, index) => <li key={`${index}-${limitation}`}>{limitation}</li>)}</ul>
-              : <p className="type-body mt-3 text-muted-foreground">No limitations or report-level uncertainty were reported by the service. This does not establish that none exist.</p>}
-        </section>
+            <ul className="type-body mt-3 list-disc space-y-2 pl-5">{report.limitations.map((limitation, index) => <li key={`${index}-${limitation}`}>{limitation}</li>)}</ul>
+        </section> : <p role="note" className="type-body text-muted-foreground">No limitations or report-level uncertainty were reported by the service. This does not establish that none exist.</p>}
 
         {report.sources.length > 0 ? (
           <section
             id={sourcesId}
-            aria-labelledby={`${sourcesId}-title`}
           >
             <h3
               id={`${sourcesId}-title`}
@@ -363,7 +360,7 @@ export function ResearchReportView({
               {report.sources.map((source, index) => (
                 <li
                   key={source.id}
-                  id={reportAnchorId(reportId, `source-${source.id}`)}
+                  id={reportAnchorId(anchorScope, `source-${source.id}`)}
                   className="flex min-w-0 scroll-mt-8 flex-col gap-1 py-4 sm:flex-row sm:items-start sm:justify-between sm:gap-5"
                 >
                   <div className="min-w-0">
@@ -397,24 +394,22 @@ export function ResearchReportView({
               >
                 {report.unlinkedReferenceCount} citation reference
                 {report.unlinkedReferenceCount === 1 ? " was" : "s were"}{" "}
-                omitted because the service did not return a matching source
-                record.
+                omitted because a matching, usable source record was not available.
               </p>
             )}
           </section>
         ) : (
           <p className="type-body rounded-md border border-border px-4 py-4 text-muted-foreground">
-            The report service did not return source records. No citations are
+            No usable source records were available in the report response. No citations are
             shown.
           </p>
         )}
 
         {report.exports.length > 0 && (
           <section
-            aria-labelledby={`${reportAnchorId(reportId, "export")}-title`}
             className="border-t border-border pt-5"
           >
-            <h3 id={`${reportAnchorId(reportId, "export")}-title`} className="text-sm font-semibold">
+            <h3 id={`${reportAnchorId(anchorScope, "export")}-title`} className="text-sm font-semibold">
               Export report
             </h3>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -441,7 +436,7 @@ export function ResearchReportView({
           >
             {report.unlinkedReferenceCount} citation reference
             {report.unlinkedReferenceCount === 1 ? " was" : "s were"} omitted
-            because the service did not return a matching source record.
+            because a matching, usable source record was not available.
           </p>
         )}
 

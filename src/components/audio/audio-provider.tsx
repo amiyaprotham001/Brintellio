@@ -1,6 +1,9 @@
 "use client";
 
 import { fetchApi as fetch } from "@/lib/api/client";
+import { safeHttpUrl } from "@/lib/discover/contracts";
+import { isSafeAudioId } from "@/lib/audio/contracts";
+import { notifyError } from "@/components/ui/notifications";
 import * as React from "react";
 
 export interface AudioItem {
@@ -29,6 +32,8 @@ export interface AudioPlayerContextValue {
   error: string | null;
   unavailable: boolean;
   progressError: string | null;
+  progressSaveVersion: number;
+  progressPending: boolean;
   queue: AudioItem[];
   playbackRate: number;
   load: (item: AudioItem) => void;
@@ -71,7 +76,16 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const queueRef = React.useRef<AudioItem[]>([]);
   const lastSavedPositionRef = React.useRef(0);
   const progressRequestRef = React.useRef(false);
+  const progressQueueRef = React.useRef<{ id: string; positionSeconds: number; durationSeconds: number | null; completed: boolean; itemVersion: number; positionVersion: number }[]>([]);
+  const itemVersionRef = React.useRef(0);
+  const positionVersionRef = React.useRef(0);
+  const observedPositionRef = React.useRef(0);
+  const completedRef = React.useRef(false);
   const resumePositionRef = React.useRef(0);
+  const resumeSeekFailedRef = React.useRef(false);
+  const playbackStartedRef = React.useRef(false);
+  const positionChangedRef = React.useRef(false);
+  const metadataLoadedRef = React.useRef(false);
   const unavailableRef = React.useRef(false);
   const currentTimeSetterRef = React.useRef<React.Dispatch<React.SetStateAction<number>> | null>(null);
   const [item, setItem] = React.useState<AudioItem | null>(null);
@@ -84,6 +98,8 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = React.useState<string | null>(null);
   const [unavailable, setUnavailable] = React.useState(false);
   const [progressError, setProgressError] = React.useState<string | null>(null);
+  const [progressSaveVersion, setProgressSaveVersion] = React.useState(0);
+  const [progressPending, setProgressPending] = React.useState(false);
   const [queue, setQueue] = React.useState<AudioItem[]>([]);
   const [playbackRate, setPlaybackRateState] = React.useState(1);
   const setCurrentTime = React.useCallback((time: number) => currentTimeSetterRef.current?.(time), []);
@@ -93,27 +109,71 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     setQueue(nextQueue);
   }, []);
 
+  const observePosition = React.useCallback((position: number) => {
+    if (!Number.isFinite(position) || resumePositionRef.current > 0) return;
+    if (position < observedPositionRef.current || position < lastSavedPositionRef.current) {
+      positionVersionRef.current += 1;
+      lastSavedPositionRef.current = Math.max(0, position);
+    }
+    observedPositionRef.current = position;
+  }, []);
+
+  const adoptPlaybackPosition = React.useCallback((position: number) => {
+    resumeSeekFailedRef.current = false;
+    resumePositionRef.current = 0;
+    positionVersionRef.current += 1;
+    lastSavedPositionRef.current = Number.isFinite(position) ? Math.max(0, position) : 0;
+    observedPositionRef.current = lastSavedPositionRef.current;
+  }, []);
+
   const saveProgress = React.useCallback(async (force = false, completed = false) => {
     const audio = audioRef.current;
     const currentItem = itemRef.current;
-    if (!audio || !currentItem?.id || progressRequestRef.current) return;
-    const positionSeconds = Number.isFinite(audio.currentTime) ? Math.max(0, audio.currentTime) : 0;
-    const durationSeconds = Number.isFinite(audio.duration) ? audio.duration : currentItem.durationSeconds ?? null;
+    if (!audio || !isSafeAudioId(currentItem?.id) || !safeHttpUrl(currentItem.url) || (!force && completedRef.current)) return;
+    if (!completed && !completedRef.current && !playbackStartedRef.current && !positionChangedRef.current && !resumePositionRef.current && !observedPositionRef.current) return;
+    if (!force && progressRequestRef.current) return;
+    // A later pause, switch, or close must not undo a recorded completion.
+    completed ||= completedRef.current;
+    const positionSeconds = resumePositionRef.current > 0
+      ? resumePositionRef.current
+      : Number.isFinite(audio.currentTime) ? Math.max(0, audio.currentTime) : 0;
+    const durationSeconds = metadataLoadedRef.current && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : currentItem.durationSeconds ?? null;
     if (!force && positionSeconds - lastSavedPositionRef.current < 15) return;
+    if (completed) completedRef.current = true;
+    progressQueueRef.current.push({ id: currentItem.id, positionSeconds, durationSeconds, completed, itemVersion: itemVersionRef.current, positionVersion: positionVersionRef.current });
+    setProgressSaveVersion((version) => version + 1);
+    setProgressPending(true);
+    if (progressRequestRef.current) return;
     progressRequestRef.current = true;
     try {
-      const response = await fetch(`/api/v1/audio/history/${encodeURIComponent(currentItem.id)}`, {
-        method: "PUT",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
-        body: JSON.stringify({ positionSeconds, durationSeconds, completed }),
-      });
-      if (!response.ok || response.status !== 200) throw new Error("progress_save");
-      lastSavedPositionRef.current = positionSeconds;
-      setProgressError(null);
-    } catch {
-      setProgressError("Listening progress could not be saved. Continue listening may not resume from this point.");
+      while (progressQueueRef.current.length > 0) {
+        const snapshot = progressQueueRef.current.shift()!;
+        try {
+          const response = await fetch(`/api/v1/audio/history/${encodeURIComponent(snapshot.id)}`, {
+            method: "PUT",
+            headers: { Accept: "application/json", "Content-Type": "application/json" },
+            body: JSON.stringify({ positionSeconds: snapshot.positionSeconds, durationSeconds: snapshot.durationSeconds, completed: snapshot.completed }),
+          });
+          if (!response.ok || response.status !== 200) throw new Error("progress_save");
+          if (snapshot.itemVersion === itemVersionRef.current) {
+            if (snapshot.positionVersion === positionVersionRef.current) lastSavedPositionRef.current = snapshot.positionSeconds;
+            setProgressError(null);
+          }
+        } catch {
+          // Even a synchronous fetch failure must be attributed after a switch or close.
+          await Promise.resolve();
+          if (snapshot.itemVersion === itemVersionRef.current) {
+            setProgressError("Listening progress could not be saved. Continue listening may not resume from this point.");
+          } else if (!progressQueueRef.current.some((queued) => queued.itemVersion === snapshot.itemVersion)) {
+            notifyError("Listening progress for a previous audio item could not be saved. Continue listening may not resume from that point.");
+          }
+        } finally {
+          setProgressSaveVersion((version) => version + 1);
+        }
+      }
     } finally {
       progressRequestRef.current = false;
+      setProgressPending(false);
     }
   }, []);
 
@@ -123,9 +183,20 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
 
     void saveProgress(true);
     requestRef.current += 1;
+    itemVersionRef.current += 1;
+    positionVersionRef.current += 1;
+    observedPositionRef.current = 0;
+    completedRef.current = false;
+    resumeSeekFailedRef.current = false;
+    playbackStartedRef.current = false;
+    positionChangedRef.current = false;
+    metadataLoadedRef.current = false;
     itemRef.current = null;
     audio.pause();
     itemRef.current = nextItem;
+    if (nextItem.id && queueRef.current.some((queued) => queued.id === nextItem.id)) {
+      updateQueue(queueRef.current.filter((queued) => queued.id !== nextItem.id));
+    }
     setItem(nextItem);
     setIsPlaying(false);
     setIsBuffering(false);
@@ -140,16 +211,25 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     lastSavedPositionRef.current = nextItem.resumePositionSeconds ?? 0;
     setPlaybackRateState(1);
     audio.playbackRate = 1;
-    audio.src = nextItem.url;
+    const url = safeHttpUrl(nextItem.url);
+    if (!url) {
+      audio.removeAttribute("src");
+      audio.load();
+      setError("This audio link is invalid or unavailable. Refresh the Listen library and try again.");
+      setUnavailable(true);
+      unavailableRef.current = true;
+      return;
+    }
+    audio.src = url;
     audio.load();
-  }, [saveProgress, setCurrentTime]);
+  }, [saveProgress, setCurrentTime, updateQueue]);
 
   const play = React.useCallback(async () => {
     const audio = audioRef.current;
     if (!audio || !itemRef.current || unavailableRef.current) return;
 
     const request = ++requestRef.current;
-    setError(null);
+    if (!resumeSeekFailedRef.current) setError(null);
     if (audio.paused) setIsBuffering(true);
     try {
       await audio.play();
@@ -179,12 +259,18 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     const audio = audioRef.current;
     if (!audio || !itemRef.current || !Number.isFinite(time) || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
     try {
+      observePosition(audio.currentTime);
       audio.currentTime = Math.max(0, Math.min(time, audio.duration));
+      positionChangedRef.current = true;
+      resumePositionRef.current = 0;
+      resumeSeekFailedRef.current = false;
+      observePosition(audio.currentTime);
+      completedRef.current = false;
       setCurrentTime(audio.currentTime);
     } catch {
       setError("Unable to seek in this audio.");
     }
-  }, [setCurrentTime]);
+  }, [observePosition, setCurrentTime]);
 
   const setVolume = React.useCallback((nextVolume: number) => {
     const audio = audioRef.current;
@@ -209,7 +295,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const enqueue = React.useCallback((nextItem: AudioItem) => {
-    if (!nextItem.queueSupported || !nextItem.id || queueRef.current.some((queued) => queued.id === nextItem.id) || itemRef.current?.id === nextItem.id) return;
+    if (!nextItem.queueSupported || !isSafeAudioId(nextItem.id) || !safeHttpUrl(nextItem.url) || queueRef.current.some((queued) => queued.id === nextItem.id) || itemRef.current?.id === nextItem.id) return;
     updateQueue([...queueRef.current, nextItem]);
   }, [updateQueue]);
 
@@ -233,6 +319,13 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     const audio = audioRef.current;
     void saveProgress(true);
     requestRef.current += 1;
+    itemVersionRef.current += 1;
+    positionVersionRef.current += 1;
+    completedRef.current = false;
+    resumeSeekFailedRef.current = false;
+    playbackStartedRef.current = false;
+    positionChangedRef.current = false;
+    metadataLoadedRef.current = false;
     itemRef.current = null;
     if (audio) {
       audio.pause();
@@ -254,7 +347,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   }, [clearQueue, saveProgress, setCurrentTime]);
 
   const actions = React.useMemo<AudioPlayerActions>(() => ({ load, play, pause, seek, setVolume, setPlaybackRate, enqueue, playNext, removeQueued, clearQueue, close }), [load, play, pause, seek, setVolume, setPlaybackRate, enqueue, playNext, removeQueued, clearQueue, close]);
-  const state = React.useMemo<AudioPlayerState>(() => ({ item, isPlaying, isBuffering, mediaReady, duration, volume, volumeSupported, error, unavailable, progressError, queue, playbackRate }), [item, isPlaying, isBuffering, mediaReady, duration, volume, volumeSupported, error, unavailable, progressError, queue, playbackRate]);
+  const state = React.useMemo<AudioPlayerState>(() => ({ item, isPlaying, isBuffering, mediaReady, duration, volume, volumeSupported, error, unavailable, progressError, progressSaveVersion, progressPending, queue, playbackRate }), [item, isPlaying, isBuffering, mediaReady, duration, volume, volumeSupported, error, unavailable, progressError, progressSaveVersion, progressPending, queue, playbackRate]);
 
   return (
     <AudioPlayerActionsContext.Provider value={actions}>
@@ -267,17 +360,24 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
               if (itemRef.current) setMediaReady(false);
             }}
             onPlay={(event) => {
-              if (itemRef.current && !event.currentTarget.paused) setIsPlaying(true);
+              if (itemRef.current && !unavailableRef.current && !event.currentTarget.paused) {
+                observePosition(event.currentTarget.currentTime);
+                completedRef.current = false;
+                setIsPlaying(true);
+              }
             }}
             onPlaying={(event) => {
-              if (itemRef.current && !event.currentTarget.paused) {
+              if (itemRef.current && !unavailableRef.current && !event.currentTarget.paused) {
+                playbackStartedRef.current = true;
+                const resumeFailed = resumeSeekFailedRef.current;
+                if (resumeFailed) adoptPlaybackPosition(event.currentTarget.currentTime);
                 setIsPlaying(true);
                 setIsBuffering(false);
-                setError(null);
+                if (!resumeFailed) setError(null);
               }
             }}
             onWaiting={(event) => {
-              if (itemRef.current && !event.currentTarget.paused) setIsBuffering(true);
+              if (itemRef.current && !unavailableRef.current && !event.currentTarget.paused) setIsBuffering(true);
             }}
             onPause={(event) => {
               if (itemRef.current && event.currentTarget.paused) {
@@ -288,6 +388,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
             }}
             onEnded={(event) => {
               if (itemRef.current && event.currentTarget.ended) {
+                observePosition(event.currentTarget.currentTime);
                 setIsPlaying(false);
                 setIsBuffering(false);
                 void saveProgress(true, true);
@@ -296,6 +397,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
             }}
             onTimeUpdate={(event) => {
               if (itemRef.current) {
+                observePosition(event.currentTarget.currentTime);
                 setCurrentTime(event.currentTarget.currentTime);
                 if (itemRef.current.id && event.currentTarget.currentTime - lastSavedPositionRef.current >= 15) void saveProgress();
               }
@@ -309,6 +411,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
             }}
             onLoadedMetadata={(event) => {
               if (!itemRef.current) return;
+              metadataLoadedRef.current = true;
               const nextDuration = event.currentTarget.duration;
               setDuration(Number.isFinite(nextDuration) ? nextDuration : null);
               setMediaReady(true);
@@ -317,14 +420,23 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
                 try {
                   event.currentTarget.currentTime = Math.min(resumePosition, Math.max(0, nextDuration - 0.25));
                   setCurrentTime(event.currentTarget.currentTime);
+                  resumePositionRef.current = 0;
+                  resumeSeekFailedRef.current = false;
+                  observePosition(event.currentTarget.currentTime);
                 } catch {
+                  resumeSeekFailedRef.current = true;
+                  if (playbackStartedRef.current) adoptPlaybackPosition(event.currentTarget.currentTime);
                   setError("Unable to resume this audio at the saved position.");
                 }
-                resumePositionRef.current = 0;
+              } else if (resumePosition > 0) {
+                resumeSeekFailedRef.current = true;
+                if (playbackStartedRef.current) adoptPlaybackPosition(event.currentTarget.currentTime);
+                setError("Unable to resume this audio at the saved position.");
               }
             }}
             onError={(event) => {
               if (itemRef.current && event.currentTarget.error) {
+                requestRef.current += 1;
                 setIsPlaying(false);
                 setIsBuffering(false);
                 setMediaReady(false);

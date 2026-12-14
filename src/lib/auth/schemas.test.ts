@@ -13,6 +13,9 @@ describe("auth input contracts", () => {
     expect(isSafeNextPath("//attacker.example/path")).toBe(false);
     expect(isSafeNextPath("https://attacker.example/path")).toBe(false);
     expect(isSafeNextPath("/\\attacker.example/path")).toBe(false);
+    expect(isSafeNextPath("/app\n/library")).toBe(false);
+    expect(isSafeNextPath("/\t/attacker.example")).toBe(false);
+    expect(isSafeNextPath("/app/library?type=document&page=2")).toBe(true);
     expect(getSafeNextPath("//attacker.example/path")).toBe("/app");
   });
 });

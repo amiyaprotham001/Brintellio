@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import { FormSubmitButton } from "@/components/ui/form-feedback";
 import { AboutPage, ContactPage, LegalStructurePage } from "./information-pages";
 
 afterEach(cleanup);
@@ -9,12 +10,11 @@ describe("public information pages", () => {
   it("describes the product direction and its current implementation stage", () => {
     render(<AboutPage />);
 
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("Make space for understanding");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("Make room for understanding");
     expect(screen.getByRole("heading", { name: "A product in development." })).toBeDefined();
-    expect(screen.getByText(/Account registration, sign-in, email verification, and recovery use Supabase Auth when deployment configuration is present/)).toBeDefined();
-    expect(screen.getByText(/Profile updates and personal project management use authenticated APIs/)).toBeDefined();
-    expect(screen.getByRole("link", { name: /Explore the product blueprint/ }).getAttribute("href")).toBe("/features");
-    expect(screen.getByRole("link", { name: /Sign in to the workspace/ }).getAttribute("href")).toBe("/login?next=%2Fapp");
+    expect(screen.getByText(/Account access depends on the deployment/)).toBeDefined();
+    expect(screen.getByRole("link", { name: /Explore the product direction/ }).getAttribute("href")).toBe("/features");
+    expect(screen.getByRole("link", { name: /View contact status/ }).getAttribute("href")).toBe("/contact");
   });
 
   it("validates contact fields and reports that no message was sent", async () => {
@@ -38,18 +38,22 @@ describe("public information pages", () => {
     expect(screen.getByRole("note").textContent).toMatch(/values stay in this page and are not sent/);
   });
 
+  it("shows the contact validation pending state without implying delivery", () => {
+    render(<FormSubmitButton isLoading loadingText="Validating details...">Validate details (not sent)</FormSubmitButton>);
+    const button = screen.getByRole("button", { name: /Validating details/ });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(button.textContent).not.toMatch(/sent|delivered/i);
+  });
+
   it.each([
-    ["privacy" as const, "Privacy Policy", "Cookies, analytics, and device storage"],
-    ["terms" as const, "Terms of Service", "AI-assisted outputs and their limitations"],
-  ])("presents the %s page as a navigable draft outline", (kind, title, expectedHeading) => {
+    ["privacy" as const, "Privacy policy unavailable.", "Terms status"],
+    ["terms" as const, "Terms of service unavailable.", "Privacy status"],
+  ])("presents the %s page as an unavailable status", (kind, title, relatedLabel) => {
     render(<LegalStructurePage kind={kind} />);
 
     expect(screen.getByRole("heading", { level: 1, name: title })).toBeDefined();
-    expect(screen.getByRole("note").textContent).toMatch(/legal advice or as a statement of Brintellio's practices/);
-    const sectionLink = screen.getByRole("link", { name: expectedHeading });
-    const sectionId = sectionLink.getAttribute("href")?.slice(1);
-    expect(sectionId).toBeTruthy();
-    expect(document.getElementById(sectionId!)).toBeDefined();
-    expect(screen.getAllByText(/Content pending product facts, jurisdictional review, and approved legal wording/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("note").textContent).toMatch(/approved legal text/);
+    expect(screen.getByRole("link", { name: relatedLabel }).getAttribute("href")).toBe(kind === "privacy" ? "/terms" : "/privacy");
+    expect(screen.getByText(/not an effective policy or contract/)).toBeDefined();
   });
 });

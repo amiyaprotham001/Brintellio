@@ -2,11 +2,10 @@ export const publicNavigation = [
   { label: "Features", href: "/features" },
   { label: "Pricing", href: "/pricing" },
   { label: "About", href: "/about" },
-  { label: "Contact", href: "/contact" },
 ] as const;
 
 export const publicFooterGroups = [
-  { label: "Explore", links: publicNavigation },
-  { label: "Legal drafts", links: [{ label: "Privacy outline", href: "/privacy" }, { label: "Terms outline", href: "/terms" }] },
-  { label: "Your account", links: [{ label: "Sign in", href: "/login" }, { label: "Create account", href: "/register" }] },
+  { label: "Explore", links: [...publicNavigation, { label: "Contact", href: "/contact" }] },
+  { label: "Legal", links: [{ label: "Privacy status", href: "/privacy" }, { label: "Terms status", href: "/terms" }] },
+  { label: "Your account", links: [{ label: "Sign in", href: "/login" }, { label: "Registration status", href: "/register" }] },
 ] as const;
