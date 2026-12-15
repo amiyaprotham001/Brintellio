@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -218,16 +218,48 @@ describe("authenticated application shell", () => {
     await user.click(screen.getByRole("button", { name: "Account menu" }));
     await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
     expect(mocks.notifyError).toHaveBeenCalledWith("Sign-out service unavailable.");
+    expect(screen.queryByRole("menu")).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain("Sign-out service unavailable.");
   });
 
-  it("keeps unexpected sign-out errors visible in the account menu", async () => {
+  it("keeps unexpected sign-out errors visible outside the account menu", async () => {
     const user = userEvent.setup();
     mocks.signOut.mockRejectedValue(new Error("network detail"));
     renderShell();
     await user.click(screen.getByRole("button", { name: "Account menu" }));
     await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    expect(screen.queryByRole("menu")).toBeNull();
     expect(screen.getByRole("alert").textContent).toContain("Sign out could not be completed");
     expect(screen.getByRole("alert").textContent).not.toContain("network detail");
+  });
+
+  it("prevents concurrent sign-outs and shows a deferred failure after dismissal", async () => {
+    const user = userEvent.setup();
+    let resolveSignOut!: (result: { error: string }) => void;
+    mocks.signOut.mockReturnValueOnce(new Promise((resolve) => { resolveSignOut = resolve; }));
+    const { rerender } = renderShell();
+
+    await user.click(screen.getByRole("button", { name: "Account menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    expect(screen.getByRole("menuitem", { name: "Signing out..." }).getAttribute("aria-disabled")).toBe("true");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Account menu" }));
+    expect(screen.getByRole("menuitem", { name: "Signing out..." }).getAttribute("aria-disabled")).toBe("true");
+    await user.keyboard("{Enter}");
+    expect(mocks.signOut).toHaveBeenCalledOnce();
+    await user.keyboard("{Escape}");
+
+    await act(async () => { resolveSignOut({ error: "Sign-out service unavailable." }); });
+    expect(screen.getByRole("alert").textContent).toContain("Sign-out service unavailable.");
+    expect(mocks.notifyError).toHaveBeenCalledWith("Sign-out service unavailable.");
+
+    mocks.pathname = "/app/research";
+    rerender(<ApplicationShell userEmail="person@example.test"><p>Workspace content</p></ApplicationShell>);
+    expect(screen.getByRole("alert").textContent).toContain("Sign-out service unavailable.");
+    await user.click(screen.getByRole("button", { name: "Account menu" }));
+    await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    expect(mocks.signOut).toHaveBeenCalledTimes(2);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

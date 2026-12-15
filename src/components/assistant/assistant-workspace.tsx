@@ -417,13 +417,13 @@ export function AssistantWorkspace() {
         signal: controller.signal,
       });
       const contentType = response.headers?.get("content-type") ?? "";
+      if (!response.ok) throw new Error(statusReason(response.status));
       if (contentType.includes("text/event-stream")) {
-        if (!capabilities.streaming) throw new Error("response");
+        if (!capabilities.streaming || response.status !== 200) throw new Error("response");
         setSendStatus("streaming");
         const result = await readAssistantStream(response, request.conversationId, (text) => setStreamDraft((current) => current + text), setStreamCitations, setStreamFollowUps);
         setMessages((current) => [...current, { id: result.messageId, role: "assistant", content: result.content, citations: result.citations, followUpPrompts: result.followUpPrompts }]);
       } else {
-        if (!response.ok) throw new Error(statusReason(response.status));
         if (response.status !== 200 && response.status !== 202) throw new Error("response");
         const payload: unknown = await response.json();
         if (response.status === 202) {
@@ -553,7 +553,7 @@ export function AssistantWorkspace() {
   const messageCount = messages.length;
 
   return <div className="page-container py-8 sm:py-10 lg:py-12">
-    <header className="mb-6 flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between"><div><p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Intelligence · Your conversations</p><h1 className="font-editorial text-3xl leading-tight tracking-tight sm:text-4xl">AI Assistant</h1><p className="mt-2 max-w-reading text-sm leading-relaxed text-muted-foreground">Ask across explicit contexts. Source access and provider requests are authorized on the server.</p></div><Button type="button" onClick={() => void createConversation()} disabled={!capabilities?.enabled || busy}><Plus aria-hidden="true" />{newConversationBusy ? "Creating..." : "New conversation"}</Button></header>
+    <header className="mb-6 flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-end sm:justify-between"><div><p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Intelligence · Your conversations</p><h1 className="font-editorial text-3xl leading-tight tracking-tight sm:text-4xl">AI Assistant</h1><p className="mt-2 max-w-reading text-sm leading-relaxed text-muted-foreground">Ask across explicit contexts when the assistant service is available.</p></div><Button type="button" onClick={() => void createConversation()} disabled={!capabilities?.enabled || busy}><Plus aria-hidden="true" />{newConversationBusy ? "Creating..." : "New conversation"}</Button></header>
 
     {capabilityStatus === "loading" && <p role="status" className="rounded-lg border border-border px-4 py-10 text-center text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />Checking assistant availability...</p>}
     {capabilityStatus === "error" && <div role="alert" className="rounded-lg border border-border px-4 py-8 text-center"><p className="text-sm">{capabilityError}</p><p className="mt-2 text-xs text-muted-foreground">Required API: GET /api/v1/assistant/capabilities. Provider credentials are never requested by this client.</p></div>}

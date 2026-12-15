@@ -18,6 +18,20 @@ afterEach(() => {
 });
 
 describe("Supabase route middleware", () => {
+  it.each(["/app/settings?tab=security", "/app/workspace/projects/project%2F1?workspaceId=space%252F1", "/app/research?taskId=task%2F1"])("retains %s in the unauthenticated redirect", async (destination) => {
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const response = await updateSupabaseSession(new NextRequest(`https://brintellio.example${destination}`));
+    expect(new URL(response.headers.get("location") as string).searchParams.get("next")).toBe(destination);
+  });
+
+  it("rejects malformed path escapes in the same way as the layout", async () => {
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const response = await updateSupabaseSession(new NextRequest("https://brintellio.example/app/documents/%zz?tab=versions"));
+    expect(new URL(response.headers.get("location") as string).searchParams.get("next")).toBe("/app");
+  });
+
   it("preserves a protected deep link and its query when auth is not configured", async () => {
     delete process.env.NEXT_PUBLIC_SUPABASE_URL;
     delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

@@ -79,6 +79,14 @@ class MockUploadXhr {
 }
 
 describe("documents dashboard", () => {
+  it("does not report an empty account while a mocked document page has a continuation", async () => {
+    installFetch(async (input) => String(input) === "/api/v1/documents/capabilities"
+      ? httpResponse({}, 404)
+      : httpResponse({ data: [], page: { nextCursor: "next" } }));
+    render(<DocumentsDashboard />);
+    expect(await screen.findByRole("button", { name: "Load more documents" })).toBeDefined();
+    expect(screen.queryByText("No documents found")).toBeNull();
+  });
   it("shows no assumed formats or upload action when capabilities are unavailable", async () => {
     installFetch(async (input) => String(input) === "/api/v1/documents/capabilities"
       ? httpResponse({ error: {} }, 404)

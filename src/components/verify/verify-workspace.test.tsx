@@ -29,6 +29,12 @@ function deferred() {
 }
 
 describe("Verify workspace", () => {
+  it("does not report empty mocked history when another page is available", async () => {
+    installFetch(async () => httpResponse({ data: { items: [] }, page: { nextCursor: "next" } }));
+    render(<Workspace />);
+    expect(await screen.findByRole("button", { name: "Load more history" })).toBeDefined();
+    expect(screen.queryByText("The service returned no verification history.")).toBeNull();
+  });
   it("keeps the claim editable and rejects form submission before capability is verified", async () => {
     const fetchMock = installFetch(async () => httpResponse({ data: { items: [] }, page: { nextCursor: null } }));
     render(<Workspace />);

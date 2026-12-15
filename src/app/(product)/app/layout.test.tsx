@@ -60,6 +60,18 @@ describe("protected application route boundary", () => {
     await expect(ProductLayout({ children: <p>Private content</p> })).rejects.toThrow("NEXT_REDIRECT:/login?next=%2Fapp");
   });
 
+  it.each(["/app/settings?tab=security", "/app/workspace/projects/project%2F1?workspaceId=space%252F1", "/app/research?taskId=task%2F1"])("preserves the middleware destination %s", async (destination) => {
+    mocks.createSupabaseServerClient.mockResolvedValue(null);
+    mocks.headers.mockResolvedValue(new Headers({ "x-brintellio-return-path": destination }));
+    await expect(ProductLayout({ children: <p>Private content</p> })).rejects.toThrow(`NEXT_REDIRECT:/login?next=${encodeURIComponent(destination)}`);
+  });
+
+  it("rejects a malformed middleware destination", async () => {
+    mocks.createSupabaseServerClient.mockResolvedValue(null);
+    mocks.headers.mockResolvedValue(new Headers({ "x-brintellio-return-path": "/app/documents/%zz?tab=versions" }));
+    await expect(ProductLayout({ children: <p>Private content</p> })).rejects.toThrow("NEXT_REDIRECT:/login?next=%2Fapp");
+  });
+
   it("checks the session once and renders the shell with the authenticated account", async () => {
     mocks.createSupabaseServerClient.mockResolvedValue({ auth: { getUser: mocks.getUser } });
     mocks.getUser.mockResolvedValue({ data: { user: { email: "person@example.test" } }, error: null });

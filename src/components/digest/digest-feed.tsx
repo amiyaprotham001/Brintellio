@@ -404,7 +404,7 @@ export function DigestFeed() {
       <section aria-label="Personalized digest" aria-busy={status === "loading"} className="mt-7">
         {status === "loading" && <div role="status" className="py-6"><span className="sr-only">Loading your digest...</span><div aria-hidden="true" className="space-y-5 motion-safe:animate-pulse"><div className="h-3 w-28 rounded bg-muted" /><div className="h-7 w-3/4 rounded bg-muted" /><div className="h-4 w-full rounded bg-muted" /><div className="h-4 w-2/3 rounded bg-muted" /></div></div>}
         {status === "error" && <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-7 text-center"><p className="text-sm">{error}</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button></div>}
-        {status === "ready" && sections.every((section) => section.entries.length === 0) && <div className="rounded-md border border-border px-4 py-9 text-center"><h2 className="font-editorial text-lg">No digest items found</h2><p className="mt-2 text-sm text-muted-foreground">There are no digest items for these filters. No schedule or generation status is inferred.</p></div>}
+        {status === "ready" && !moreError && sections.every((section) => section.entries.length === 0) && <div className="rounded-md border border-border px-4 py-9 text-center"><h2 className="font-editorial text-lg">{nextCursor ? "No digest items on this page" : "No digest items found"}</h2><p className="mt-2 text-sm text-muted-foreground">{nextCursor ? "More results may be available." : "There are no digest items for these filters. No schedule or generation status is inferred."}</p></div>}
         {status === "ready" && sections.some((section) => section.entries.length > 0) && <div className="space-y-8">
           {sections.filter((section) => section.entries.length > 0).map((section) => <section key={section.id} aria-label={section.label ?? "Digest stories"}>
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border pb-2">
@@ -413,9 +413,9 @@ export function DigestFeed() {
             </div>
             <ul className="divide-y divide-border">{section.entries.map((entry) => <li key={entry.story.id}><DigestCard entry={entry} onToggleSave={(item) => void toggleSave(item)} onListen={playAudio} busy={savingIds.has(entry.story.id)} saveError={saveErrors[entry.story.id] ?? ""} /></li>)}</ul>
           </section>)}
-          {moreError && <p role="alert" className="text-sm text-destructive">{moreError}</p>}
-          {nextCursor && urlPage.page < MAX_URL_PAGE && <div className="text-center"><Button type="button" variant="outline" onClick={loadNextPage} disabled={loadingMore}>{loadingMore && <LoaderCircle aria-hidden="true" className="animate-spin" />}{loadingMore ? "Loading more..." : moreError ? "Retry loading digest items" : "Load more digest items"}</Button></div>}
         </div>}
+        {status === "ready" && moreError && <p role="alert" className="mt-4 text-sm text-destructive">{moreError}</p>}
+        {status === "ready" && nextCursor && urlPage.page < MAX_URL_PAGE && <div className="mt-5 text-center"><Button type="button" variant="outline" onClick={loadNextPage} disabled={loadingMore}>{loadingMore && <LoaderCircle aria-hidden="true" className="animate-spin" />}{loadingMore ? "Loading more..." : moreError ? "Retry loading digest items" : "Load more digest items"}</Button></div>}
       </section>
     </div>
   );

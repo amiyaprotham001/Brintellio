@@ -28,6 +28,7 @@ function parseSource(value: unknown): DirectorySource | null {
   if (!isRecord(value) || typeof value.id !== "string" || !value.id.trim() || typeof value.name !== "string" || !value.name.trim()) return null;
   try { encodeURIComponent(value.id); encodeURIComponent(value.name); } catch { return null; }
   const reliability = isRecord(value.reliability) ? value.reliability : null;
+  if (value.recentContent != null && !Array.isArray(value.recentContent)) return null;
   const recentContent = Array.isArray(value.recentContent) ? value.recentContent.map(parseDiscoverStory) : [];
   if (recentContent.some((story) => story === null)) return null;
   return {
@@ -226,7 +227,7 @@ export function SourceDirectory() {
       <section aria-label="Sources" aria-busy={status === "loading"} className="mt-7">
         {status === "loading" && <div role="status" className="border-y border-border py-6"><span className="sr-only">Loading sources...</span><div aria-hidden="true" className="space-y-4 motion-safe:animate-pulse"><div className="h-6 w-1/2 rounded bg-muted" /><div className="h-4 w-1/3 rounded bg-muted" /><div className="h-4 w-3/4 rounded bg-muted" /></div></div>}
         {status === "error" && <div role="alert" className="rounded-md border border-destructive/30 px-4 py-7 text-center"><p className="text-sm">{error}</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button></div>}
-        {status === "ready" && sources.length === 0 && <p className="rounded-md border border-border px-4 py-9 text-center text-sm text-muted-foreground">No sources match this search.</p>}
+        {status === "ready" && !moreError && sources.length === 0 && <p className="rounded-md border border-border px-4 py-9 text-center text-sm text-muted-foreground">{nextCursor ? "No sources on this page. More results may be available." : "No sources match this search."}</p>}
         {status === "ready" && sources.length > 0 && <ul className="divide-y divide-border border-y border-border">{sources.map((source) => {
           const homepageDomain = source.homepageUrl ? new URL(source.homepageUrl).hostname : null;
           const reliabilityLabel = source.reliability?.label && !/\d/.test(source.reliability.label) ? source.reliability.label : null;

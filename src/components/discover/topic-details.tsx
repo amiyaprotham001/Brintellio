@@ -31,11 +31,12 @@ function parseTopicResponse(value: unknown): TopicResponse | null {
   if (typeof topicValue.id !== "string" || typeof topicValue.name !== "string" || typeof topicValue.followed !== "boolean") return null;
   const stories = value.data.stories.map(parseDiscoverStory);
   if (stories.some((story) => story === null)) return null;
-  const relatedTopics = value.data.relatedTopics.filter((item): item is Record<string, unknown> => isRecord(item) && typeof item.id === "string" && typeof item.name === "string").map((item) => ({
-    id: item.id as string,
-    name: item.name as string,
-    description: optionalText(item.description),
-  }));
+  const relatedTopics = value.data.relatedTopics.map((item): RelatedTopic | null => {
+    if (!isRecord(item) || typeof item.id !== "string" || !item.id.trim() || typeof item.name !== "string" || !item.name.trim()) return null;
+    try { encodeURIComponent(item.id); } catch { return null; }
+    return { id: item.id, name: item.name, description: optionalText(item.description) };
+  });
+  if (relatedTopics.some((item) => item === null)) return null;
   const nextCursor = value.page.nextCursor;
   if (nextCursor !== null && typeof nextCursor !== "string") return null;
   const monitor = isRecord(topicValue.monitoring) ? topicValue.monitoring : null;
@@ -53,7 +54,7 @@ function parseTopicResponse(value: unknown): TopicResponse | null {
       } : null,
     },
     stories: stories as DiscoverStory[],
-    relatedTopics,
+    relatedTopics: relatedTopics as RelatedTopic[],
     nextCursor: nextCursor as string | null,
   };
 }
@@ -390,7 +391,7 @@ function TopicDetailsContent({ topicId }: { topicId: string }) {
               <div className="flex flex-wrap items-end gap-2 sm:col-span-2 xl:col-span-3"><Button type="button" variant="ghost" onClick={clearFilters}>Clear filters</Button><Button type="submit">Apply filters</Button></div>
               {dateError && <p id="topic-date-error" className="text-sm text-destructive sm:col-span-2 xl:col-span-4" role="alert">{dateError}</p>}
             </form>
-            {stories.length === 0 ? <p className="rounded-md border border-border px-4 py-8 text-center text-sm text-muted-foreground">No related stories match these filters.</p> : <ul className="divide-y divide-border [overflow-wrap:anywhere]">{stories.map((story) => <li key={story.id}><TopicStory story={story} saving={savingIds.has(story.id)} onSave={(item) => void toggleSaved(item)} />{saveErrors[story.id] && <p role="alert" className="pb-3 text-sm text-destructive">{saveErrors[story.id]}</p>}</li>)}</ul>}
+            {stories.length === 0 ? !moreError && <p className="rounded-md border border-border px-4 py-8 text-center text-sm text-muted-foreground">{nextCursor ? "No related stories on this page. More results may be available." : "No related stories match these filters."}</p> : <ul className="divide-y divide-border [overflow-wrap:anywhere]">{stories.map((story) => <li key={story.id}><TopicStory story={story} saving={savingIds.has(story.id)} onSave={(item) => void toggleSaved(item)} />{saveErrors[story.id] && <p role="alert" className="pb-3 text-sm text-destructive">{saveErrors[story.id]}</p>}</li>)}</ul>}
             {moreError && <p role="alert" className="mt-3 text-sm text-destructive">{moreError}</p>}
             {nextCursor && urlPage.page < MAX_URL_PAGE && <div className="mt-5 text-center"><Button type="button" variant="outline" onClick={loadMore} disabled={loadingMore}>{loadingMore && <LoaderCircle aria-hidden="true" className="animate-spin" />}{loadingMore ? "Loading more..." : moreError ? "Retry loading stories" : "Load more stories"}</Button></div>}
           </section>

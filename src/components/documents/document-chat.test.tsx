@@ -36,6 +36,18 @@ function installFetch(handler: (input: RequestInfo | URL, init?: RequestInit) =>
 }
 
 describe("document chat", () => {
+  it("does not treat a mocked 202 event stream as a completed answer", async () => {
+    const user = userEvent.setup();
+    const events = 'event: start\ndata: {"conversationId":"thread-stream"}\n\nevent: delta\ndata: {"text":"Unconfirmed answer"}\n\nevent: done\ndata: {"conversationId":"thread-stream","messageId":"answer"}\n\n';
+    installFetch(async (_input, init) => init?.method === "POST"
+      ? new Response(events, { status: 202, headers: { "content-type": "text/event-stream" } })
+      : httpResponse(capabilities({ streaming: true })));
+    render(<DocumentChat documentId="doc-1" documentName="Regional report.pdf" pageCount={4} onCitation={vi.fn()} />);
+    await user.type(await screen.findByRole("textbox", { name: "Your question" }), "Explain the summary");
+    await user.click(screen.getByRole("button", { name: "Send question" }));
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.queryByText("Unconfirmed answer")).toBeNull();
+  });
   it("shows the selected document context and does not enable chat when the service disables it", async () => {
     installFetch(async () => httpResponse(capabilities({ enabled: false })));
     render(<DocumentChat documentId="doc-1" documentName="Regional report.pdf" pageCount={8} onCitation={vi.fn()} />);

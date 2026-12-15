@@ -294,7 +294,7 @@ export function DocumentChat({ documentId, documentName, pageCount, onCitation }
       const contentType = response.headers?.get("content-type") ?? "";
       if (!response.ok) throw new Error(errorReason(response.status));
       if (contentType.includes("text/event-stream")) {
-        if (!capabilities.streaming) throw new Error("response");
+        if (!capabilities.streaming || response.status !== 200) throw new Error("response");
         setSendState("streaming");
         const streamed = await readEventStream(response, documentId, pageCount, request.conversationId, (text) => setStreamDraft((current) => current + text));
         setStreamOmittedCitations(streamed.omittedCitations);

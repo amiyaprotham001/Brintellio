@@ -50,6 +50,20 @@ function installFetch(implementation: (input: RequestInfo | URL, init?: RequestI
 }
 
 describe("article reader", () => {
+  it("provides an article heading and loading status while the request is pending", () => {
+    installFetch(() => new Promise(() => {}));
+    render(<ArticleReader articleId="article-1" />);
+    expect(screen.getByRole("heading", { level: 1, name: "Article" })).toBeDefined();
+    expect(screen.getByRole("status").textContent).toContain("Loading article");
+  });
+
+  it.each(["summaries", "relatedStories"])("rejects malformed mocked %s instead of showing an empty section", async (field) => {
+    installFetch(async () => httpResponse(articleResponse({ [field]: {} })));
+    render(<ArticleReader articleId="article-1" />);
+    expect((await screen.findByRole("alert")).textContent).toContain("unreadable response");
+    expect(screen.queryByText(/No summary was returned|No related stories are available/)).toBeNull();
+  });
+
   it("shows only service-authorized content and clearly labels generated material and provenance", async () => {
     const user = userEvent.setup();
     installFetch(async () => httpResponse(articleResponse()));

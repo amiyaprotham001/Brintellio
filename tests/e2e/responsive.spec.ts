@@ -45,3 +45,34 @@ test("public entry page remains usable across mobile through wide desktop", asyn
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe("auto");
 });
+
+test("smooth in-page anchors respect reduced motion without warning on router navigation", async ({ page }) => {
+  const scrollWarnings: string[] = [];
+  page.on("console", (message) => {
+    if (/Detected `scroll-behavior: smooth`/.test(message.text())) scrollWarnings.push(message.text());
+  });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-scroll-behavior", "smooth");
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe("smooth");
+
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = "#motion-test-target";
+    link.textContent = "Anchor motion test";
+    Object.assign(link.style, { position: "fixed", top: "8px", left: "8px", zIndex: "9999", background: "white", padding: "8px" });
+    const target = document.createElement("div");
+    target.id = "motion-test-target";
+    target.style.height = "2000px";
+    document.body.append(link, target);
+  });
+  await page.getByRole("link", { name: "Anchor motion test" }).click();
+  await expect(page).toHaveURL(/#motion-test-target$/);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Features" }).click();
+  await expect(page).toHaveURL(/\/features$/);
+  expect(scrollWarnings).toEqual([]);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior)).toBe("auto");
+});

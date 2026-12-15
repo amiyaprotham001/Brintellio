@@ -139,6 +139,23 @@ test("public actions and shared navigation use the intended destinations", async
   }
 });
 
+test("account and legal links describe their actual availability", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByRole("textbox", { name: "Email address" })).toBeVisible();
+  await expect(page.getByText("Approved terms and privacy policy wording is not published.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("link", { name: "terms status" })).toHaveAttribute("href", "/terms");
+  await expect(page.getByRole("link", { name: "privacy status" })).toHaveAttribute("href", "/privacy");
+  await page.goto("/register");
+  await expect(page.getByRole("heading", { name: "Registration is closed" })).toBeVisible();
+
+  for (const [label, title] of [["Privacy status", "Privacy policy unavailable."], ["Terms status", "Terms of service unavailable."]]) {
+    await page.goto("/");
+    await page.locator("footer").getByRole("link", { name: label }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(page.getByText(/not an effective policy or contract/)).toBeVisible();
+  }
+});
+
 test("feature action retains its return path through mock sign-in", async ({ page }) => {
   await page.goto("/features");
   await page.getByRole("link", { name: "Sign in to view Research" }).click();
@@ -201,6 +218,31 @@ test("mobile navigation preserves focus for same-page links and resizing", async
   await expect(page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Pricing" })).toBeFocused();
 });
 
+test("mobile navigation accepts keyboard and touch activation", async ({ browser }) => {
+  const context = await browser.newContext({ baseURL: "http://127.0.0.1:3101", viewport: viewports[0], isMobile: true, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await page.goto("/");
+    const trigger = page.locator("#mobile-navigation-trigger");
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("link", { name: "Features" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toBeFocused();
+
+    await trigger.tap();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("link", { name: "Features" }).tap();
+    await expect(page).toHaveURL(/\/features$/);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  } finally {
+    await context.close();
+  }
+});
+
 test("contact validates locally without sending or reporting delivery", async ({ page }) => {
   const runtimeErrors: string[] = [];
   page.on("pageerror", (error) => runtimeErrors.push(error.message));
@@ -237,7 +279,9 @@ test("contact preview retains mixed Bengali and Latin text without sending", asy
   await page.goto("/contact");
   const initialUrl = page.url();
   const requests: string[] = [];
+  const consoleMessages: string[] = [];
   page.on("request", (request) => requests.push(`${request.url()} ${request.postData() ?? ""}`));
+  page.on("console", (message) => consoleMessages.push(message.text()));
   await page.getByLabel("Your name").fill("নমুনা Tester");
   await page.getByLabel("Email address").fill("sample@example.test");
   await page.getByLabel("Subject").fill("বাংলা ও English");
@@ -246,7 +290,13 @@ test("contact preview retains mixed Bengali and Latin text without sending", asy
   await expect(page.getByLabel("Message")).toHaveValue("বাংলা ও English টেক্সট পরীক্ষা।");
   await expect(page.getByRole("status")).toContainText("Your message was not sent");
   expect(page.url()).toBe(initialUrl);
-  expect(requests.some((request) => request.includes("sample@example.test") || request.includes(encodeURIComponent("নমুনা Tester")))).toBe(false);
+  for (const value of ["নমুনা Tester", "sample@example.test", "বাংলা ও English", "বাংলা ও English টেক্সট পরীক্ষা।"]) {
+    for (const output of [...requests, ...consoleMessages, page.url()]) {
+      expect(output).not.toContain(value);
+      expect(output).not.toContain(encodeURIComponent(value));
+      expect(output).not.toContain(new URLSearchParams({ value }).toString().slice(6));
+    }
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: testInfo.outputPath("contact-mixed-script-375-light.png"), fullPage: true });

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderToString } from "react-dom/server";
 import { GlobalSearch, GlobalSearchShortcutButton } from "./global-search";
 
 const fetchMock = vi.fn();
@@ -13,6 +14,10 @@ afterEach(() => {
 });
 
 describe("global workspace search", () => {
+  it("does not expose an actionable shortcut before hydration", () => {
+    expect(renderToString(<GlobalSearchShortcutButton />)).toContain('disabled=""');
+  });
+
   it("lets the overview open the same global command dialog", async () => {
     const user = userEvent.setup();
     render(<><GlobalSearch /><GlobalSearchShortcutButton label="Search this workspace" showHint={false} /></>);
@@ -110,9 +115,58 @@ describe("global workspace search", () => {
     await user.keyboard("{Enter}");
 
     expect(screen.getByRole("status").textContent).toContain("Searching your workspace");
+    expect(screen.getByRole("status").closest('[aria-busy="true"]')).toBeNull();
     resolveFetch?.({ ok: true, json: async () => ({ data: [], page: { nextCursor: null }, meta: { requestId: "req_test" } }) });
 
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("No results found for"));
+  });
+
+  it("continues an empty intermediate page before reporting a completed empty search", async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ data: [], page: { nextCursor: "next" } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [], page: { nextCursor: null } }) });
+    render(<GlobalSearch />);
+    await user.click(screen.getByRole("button", { name: /^Search workspace/ }));
+    await user.type(await screen.findByRole("textbox", { name: "Search workspace resources" }), "test");
+    await user.keyboard("{Enter}");
+    const more = await screen.findByRole("button", { name: "Load more results" });
+    expect(screen.queryByText(/No results found/)).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("More pages are available");
+    await user.click(more);
+    expect((await screen.findByRole("status")).textContent).toContain("No results found");
+  });
+
+  it("preserves the original query cursor while the input is edited", async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ id: "one", type: "document", title: "First" }], page: { nextCursor: "next" } }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ id: "two", type: "document", title: "Second" }], page: { nextCursor: null } }) });
+    render(<GlobalSearch />);
+    await user.click(screen.getByRole("button", { name: /^Search workspace/ }));
+    const input = await screen.findByRole("textbox", { name: "Search workspace resources" });
+    await user.type(input, "planning");
+    await user.keyboard("{Enter}");
+    await screen.findByRole("link", { name: "First" });
+    await user.type(input, "x");
+    await user.keyboard("{Backspace}");
+    await user.click(screen.getByRole("button", { name: "Load more results" }));
+    expect(await screen.findByRole("link", { name: "Second" })).toBeDefined();
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/v1/search?q=planning&cursor=next", expect.anything());
+  });
+
+  it("keeps the original search open for a modified result click", async () => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ data: [{ id: "one", type: "document", title: "Document" }], page: { nextCursor: null } }) });
+    render(<GlobalSearch />);
+    await user.click(screen.getByRole("button", { name: /^Search workspace/ }));
+    await user.type(await screen.findByRole("textbox", { name: "Search workspace resources" }), "test");
+    await user.keyboard("{Enter}");
+    const link = await screen.findByRole("link", { name: "Document" });
+    const preventNavigation = (event: MouseEvent) => event.preventDefault();
+    document.addEventListener("click", preventNavigation, true);
+    fireEvent.click(link, { ctrlKey: true });
+    document.removeEventListener("click", preventNavigation, true);
+    expect(screen.getByRole("dialog")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Document" })).toBeDefined();
   });
 
   it("opens a search result using its authorized resource route", async () => {
@@ -228,6 +282,17 @@ describe("global workspace search", () => {
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("alert")).toBeDefined();
     expect(screen.queryByRole("link", { name: "Unsafe task" })).toBeNull();
+  });
+
+  it.each([undefined, "", "   ", "task\n1", "\ud800"])("does not create a research link for invalid task ID %s", async (id) => {
+    const user = userEvent.setup();
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ data: [{ id, type: "research", title: "Invalid task" }], page: { nextCursor: null } }) });
+    render(<GlobalSearch />);
+    await user.click(screen.getByRole("button", { name: /^Search workspace/ }));
+    await user.type(await screen.findByRole("textbox", { name: "Search workspace resources" }), "task");
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Invalid task" })).toBeNull();
   });
 
   it("groups only returned supported types and preserves document and topic IDs", async () => {

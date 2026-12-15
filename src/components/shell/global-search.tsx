@@ -44,10 +44,14 @@ export function GlobalSearchShortcutButton({
   showHint?: boolean;
   className?: string;
 }) {
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+
   return (
     <Button
       type="button"
       variant={variant}
+      disabled={!hydrated}
       aria-haspopup="dialog"
       aria-keyshortcuts="Control+K Meta+K"
       onClick={() => window.dispatchEvent(new Event(openGlobalSearchEvent))}
@@ -204,10 +208,10 @@ export function GlobalSearch() {
       const payload: unknown = await response.json();
       if (controller.signal.aborted) return;
       const page = getSearchPage(payload);
-      if (!page) throw new Error("response");
+      if (!page || (cursor && page.nextCursor === cursor)) throw new Error("response");
       setResults((current) => cursor ? [...current, ...page.results] : page.results);
       setNextCursor(page.nextCursor);
-      setStatus(cursor || page.results.length ? "results" : "empty");
+      setStatus(page.results.length || page.nextCursor || (cursor && results.length) ? "results" : "empty");
     } catch (error) {
       if (controller.signal.aborted) return;
       const reason = error instanceof Error ? error.message : "request";
@@ -263,7 +267,6 @@ export function GlobalSearch() {
       controllerRef.current?.abort();
       controllerRef.current = null;
       if (status === "loading") setStatus("idle");
-      setNextCursor(null);
       setLoadingMore(false);
       setMoreError("");
     }
@@ -300,7 +303,7 @@ export function GlobalSearch() {
               </DialogClose>
             </div>
           </form>
-          <div className="max-h-[60vh] overflow-y-auto px-4 py-4 sm:px-5" aria-live="polite" aria-busy={status === "loading" || loadingMore}>
+          <div className="max-h-[60vh] overflow-y-auto px-4 py-4 sm:px-5" aria-live="polite">
              {status === "idle" && <p data-motion="content" className="py-6 text-center text-sm text-muted-foreground">Search your authorized workspace resources.</p>}
              {status === "loading" && <p data-motion="content" role="status" className="py-6 text-center text-sm text-muted-foreground">Searching your workspace...</p>}
              {status === "empty" && <p data-motion="content" role="status" className="py-6 text-center text-sm text-muted-foreground">No results found for &ldquo;{submittedQuery}&rdquo;.</p>}
@@ -312,7 +315,7 @@ export function GlobalSearch() {
             )}
              {status === "results" && (
                <>
-                  <p role="status" className="mb-3 text-xs text-muted-foreground">{results.length} {results.length === 1 ? "result" : "results"} for &ldquo;{submittedQuery}&rdquo;.</p>
+                  <p role="status" className="mb-3 text-xs text-muted-foreground">{results.length === 0 && nextCursor ? <>No results on this page for &ldquo;{submittedQuery}&rdquo;. More pages are available.</> : <>{results.length} {results.length === 1 ? "result" : "results"} for &ldquo;{submittedQuery}&rdquo;.</>}</p>
                 <ul aria-label="Search results" className="space-y-5">
                   {searchGroups.map(({ type, label }) => {
                     const group = results.filter((result) => result.type === type);
@@ -322,7 +325,7 @@ export function GlobalSearch() {
                       <h2 id={headingId} className="type-metadata mb-2 font-semibold">{label}</h2>
                       <ul className="divide-y divide-border border-y border-border">
                         {group.map((result) => <li key={`${result.type}:${result.id}`} data-motion="content" className="px-2 py-3 transition-colors hover:bg-muted/30">
-                          <article><h3 className="text-sm font-medium"><Link href={getSearchResultHref(result)} onClick={() => handleOpenChange(false)} className="rounded-sm underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{result.title}</Link></h3>{result.snippet && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{result.snippet}</p>}</article>
+                          <article><h3 className="text-sm font-medium"><Link href={getSearchResultHref(result)} onClick={(event) => { if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) handleOpenChange(false); }} className="rounded-sm underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{result.title}</Link></h3>{result.snippet && <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{result.snippet}</p>}</article>
                         </li>)}
                       </ul>
                     </section></li>;

@@ -229,6 +229,30 @@ describe("global AI assistant", () => {
     expect(fetchMock.mock.calls.some(([, init]) => (init?.headers as Record<string, string>)?.Accept === "application/json, text/event-stream")).toBe(true);
   });
 
+  it.each([403, 202])("does not render a completed stream from HTTP %s", async (status) => {
+    const user = userEvent.setup();
+    const streamingCaps = { data: { capabilities: { enabled: true, streaming: true }, contexts: [{ type: "general", label: "General" }] } };
+    installFetch(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/v1/assistant/capabilities") return httpResponse(streamingCaps);
+      if (url === "/api/v1/assistant/conversations?") return httpResponse(historyResponse([]));
+      if (url === "/api/v1/assistant/conversations" && init?.method === "POST") return httpResponse(conversation(), 201);
+      if (url === "/api/v1/assistant/conversations/conversation-1") return httpResponse(conversation());
+      if (url.endsWith("/messages")) {
+        const events = 'event: delta\ndata: {"text":"Unconfirmed answer"}\n\nevent: done\ndata: {"conversationId":"conversation-1","messageId":"stream-1"}\n\n';
+        return new Response(events, { status, headers: { "content-type": "text/event-stream" } });
+      }
+      return httpResponse({}, 404);
+    });
+    render(<AssistantWorkspace />);
+    await user.click(await screen.findByRole("button", { name: "New conversation" }));
+    await user.type(await screen.findByRole("textbox", { name: "Message" }), "My question");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.queryByText("Unconfirmed answer")).toBeNull();
+    expect(screen.getByText("My question")).toBeDefined();
+  });
+
   it("retries a rejected message with the same idempotency key", async () => {
     const user = userEvent.setup();
     let attempts = 0;

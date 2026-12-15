@@ -38,6 +38,15 @@ function installFetch(implementation: (input: RequestInfo | URL, init?: RequestI
 }
 
 describe("Discover feed", () => {
+  it("does not report a final empty result after a mocked cursor loop", async () => {
+    const user = userEvent.setup();
+    installFetch(async () => httpResponse(feedResponse([], "same")));
+    render(<DiscoverFeed />);
+    await user.click(await screen.findByRole("button", { name: "Load more stories" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("repeated pagination cursor");
+    expect(screen.queryByText("No stories found")).toBeNull();
+  });
+
   it("stops pagination and explains repeated cursors", async () => {
     const user = userEvent.setup();
     installFetch(async (input) => httpResponse(feedResponse([String(input).includes("cursor=") ? { ...leadStory, id: "second", title: "Second story" } : leadStory], "same")));

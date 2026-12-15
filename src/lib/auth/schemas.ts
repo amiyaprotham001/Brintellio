@@ -1,4 +1,5 @@
 import { z } from "zod";
+export { getSafeNextPath, isSafeNextPath } from "./return-path";
 
 const emailSchema = z.string().trim().email("Enter a valid email address.").max(254, "Use 254 characters or fewer.").transform((value) => value.toLowerCase());
 
@@ -27,19 +28,3 @@ export type SignInValues = z.infer<typeof signInSchema>;
 export type SignUpValues = z.infer<typeof signUpSchema>;
 export type EmailOnlyValues = z.infer<typeof emailOnlySchema>;
 export type PasswordUpdateValues = z.infer<typeof passwordUpdateSchema>;
-
-export function isSafeNextPath(value: unknown): value is string {
-  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//") || value.includes("\\") || /[\u0000-\u001f\u007f]/.test(value)) {
-    return false;
-  }
-
-  try {
-    return new URL(value, "https://brintellio.invalid").origin === "https://brintellio.invalid";
-  } catch {
-    return false;
-  }
-}
-
-export function getSafeNextPath(value: unknown, fallback = "/app"): string {
-  return isSafeNextPath(value) ? value : fallback;
-}

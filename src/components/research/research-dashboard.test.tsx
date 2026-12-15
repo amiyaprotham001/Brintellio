@@ -29,6 +29,12 @@ function installFetch(implementation: (input: RequestInfo | URL, init?: RequestI
 }
 
 describe("research dashboard", () => {
+  it("does not report empty mocked history while a continuation is available", async () => {
+    installFetch(async () => httpResponse(historyResponse([], "next")));
+    render(<Dashboard />);
+    expect(await screen.findByRole("button", { name: "Load more research" })).toBeDefined();
+    expect(screen.queryByText("No research history matches these filters.")).toBeNull();
+  });
   it("keeps the draft editable and rejects form submission before capability is verified", async () => {
     const fetchMock = installFetch(async () => httpResponse({ error: {} }, 404));
     render(<Dashboard />);

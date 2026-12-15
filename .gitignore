@@ -7,3 +7,7 @@ out/
 playwright-report/
 test-results/
 coverage/
+/dist/
+.wrangler/
+.open-next/
+.dev.vars

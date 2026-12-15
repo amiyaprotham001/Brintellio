@@ -2,6 +2,30 @@ import { expect, test } from "@playwright/test";
 import axe from "axe-core";
 import { mockSessionCookie } from "./test-session";
 
+test("mock session navigation becomes actionable only after client startup", async ({ page }) => {
+  await page.context().addCookies([{ name: "sb-127-auth-token", value: mockSessionCookie(), url: "http://127.0.0.1:3101", httpOnly: true, sameSite: "Lax" }]);
+  await page.setViewportSize({ width: 768, height: 900 });
+  let releaseScripts!: () => void;
+  const scriptsReady = new Promise<void>((resolve) => { releaseScripts = resolve; });
+  await page.route("**/_next/static/**", async (route) => {
+    if (route.request().resourceType() === "script") await scriptsReady;
+    await route.continue();
+  });
+  try {
+    await page.goto("/app", { waitUntil: "commit" });
+    const trigger = page.getByRole("button", { name: "Open navigation" });
+    await expect(trigger).toBeDisabled();
+    releaseScripts();
+    await expect(trigger).toBeEnabled();
+    await trigger.click();
+    await expect(page.getByRole("dialog", { name: "Main navigation" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  } finally {
+    releaseScripts();
+  }
+});
+
 test("authenticated shell baseline at mobile, tablet and desktop", async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   await page.context().addCookies([{ name: "sb-127-auth-token", value: mockSessionCookie(), url: "http://127.0.0.1:3101", httpOnly: true, sameSite: "Lax" }]);
@@ -240,4 +264,72 @@ test("direct article navigation preserves encoded and literal percent IDs", asyn
     await expect.poll(() => requests.length).toBeGreaterThan(0);
     expect(requests).toEqual(expect.arrayContaining([expect.stringContaining(`/api/v1/articles/${encoded}`)]));
   }
+});
+
+test("existing product routes remain directly reachable", async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.context().addCookies([{ name: "sb-127-auth-token", value: mockSessionCookie(), url: "http://127.0.0.1:3101", httpOnly: true, sameSite: "Lax" }]);
+  await page.route("**/api/v1/**", (route) => route.fulfill({ status: 404, json: {} }));
+  const paths = [
+    "/app", "/app/discover", "/app/digest", "/app/sources", "/app/research?taskId=task%2F1",
+    "/app/verify", "/app/assistant", "/app/translate", "/app/library", "/app/documents", "/app/listen", "/app/notes",
+    "/app/workspace", "/app/alerts", "/app/settings", "/app/developer", "/app/developer/docs", "/app/developer/api-keys",
+    "/app/developer/usage", "/app/developer/webhooks", "/app/articles/article-1", "/app/topics/topic-1",
+    "/app/documents/document-1", "/app/library/collections/collection-1", "/app/workspace/projects/project-1?workspaceId=workspace-1",
+  ];
+  for (const path of paths) {
+    const response = await page.goto(path, { waitUntil: "domcontentloaded" });
+    expect(response?.status(), path).toBe(200);
+    expect(new URL(page.url()).pathname + new URL(page.url()).search, path).toBe(path);
+    await expect(page.getByRole("main"), path).toBeVisible();
+  }
+});
+
+test("research task query survives back and forward navigation", async ({ page }) => {
+  await page.context().addCookies([{ name: "sb-127-auth-token", value: mockSessionCookie(), url: "http://127.0.0.1:3101", httpOnly: true, sameSite: "Lax" }]);
+  await page.route("**/api/v1/research/**", (route) => route.fulfill({ status: 404, json: {} }));
+  await page.goto("/app/research?taskId=task%2F1");
+  await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Home", exact: true }).click();
+  await expect(page).toHaveURL(/\/app$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app\/research\?taskId=task%2F1$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/\/app$/);
+});
+
+test("search distinguishes completed empty, unavailable and error responses", async ({ page }) => {
+  await page.context().addCookies([{ name: "sb-127-auth-token", value: mockSessionCookie(), url: "http://127.0.0.1:3101", httpOnly: true, sameSite: "Lax" }]);
+  await page.route("**/api/v1/search?*", (route) => {
+    const query = new URL(route.request().url()).searchParams.get("q");
+    if (query === "empty") return route.fulfill({ status: 200, json: { data: [], page: { nextCursor: null } } });
+    return route.fulfill({ status: query === "unavailable" ? 404 : 503, json: {} });
+  });
+  await page.goto("/app");
+  await page.getByRole("button", { name: "Search workspace", exact: true }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Search your workspace" });
+  const input = dialog.getByRole("textbox", { name: "Search workspace resources" });
+  for (const [query, message] of [["empty", "No results found"], ["unavailable", "Workspace search is unavailable"], ["error", "Search could not be completed"]]) {
+    await input.fill(query);
+    await input.press("Enter");
+    await expect(dialog.getByText(message, { exact: false })).toBeVisible();
+    if (query !== "empty") await expect(dialog.getByText("No results found", { exact: false })).toHaveCount(0);
+  }
+  await dialog.getByRole("button", { name: "Close search" }).click();
+});
+
+test("mobile search traps keyboard focus and restores its launcher", async ({ page }) => {
+  await page.context().addCookies([{ name: "sb-127-auth-token", value: mockSessionCookie(), url: "http://127.0.0.1:3101", httpOnly: true, sameSite: "Lax" }]);
+  await page.setViewportSize({ width: 375, height: 900 });
+  await page.goto("/app");
+  const trigger = page.getByRole("button", { name: "Search workspace", exact: true }).first();
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "Search your workspace" });
+  const input = dialog.getByRole("textbox", { name: "Search workspace resources" });
+  await expect(input).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(dialog.getByRole("button", { name: "Close search" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(input).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
 });

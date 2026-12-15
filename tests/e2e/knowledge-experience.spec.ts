@@ -49,3 +49,36 @@ for (const [width, theme] of [[375, "dark"], [1440, "light"]] as const) {
     }
   });
 }
+
+test("synthetic collection detail reflows and distinguishes empty, filtered and unavailable states", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.context().addCookies([{ name: "sb-127-auth-token", value: mockSessionCookie(), url: "http://127.0.0.1:3101", httpOnly: true, sameSite: "Lax" }]);
+  const collection = { id: "fixture-collection", name: "Synthetic collection", itemCount: 1, updatedAt: "2026-12-10T12:00:00Z", actions: { rename: false } };
+  const item = { id: "fixture-item", resourceType: "article", resourceId: "fixture-article", title: longTitle, sourceName: "Synthetic publisher", tags: ["Synthetic tag"], savedAt: "2026-12-10T12:00:00Z", collectionId: collection.id, collectionName: collection.name, actions: { move: false, remove: false } };
+  let state: "populated" | "empty" | "unavailable" = "populated";
+  await page.route("**/api/v1/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname !== "/api/v1/library/collections/fixture-collection" || state === "unavailable") return route.fulfill({ status: 404, json: {} });
+    const items = state === "populated" && !url.searchParams.has("q") ? [item] : [];
+    return route.fulfill({ status: 200, json: { data: { collection, items, collections: [collection], capabilities: { createCollection: false } }, page: { nextCursor: null } } });
+  });
+  for (const viewport of [{ width: 375, height: 844 }, { width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }]) {
+    await page.setViewportSize(viewport);
+    state = "populated";
+    await page.goto("/app/library/collections/fixture-collection");
+    await expect(page.getByRole("heading", { level: 1, name: "Synthetic collection" })).toBeVisible();
+    await expect(page.getByRole("link", { name: longTitle })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+    await page.getByRole("searchbox", { name: "Search saved items" }).fill("no matches");
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await expect(page.getByRole("region", { name: "No saved items match these filters" })).toBeVisible();
+    state = "empty";
+    await page.goto("/app/library/collections/fixture-collection");
+    await expect(page.getByRole("region", { name: "This collection is empty" })).toBeVisible();
+    state = "unavailable";
+    await page.goto("/app/library/collections/fixture-collection");
+    await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry library" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "This collection is empty" })).toHaveCount(0);
+  }
+});

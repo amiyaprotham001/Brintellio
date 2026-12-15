@@ -1,6 +1,10 @@
 import { defineConfig, devices } from "@playwright/test";
 import { existsSync } from "node:fs";
 
+if (Number(process.versions.node.split(".")[0]) >= 26) {
+  throw new Error("Playwright 1.55 trace finalization does not complete reliably on Node 26. Use a supported Node version, such as Node 22, to run browser tests.");
+}
+
 const systemChromePath = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const chromiumExecutablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
   ?? (process.platform === "win32" && existsSync(systemChromePath) ? systemChromePath : undefined);

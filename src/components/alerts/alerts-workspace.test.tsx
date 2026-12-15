@@ -243,4 +243,43 @@ describe("Alerts workspace", () => {
     const call = fetchMock.mock.calls.find(([input]) => input === "/api/v1/alerts/preferences");
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ preferences: [{ id: "email", enabled: false }, { id: "inApp", enabled: true }] });
   });
+
+  it("does not treat an accepted creation as a saved alert", async () => {
+    const user = userEvent.setup();
+    installFetch(async (_input, init) => init?.method === "POST"
+      ? httpResponse({ data: { alert: { ...initialAlert, id: "alert-new", name: "Unconfirmed alert" } } }, 202)
+      : httpResponse(workspaceResponse([])));
+    render(<AlertsWorkspace />);
+    await user.click((await screen.findAllByRole("button", { name: "Create alert" }))[0]);
+    await user.type(screen.getByRole("textbox", { name: "Alert name" }), "Unconfirmed alert");
+    await user.type(screen.getByRole("textbox", { name: "Monitoring topic" }), "Transit");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Alert frequency" }), "daily");
+    await user.click(screen.getByRole("button", { name: "Create alert" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("did not confirm");
+    expect(screen.queryByRole("heading", { name: "Unconfirmed alert" })).toBeNull();
+    expect((screen.getByRole("textbox", { name: "Alert name" }) as HTMLInputElement).value).toBe("Unconfirmed alert");
+    expect((screen.getByRole("button", { name: "Create alert" }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Refresh monitoring configuration" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Create alert" }) as HTMLButtonElement).disabled).toBe(false));
+    expect((screen.getByRole("textbox", { name: "Alert name" }) as HTMLInputElement).value).toBe("Unconfirmed alert");
+  });
+
+  it("does not confirm a contradictory alert status or preference response", async () => {
+    const user = userEvent.setup();
+    installFetch(async (input, init) => {
+      if (String(input) === "/api/v1/alerts/alert-1" && init?.method === "PATCH") return httpResponse({ data: { alert: initialAlert } });
+      if (String(input) === "/api/v1/alerts/preferences" && init?.method === "PATCH") return httpResponse({ data: { preferences: workspaceResponse().data.preferences } });
+      return httpResponse(workspaceResponse());
+    });
+    render(<AlertsWorkspace />);
+    const card = await screen.findByRole("article", { name: /Transit watch/ });
+    await user.click(within(card).getByRole("button", { name: "Pause" }));
+    expect((await within(card).findByRole("alert")).textContent).toContain("did not confirm");
+    expect(within(card).getByText("active")).toBeDefined();
+    await user.click(screen.getByRole("checkbox", { name: /Email notifications/ }));
+    await user.click(screen.getByRole("button", { name: "Save notification preferences" }));
+    expect(await screen.findByText(/did not confirm saved notification preferences/)).toBeDefined();
+    expect(screen.queryByText("Notification preferences were saved by the service.")).toBeNull();
+    expect((screen.getByRole("checkbox", { name: /Email notifications/ }) as HTMLInputElement).checked).toBe(false);
+  });
 });

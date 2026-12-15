@@ -33,8 +33,8 @@ describe("personal library", () => {
     const fetchMock = installFetch(async () => httpResponse(listResponse([], [], false)));
     render(<PersonalLibrary />);
 
-    expect(await screen.findByRole("region", { name: "Your library is ready for its first save" })).toBeDefined();
-    expect(screen.getByText(/Nothing is pre-filled/)).toBeDefined();
+    expect(await screen.findByRole("region", { name: "No saved items returned" })).toBeDefined();
+    expect(screen.getByText(/Saving depends on the relevant service/)).toBeDefined();
     expect(screen.getByRole("link", { name: "Notes & Highlights" }).getAttribute("href")).toBe("/app/notes");
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/library?");
     expect(fetchMock.mock.calls[0]?.[1]?.headers).toEqual({ Accept: "application/json" });
@@ -145,7 +145,7 @@ describe("personal library", () => {
     expect(within(dialog).getByText(/not deletion of the original resource/)).toBeDefined();
     await user.click(within(dialog).getByRole("button", { name: "Remove saved item" }));
 
-    expect(await screen.findByRole("region", { name: "Your library is ready for its first save" })).toBeDefined();
+    expect(await screen.findByRole("region", { name: "No saved items returned" })).toBeDefined();
     expect(fetchMock.mock.calls.some(([input, init]) => String(input) === "/api/v1/library/saved-items/save-1" && init?.method === "DELETE")).toBe(true);
   });
 
@@ -200,7 +200,7 @@ describe("personal library", () => {
     render(<PersonalLibrary />);
     expect(await screen.findByText("Your personal library is not connected yet.")).toBeDefined();
     expect(screen.queryByRole("form", { name: "Create collection form" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Your library is ready for its first save" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "No saved items returned" })).toBeNull();
   });
 
   it("does not navigate malformed collection IDs or unopenable research IDs", async () => {

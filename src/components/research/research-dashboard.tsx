@@ -321,7 +321,7 @@ export function ResearchDashboard({ initialTaskId, submissionAvailable = false }
   }
 
   function loadMore() {
-    if (moreError && urlPage.page > 1) {
+    if (moreError) {
       setLoadingMore(true);
       setMoreError("");
       setHistoryRefresh((value) => value + 1);
@@ -398,7 +398,7 @@ export function ResearchDashboard({ initialTaskId, submissionAvailable = false }
         {historyStatus === "loading" && <p role="status" className="rounded-md border border-border px-4 py-7 text-center text-sm text-muted-foreground">Loading research history...</p>}
         {historyStatus === "error" && <div role="alert" className="rounded-md border border-border px-4 py-6 text-center"><p className="text-sm">{historyError}</p><p className="mt-2 text-xs text-muted-foreground">Required API: GET /api/v1/research</p><Button type="button" variant="outline" className="mt-3" onClick={() => setHistoryRefresh((value) => value + 1)}>Retry history</Button></div>}
         {historyStatus === "ready" && historyIncomplete && <p role="note" className="mb-3 text-sm text-muted-foreground">Some history entries had invalid task IDs and are not shown.</p>}
-        {historyStatus === "ready" && history.length === 0 && <p className="rounded-md border border-border px-4 py-8 text-center text-sm text-muted-foreground">{historyIncomplete ? "No usable research history entries are shown." : "No research history matches these filters."}</p>}
+        {historyStatus === "ready" && history.length === 0 && !nextCursor && !moreError && <p className="rounded-md border border-border px-4 py-8 text-center text-sm text-muted-foreground">{historyIncomplete ? "No usable research history entries are shown." : "No research history matches these filters."}</p>}
         {historyStatus === "ready" && history.length > 0 && <ul className="divide-y divide-border rounded-lg border border-border bg-card px-4 sm:px-5">{history.map((item) => {
           const hasReport = item.status === "completed" || item.status === "completed_with_limitations";
           const reportVisible = displayedTaskIds.includes(item.id);
@@ -419,7 +419,7 @@ export function ResearchDashboard({ initialTaskId, submissionAvailable = false }
           </li>;
         })}</ul>}
         {moreError && <p role="alert" className="mt-3 text-sm text-destructive">{moreError}</p>}
-        {historyStatus === "ready" && nextCursor && urlPage.page < MAX_URL_PAGE && <div className="mt-4 text-center"><Button type="button" variant="outline" onClick={loadMore} disabled={loadingMore}>{loadingMore && <LoaderCircle aria-hidden="true" className="animate-spin" />}{loadingMore ? "Loading more..." : moreError ? "Retry loading research" : "Load more research"}</Button></div>}
+        {historyStatus === "ready" && (moreError || (nextCursor && urlPage.page < MAX_URL_PAGE)) && <div className="mt-4 text-center"><Button type="button" variant="outline" onClick={loadMore} disabled={loadingMore}>{loadingMore && <LoaderCircle aria-hidden="true" className="animate-spin" />}{loadingMore ? "Loading more..." : moreError ? "Retry loading research" : "Load more research"}</Button></div>}
       </section>
     </div>
   );

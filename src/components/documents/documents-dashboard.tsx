@@ -201,17 +201,17 @@ export function DocumentsDashboard() {
       if (!result) throw new Error("response");
       return result;
     }, (current, incoming) => ({ items: [...current.items, ...incoming.items], nextCursor: incoming.nextCursor }))
-      .then(({ result, loadedPages }) => {
+      .then(({ result, loadedPages, cursorLoop }) => {
         if (controller.signal.aborted) return;
         listInFlight.current = false;
         loadedCursors.current = cursors;
         pollPage.current = 0;
         loadedFilterKey.current = urlFilterKey;
         setDocuments(result.items);
-        setNextCursor(result.nextCursor);
+        setNextCursor(cursorLoop ? null : result.nextCursor);
         setListStatus("ready");
         setLoadingMore(false);
-        setMoreError("");
+        setMoreError(cursorLoop ? "The document service returned a repeated pagination cursor. Refresh the list to try again." : "");
         if (loadedPages < urlPage.page) {
           const params = new URLSearchParams(search);
           setUrlPage(params, loadedPages);
@@ -533,7 +533,7 @@ export function DocumentsDashboard() {
         {listStatus === "ready" && hasProcessingDocuments && !moreError && <p role="status" className="mb-3 text-xs text-muted-foreground">One loaded page is checked every five seconds while documents are active. Shown states are the last reported; moved or missing documents may require a full refresh. No processing progress is estimated.</p>}
         {listStatus === "loading" && <p role="status" className="rounded-md border border-border px-4 py-7 text-center text-sm text-muted-foreground">Loading private documents...</p>}
         {listStatus === "error" && <div role="alert" className="rounded-md border border-border px-4 py-6 text-center"><p className="text-sm">{listError}</p><p className="mt-2 text-xs text-muted-foreground">Required API: GET /api/v1/documents</p><Button type="button" variant="outline" className="mt-3" onClick={() => setListRefreshKey((key) => key + 1)}>Retry document list</Button></div>}
-        {listStatus === "ready" && documents.length === 0 && <div className="rounded-lg border border-dashed border-border bg-card px-4 py-10 text-center"><FileText aria-hidden="true" className="mx-auto size-6 text-muted-foreground" /><p className="mt-3 font-editorial text-xl">No documents found</p><p className="mt-2 text-sm text-muted-foreground">{urlFilters.query || urlFilters.status !== "all" || urlFilters.mimeType !== "all" ? "Try changing the search or filters." : currentCapabilities ? "Choose a file above to start an upload." : "Upload is unavailable until the document service provides its capabilities."}</p></div>}
+        {listStatus === "ready" && documents.length === 0 && !nextCursor && !moreError && <div className="rounded-lg border border-dashed border-border bg-card px-4 py-10 text-center"><FileText aria-hidden="true" className="mx-auto size-6 text-muted-foreground" /><p className="mt-3 font-editorial text-xl">No documents found</p><p className="mt-2 text-sm text-muted-foreground">{urlFilters.query || urlFilters.status !== "all" || urlFilters.mimeType !== "all" ? "Try changing the search or filters." : currentCapabilities ? "Choose a file above to start an upload." : "Upload is unavailable until the document service provides its capabilities."}</p></div>}
 
          {listStatus === "ready" && documents.length > 0 && <ul className="divide-y divide-border rounded-lg border border-border bg-card px-4 sm:px-5">{documents.map((item) => <li key={item.id} className="min-w-0 py-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">

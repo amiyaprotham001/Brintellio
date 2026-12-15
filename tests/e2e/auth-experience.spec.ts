@@ -49,6 +49,17 @@ test("auth routes render in light and dark at mobile and desktop", async ({ page
   }
 });
 
+test("mock sign-in returns to settings with its query", async ({ page }) => {
+  const destination = "/app/settings?tab=security";
+  await page.goto(destination);
+  await expect(page).toHaveURL(/\/login\?next=/);
+  expect(new URL(page.url()).searchParams.get("next")).toBe(destination);
+  await page.getByLabel("Email address").fill("responsive@example.test");
+  await page.getByLabel("Password", { exact: true }).fill("p34-synthetic-only-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/app/settings\\?tab=security$`));
+});
+
 test("keyboard sign-in retains a protected path and query with mock auth", async ({ page }, testInfo) => {
   const destination = "/app/library?type=document&page=2";
   await page.setViewportSize({ width: 1440, height: 900 });

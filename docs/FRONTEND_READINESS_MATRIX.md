@@ -23,11 +23,11 @@ No production operation was verified live in the accepted audit. "Implemented lo
 |---|---|---|---|
 | Public home, features, about and static navigation | UI ready; static interactions are local | Actual public routes and page tests; no service required to read them | Render factual, approved content and working links; do not market pending capabilities as active. |
 | Pricing | UI ready; billing/prices planned | Pricing page exists; pricing and billing are undecided | Explain pricing status without price, plan, entitlement or checkout claims. |
-| Contact | UI ready, backend pending | Local validation only; no delivery channel | Explain that values are not sent; do not label local validation as message delivery or offer a send CTA. |
-| Privacy and terms | UI ready, approved content pending | Both routes explicitly contain draft outlines | Keep draft status prominent; do not imply an effective policy or legal commitment. |
+| Contact | UI ready, backend pending | Local validation only; no delivery channel | Explain that values are not sent; do not label local validation as message delivery or offer a send CTA. Owner/backend blockers: an approved secure delivery target, abuse controls, and a reviewed handling and retention policy. |
+| Privacy and terms | UI ready, approved content pending | Both routes are unpublished status notices | Keep unavailable status prominent; do not imply an effective policy or legal commitment. |
 | Login, registration, verification, reset, sign-out, profile/password | UI ready, target service unverified | Supabase SSR Auth code exists; current configuration, live operations, email and deployment were not verified in the accepted audit | In a configured deployment show existing validated forms; distinguish configuration and service failure. Promote an operation to Live only after safe environment-specific validation. |
 | Theme | Local browser interaction | `next-themes` selection; not an account-synced service | Allow light, dark and system selection; describe browser-local persistence. |
-| Overview and onboarding | UI ready, backend pending | Overview issues six feature-specific requests, not a dashboard aggregate; corresponding local handlers are absent. Development fixtures are explicitly gated. Current endpoint-backed sections use a "Live data" label even when their request fails. | Show orientation and honest unavailable/first-use content; remove misleading live labels, and do not present personal metrics, activity or sample records as real. |
+| Overview and onboarding | UI ready, backend pending | Overview issues six feature-specific requests, not a dashboard aggregate; corresponding feature handlers are absent. No fixture data is shown by the current overview. | Show orientation and honest unavailable/first-use content; do not claim live status, personal metrics or activity without evidence. |
 | Discover, Digest, Sources, Topics, Articles | UI ready, backend pending | Feature clients and proposed contracts exist; corresponding handlers and configured service not verified | Allow navigation and explain unavailable feed/content/saving; never substitute stories, publishers, sources, dates, summaries or follows. |
 | Research and Verify | UI ready, backend pending | Client submission/task/report UI and proposed contracts; no verified jobs or providers | Do not submit or claim a task, result, evidence, citation, verification or completion until supported by an approved service. |
 | Documents, viewer and document chat | UI ready, backend pending | Client UI and proposed upload/view/chat contracts; no verified Worker target, upload signer, object storage (including R2), finalization, parser, range-stream service, retrieval or AI provider | Gate upload/view/search/chat on returned capabilities and validated responses. Browser file checks are preliminary; the service must validate and authorize uploads, content ranges and citation references. No example file contents, upload success, parsed text or citations. Mocked tests are not integration verification. |
@@ -65,3 +65,14 @@ The route-level intent and prohibited data are defined in [the UX specification]
 | Developer overview, docs, keys, usage, webhooks | Informational navigation and planned status. | Public API, key lifecycle, usage numbers and webhook delivery without approved contracts. |
 
 No production service was exercised during the accepted audit or this specification work. A real failure can temporarily make a previously Live operation Unavailable; an unavailable response never establishes an empty account or zero usage.
+
+## Owner And Legal Checklist
+
+Before publishing privacy or terms content, the product owner and legal counsel must establish and approve the applicable facts and wording. The following remain unresolved, not statements of current policy:
+
+- Actual data collected and processing purposes.
+- Processors and other recipients.
+- Storage locations, retention periods, and deletion processes.
+- Cookies and similar technologies.
+- An approved contact method.
+- Governing terms, effective date, and jurisdiction.

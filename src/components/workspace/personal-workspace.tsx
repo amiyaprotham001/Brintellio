@@ -110,15 +110,16 @@ export function PersonalWorkspace() {
     {status === "ready" && workspace && <>
       <section aria-label="Personal workspace overview" className="mt-7 rounded-xl border border-border bg-card p-5 shadow-soft sm:p-7"><div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0"><p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Personal workspace</p><h2 className="mt-2 break-words font-editorial text-2xl tracking-tight sm:text-3xl">{workspace.name}</h2>{workspace.description && <p className="mt-3 max-w-reading whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{workspace.description}</p>}</div><div className="shrink-0 rounded-md border border-border px-4 py-3 text-center"><p className="text-2xl font-semibold tabular-nums">{workspace.projects.length}</p><p className="text-xs text-muted-foreground">{workspace.projects.length === 1 ? "Project" : "Projects"}</p></div></div></section>
 
-      <section aria-labelledby="personal-projects-title" className="mt-9"><div className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><h2 id="personal-projects-title" className="font-editorial text-2xl tracking-tight">Projects</h2><p className="mt-1 text-sm text-muted-foreground">Keep a name and description for each area of work.</p></div>{workspace.createProject && !draft && <Button type="button" onClick={startCreate}><Plus aria-hidden="true" />Create project</Button>}</div>
+      <section aria-labelledby="personal-projects-title" className="mt-9"><div className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><h2 id="personal-projects-title" className="font-editorial text-2xl tracking-tight">Projects</h2><p className="mt-1 text-sm text-muted-foreground">Keep a name and description for each area of work.</p></div>{workspace.createProject && !draft && <Button type="button" disabled={needsRefresh} onClick={startCreate}><Plus aria-hidden="true" />Create project</Button>}</div>
         {!workspace.createProject && <p className="mb-4 text-sm text-muted-foreground">Project creation is not available for this workspace.</p>}
+        {needsRefresh && !draft && <p role="alert" className="mb-4 text-sm text-destructive">The previous creation result could not be confirmed. Refresh the workspace before creating another project.</p>}
         {projectMessage && <p role="status" className="mb-4 rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-sm text-primary">{projectMessage}</p>}
         {draft && <div className="mb-4"><ProjectForm draft={draft} busy={saving} error={formError} canSubmit={!needsRefresh} submitLabel={saving ? "Creating project..." : "Create project"} onChange={(nextDraft) => { setDraft(nextDraft); if (!needsRefresh) setFormError(""); }} onSubmit={(event) => void createProject(event)} onCancel={() => { setDraft(null); setFormError(""); }} /></div>}
         {workspace.projects.length === 0 ? (
           <div className="rounded-xl border border-border bg-muted/20 px-5 py-8 text-center">
             <h3 className="font-editorial text-lg">No projects in your personal workspace</h3>
             <p className="mt-2 text-sm text-muted-foreground">Projects appear here only after the backend returns them.</p>
-            {workspace.createProject && !draft && <Button type="button" variant="outline" className="mt-4" onClick={startCreate}><Plus aria-hidden="true" />Create your first project</Button>}
+            {workspace.createProject && !draft && <Button type="button" variant="outline" className="mt-4" disabled={needsRefresh} onClick={startCreate}><Plus aria-hidden="true" />Create your first project</Button>}
           </div>
         ) : (
           <ul className="grid gap-3 md:grid-cols-2">

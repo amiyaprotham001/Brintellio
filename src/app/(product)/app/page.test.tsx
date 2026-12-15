@@ -33,6 +33,25 @@ afterEach(() => {
 });
 
 describe("workspace overview", () => {
+  it("excludes fictional fixtures in production-mode rendering with mocked unavailable services", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    installFetch({});
+    render(<OverviewPage />);
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.queryByText("Example workspace update")).toBeNull();
+    expect(screen.queryByText("Example: a neighborhood tests shared gardens")).toBeNull();
+    expect(screen.queryByText("Example study: designing shared spaces")).toBeNull();
+    expect(screen.queryByText("Example audio: shared spaces")).toBeNull();
+    expect(screen.queryByText(/Live data/i)).toBeNull();
+  });
+  it("does not label pending mocked requests as received responses", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<OverviewPage />);
+    expect(screen.getByText("Checking for service responses.")).toBeDefined();
+    expect(screen.queryByText("Each area reflects the latest response received for this view.")).toBeNull();
+    expect(screen.queryByText(/Live data/i)).toBeNull();
+  });
+
   it("orients a new user without inventing history, data or fixtures", async () => {
     installFetch();
     render(<OverviewPage />);

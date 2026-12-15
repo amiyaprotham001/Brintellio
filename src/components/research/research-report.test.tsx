@@ -35,6 +35,31 @@ const reportResponse = {
   ],
 };
 
+function expectReportAnchorsScoped(region: HTMLElement) {
+  const contents = within(region).getByRole("group", { name: "Report contents" });
+  const contentsLinks = within(contents).getAllByRole("link");
+  const firstId = contentsLinks[0].getAttribute("href")!.slice(1);
+  const separator = firstId.indexOf("--");
+  expect(separator).toBeGreaterThan(0);
+  const prefix = firstId.slice(0, separator + 2);
+  const ids = Array.from(region.querySelectorAll("[id]"), (node) => node.id);
+  expect(ids.every((id) => id.startsWith(prefix))).toBe(true);
+
+  for (const link of [...contentsLinks, ...within(region).getAllByRole("link", { name: /source details/ })]) {
+    const id = link.getAttribute("href")!.slice(1);
+    expect(ids.filter((candidate) => candidate === id)).toHaveLength(1);
+    expect(Array.from(document.querySelectorAll("[id]")).filter((node) => node.id === id)).toHaveLength(1);
+  }
+
+  for (const element of region.querySelectorAll("[aria-labelledby]")) {
+    for (const id of element.getAttribute("aria-labelledby")!.trim().split(/\s+/)) {
+      const headings = Array.from(region.querySelectorAll("h1, h2, h3, h4, h5, h6")).filter((heading) => heading.id === id);
+      expect(headings).toHaveLength(1);
+    }
+  }
+  return { prefix, ids, hrefs: contentsLinks.map((link) => link.getAttribute("href")) };
+}
+
 describe("research report experience", () => {
   it("resolves citations only to returned HTTPS sources and keeps supported report metadata", () => {
     const report = parseResearchReport(reportResponse, { question: "Fallback question" });
@@ -70,7 +95,9 @@ describe("research report experience", () => {
     const onFollowUp = vi.fn();
     render(<ResearchReportView report={report!} reportId="task-1" partial={false} onFollowUp={onFollowUp} />);
 
+    expectReportAnchorsScoped(screen.getByRole("group", { name: "Completed research report" }));
     expect(screen.getByRole("heading", { name: reportResponse.question })).toBeDefined();
+    expect(screen.getByRole("heading", { name: reportResponse.question, level: 2 })).toBeDefined();
     expect(screen.getByRole("heading", { name: "Executive summary" })).toBeDefined();
     expect(screen.getByText(/research-service output, not publisher source text/i)).toBeDefined();
     expect(screen.getByRole("heading", { name: "Main findings" })).toBeDefined();
@@ -118,21 +145,22 @@ describe("research report experience", () => {
   });
 
   it("keeps anchors unique and scoped when the same report appears twice", () => {
-    const report = parseResearchReport(reportResponse)!;
-    const { container } = render(<><ResearchReportView report={report} reportId="task-1" partial={false} onFollowUp={() => undefined} /><ResearchReportView report={report} reportId="task-1" partial={false} onFollowUp={() => undefined} /></>);
+    const parsed = parseResearchReport(reportResponse)!;
+    const report = { ...parsed, sections: [...parsed.sections, parsed.sections[0]] };
+    const view = (value: typeof report) => <><ResearchReportView report={value} reportId="task-1" partial={false} onFollowUp={() => undefined} /><ResearchReportView report={value} reportId="task-1" partial={false} onFollowUp={() => undefined} /></>;
+    const { container, rerender } = render(view(report));
     const ids = Array.from(container.querySelectorAll("[id]"), (node) => node.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const region of screen.getAllByRole("group", { name: "Completed research report" })) {
-      const contents = within(region).getByRole("group", { name: "Report contents" });
-      for (const link of within(contents).getAllByRole("link")) {
-        const id = link.getAttribute("href")?.slice(1);
-        expect(id && region.contains(document.getElementById(id))).toBe(true);
-      }
-      for (const link of within(region).getAllByRole("link", { name: /source details/ })) {
-        const id = link.getAttribute("href")?.slice(1);
-        expect(id && region.contains(document.getElementById(id))).toBe(true);
-      }
+    const regions = screen.getAllByRole("group", { name: "Completed research report" });
+    expect(regions).toHaveLength(2);
+    const before = regions.map(expectReportAnchorsScoped);
+    expect(before[0].prefix).not.toBe(before[1].prefix);
+    for (const region of regions) {
+      expect(within(region).getAllByRole("heading", { name: "Regional comparison", level: 3 })).toHaveLength(2);
     }
+
+    rerender(view({ ...report }));
+    expect(screen.getAllByRole("group", { name: "Completed research report" }).map(expectReportAnchorsScoped)).toEqual(before);
   });
 
   it("preserves exact source IDs and does not link differently spaced IDs", () => {

@@ -452,7 +452,7 @@ export function DiscoverFeed() {
             <Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((key) => key + 1)}>Try again</Button>
           </div>
         )}
-        {status === "ready" && stories.length === 0 && (
+        {status === "ready" && !moreError && stories.length === 0 && (
           <div className="rounded-md border border-border px-4 py-9 text-center">
             <h2 className="font-editorial text-lg">{nextCursor ? "No stories on this page" : "No stories found"}</h2>
             <p className="mt-2 text-sm text-muted-foreground">{nextCursor ? "More results may be available." : "There are no stories matching these filters. Try changing your search or date range."}</p>

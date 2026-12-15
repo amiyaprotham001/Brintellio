@@ -6,7 +6,7 @@ const routes = [
   "/", "/features", "/pricing", "/about", "/contact", "/privacy", "/terms",
   "/login", "/register", "/forgot-password", "/verify-email", "/reset-password",
   "/app", "/app/discover", "/app/topics/visual-test-topic", "/app/digest",
-  "/app/sources", "/app/articles/visual-test-article", "/app/research", "/app/verify",
+  "/app/sources", "/app/articles/visual-test-article", "/app/research", "/app/research?taskId=visual-test-task", "/app/verify",
   "/app/documents", "/app/documents/visual-test-document", "/app/assistant", "/app/translate",
   "/app/listen", "/app/library", "/app/library/collections/visual-test-collection",
   "/app/notes", "/app/alerts", "/app/settings", "/app/workspace",
@@ -37,16 +37,17 @@ for (const route of routes) {
       await request.fulfill({ status: 503, json: { error: { code: "TEST_SERVICE_UNAVAILABLE" } } });
     });
 
-    for (const theme of ["light", "dark"]) {
-      if (theme === "dark") await page.evaluate(() => sessionStorage.setItem("visual-theme", "dark"));
+    for (const theme of ["light", "dark", "system"]) {
+      if (theme !== "light") await page.evaluate((value) => sessionStorage.setItem("visual-theme", value), theme);
+      await page.emulateMedia({ reducedMotion: "reduce", colorScheme: theme === "system" ? "dark" : "light" });
       for (const viewport of viewports) {
         await page.setViewportSize(viewport);
         await page.goto(route, { waitUntil: "domcontentloaded" });
         await expect(page.getByRole("main")).toBeVisible();
-        await expect(page.locator("html")).toHaveClass(theme === "dark" ? /dark/ : /^(?!.*dark).*$/);
+        await expect(page.locator("html")).toHaveClass(theme === "dark" || theme === "system" ? /dark/ : /^(?!.*dark).*$/);
         await page.waitForLoadState("networkidle", { timeout: 10_000 });
-        const state = route.startsWith("/app") ? "mock-unavailable" : "default";
-        const slug = route.split("?")[0].replace(/^\//, "").replaceAll("/", "--") || "home";
+        const state = route.startsWith("/app") ? "mock-server-error" : "default";
+        const slug = (route.includes("?taskId=") ? "app--research-task" : route.split("?")[0].replace(/^\//, "").replaceAll("/", "--")) || "home";
         const layout = await page.evaluate(() => ({
           viewport: document.documentElement.clientWidth,
           document: document.documentElement.scrollWidth,

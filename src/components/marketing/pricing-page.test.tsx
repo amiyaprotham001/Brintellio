@@ -13,11 +13,13 @@ describe("pricing page", () => {
     expect(screen.queryByRole("table")).toBeNull();
   });
 
-  it("routes account actions to configured auth pages without inventing a plan", () => {
+  it("distinguishes account pages from configured authentication and entitlements", () => {
     render(<PricingPage />);
 
     expect(screen.getByRole("link", { name: /Explore features/ }).getAttribute("href")).toBe("/features");
     expect(screen.getByRole("link", { name: "View contact status" }).getAttribute("href")).toBe("/contact");
     expect(screen.getByText(/contact delivery channel has not been configured/)).toBeDefined();
+    expect(screen.getByText(/A sign-in form and registration status page exist, but authentication depends on configured services/)).toBeDefined();
+    expect(screen.getByText(/Signing in does not establish a plan or entitlement/)).toBeDefined();
   });
 });

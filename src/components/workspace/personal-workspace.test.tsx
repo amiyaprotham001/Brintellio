@@ -78,4 +78,20 @@ describe("Personal workspace", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("not authorized");
     expect(screen.queryByText("No projects in your personal workspace")).toBeNull();
   });
+
+  it("requires a mocked workspace refresh before creating again after an unconfirmed response", async () => {
+    const user = userEvent.setup();
+    installFetch(async (_input, init) => init?.method === "POST" ? httpResponse({}, 503) : httpResponse(workspace));
+    render(<PersonalWorkspace />);
+    await user.click(await screen.findByRole("button", { name: "Create project" }));
+    await user.type(screen.getByRole("textbox", { name: "Project name" }), "Unconfirmed project");
+    await user.click(screen.getByRole("button", { name: "Create project" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be confirmed");
+    expect(screen.queryByText(/Project created and confirmed/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect((screen.getByRole("button", { name: "Create project" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain("Refresh the workspace");
+    await user.click(screen.getByRole("button", { name: "Refresh workspace" }));
+    expect((await screen.findByRole("button", { name: "Create project" }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });

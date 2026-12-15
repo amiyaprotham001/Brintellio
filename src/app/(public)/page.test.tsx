@@ -12,6 +12,7 @@ describe("public landing page", () => {
     expect(screen.getByText(/AI-powered information, research and knowledge intelligence platform in development/)).toBeDefined();
     expect(screen.getByRole("link", { name: /Explore the platform/ }).getAttribute("href")).toBe("/features");
     expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/login?next=%2Fapp");
+    expect(screen.getByText(/Account access and individual tools depend on their configured services/)).toBeDefined();
   });
 
   it("presents the requested workflow and labels the interface as a static concept", () => {

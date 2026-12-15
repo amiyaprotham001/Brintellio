@@ -62,6 +62,7 @@ function parseArticle(value: unknown): ReaderArticle | null {
     if (!isRecord(rawContent) || typeof rawContent.text !== "string" || (rawContent.kind !== "authorized_full_text" && rawContent.kind !== "permitted_excerpt")) return null;
     content = { kind: rawContent.kind, text: rawContent.text };
   }
+  if (data.summaries != null && !Array.isArray(data.summaries)) return null;
   const rawSummaries = Array.isArray(data.summaries) ? data.summaries.map(parseArticleSummary) : [];
   if (rawSummaries.some((summary) => summary === null)) return null;
   const keyPoints = parseKeyPoints(data.keyPoints);
@@ -71,6 +72,7 @@ function parseArticle(value: unknown): ReaderArticle | null {
     if (!isRecord(data.explanation) || typeof data.explanation.text !== "string" || data.explanation.origin !== "ai_generated") return null;
     explanation = { text: data.explanation.text, generatedAt: validDate(data.explanation.generatedAt) };
   }
+  if (data.relatedStories != null && !Array.isArray(data.relatedStories)) return null;
   const relatedStories = Array.isArray(data.relatedStories) ? data.relatedStories.map(parseRelatedStory) : [];
   if (relatedStories.some((story) => story === null)) return null;
 
@@ -140,7 +142,7 @@ export function ArticleReader({ articleId }: { articleId: string }) {
     <div className="page-container py-page">
       <div className="mb-5"><HistoryBackButton /></div>
 
-      {status === "loading" && <div className="reading-column mx-auto" role="status"><span className="sr-only">Loading article...</span><div aria-hidden="true" className="motion-safe:animate-pulse"><div className="h-3 w-28 rounded bg-muted" /><div className="mt-5 h-10 w-4/5 rounded bg-muted" /><div className="mt-4 h-4 w-1/2 rounded bg-muted" /><div className="mt-8 border-t border-border pt-7"><div className="h-4 w-full rounded bg-muted" /><div className="mt-4 h-4 w-full rounded bg-muted" /><div className="mt-4 h-4 w-3/4 rounded bg-muted" /></div></div></div>}
+      {status === "loading" && <div className="reading-column mx-auto"><h1 className="type-title font-editorial">Article</h1><div role="status" className="mt-5"><span className="sr-only">Loading article...</span><div aria-hidden="true" className="motion-safe:animate-pulse"><div className="h-3 w-28 rounded bg-muted" /><div className="mt-5 h-10 w-4/5 rounded bg-muted" /><div className="mt-4 h-4 w-1/2 rounded bg-muted" /><div className="mt-8 border-t border-border pt-7"><div className="h-4 w-full rounded bg-muted" /><div className="mt-4 h-4 w-full rounded bg-muted" /><div className="mt-4 h-4 w-3/4 rounded bg-muted" /></div></div></div></div>}
       {status === "error" && <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-4 py-8 text-center"><h1 className="font-editorial text-xl">Article could not be loaded</h1><p className="text-body mt-2">{error}</p><Button type="button" variant="outline" className="mt-4" onClick={() => setRefreshKey((key) => key + 1)}><RefreshCw aria-hidden="true" /> Try again</Button></div>}
 
       {status === "ready" && article && <>
@@ -153,7 +155,7 @@ export function ArticleReader({ articleId }: { articleId: string }) {
           )} />
           {article.savedItemId && <p className="mt-3 text-sm text-muted-foreground">The article service reports this item as saved. Saving cannot be managed here until the library service is verified.</p>}
 
-          <dl className="mt-5 grid gap-x-6 gap-y-3 border-b border-border pb-5 text-sm sm:grid-cols-2">
+          <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-3 border-b border-border pb-5 text-sm sm:grid-cols-2">
             <div><dt className="font-medium text-muted-foreground">Source</dt><dd className="mt-0.5">{article.publisher ? <Link href={sourceDirectoryHref(article.publisher)} className="break-words underline decoration-border underline-offset-2">{article.publisher}</Link> : "Not provided"}</dd></div>
             <div><dt className="font-medium text-muted-foreground">Publisher website</dt><dd className="mt-0.5">{article.sourceUrl ? <a href={article.sourceUrl} target="_blank" rel="noreferrer" className="underline decoration-border underline-offset-2">Visit source website</a> : "URL not provided"}</dd></div>
             <div className="sm:col-span-2">

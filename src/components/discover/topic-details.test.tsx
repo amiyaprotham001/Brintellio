@@ -50,6 +50,32 @@ function deferred<T>() {
 }
 
 describe("topic details", () => {
+  it("distinguishes a mocked empty page with a cursor from a final empty result", async () => {
+    const user = userEvent.setup();
+    installFetch(async (input) => httpResponse({ ...topicResponse({ stories: String(input).includes("cursor=") ? [topicStory] : [] }), page: { nextCursor: String(input).includes("cursor=") ? null : "next" } }));
+    render(<TopicDetails topicId="topic-1" />);
+    expect(await screen.findByText("No related stories on this page. More results may be available.")).toBeDefined();
+    expect(screen.queryByText("No related stories match these filters.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load more stories" }));
+    expect(await screen.findByRole("link", { name: "Topic-related report" })).toBeDefined();
+  });
+
+  it("reports a mocked cursor loop without claiming no stories match", async () => {
+    const user = userEvent.setup();
+    installFetch(async () => httpResponse({ ...topicResponse({ stories: [] }), page: { nextCursor: "same" } }));
+    render(<TopicDetails topicId="topic-1" />);
+    await user.click(await screen.findByRole("button", { name: "Load more stories" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("repeated pagination cursor");
+    expect(screen.queryByText("No related stories match these filters.")).toBeNull();
+  });
+
+  it("rejects malformed mocked related topics instead of presenting an empty list", async () => {
+    installFetch(async () => httpResponse(topicResponse({ relatedTopics: [{ id: 42, name: "Invalid topic" }] })));
+    render(<TopicDetails topicId="topic-1" />);
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be read");
+    expect(screen.queryByText("No related topics are available.")).toBeNull();
+  });
+
   it("does not retain unrelated stories when a different filter page fails", async () => {
     window.history.replaceState(null, "", "/app/topics/topic-1?q=old&page=2");
     installFetch(async (input) => {

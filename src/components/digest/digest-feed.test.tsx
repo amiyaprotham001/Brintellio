@@ -47,6 +47,25 @@ function installFetch(implementation: (input: RequestInfo | URL, init?: RequestI
 }
 
 describe("Digest experience", () => {
+  it("allows a mocked empty page with a cursor to load later items", async () => {
+    const user = userEvent.setup();
+    installFetch(async (input) => httpResponse(digestResponse({ entries: String(input).includes("cursor=") ? [entry] : [] }, String(input).includes("cursor=") ? null : "next")));
+    render(<DigestFeed />);
+    expect(await screen.findByText("No digest items on this page")).toBeDefined();
+    expect(screen.queryByText("No digest items found")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load more digest items" }));
+    expect(await screen.findByRole("link", { name: "A digest story" })).toBeDefined();
+  });
+
+  it("reports a mocked repeated cursor instead of a final empty digest", async () => {
+    const user = userEvent.setup();
+    installFetch(async () => httpResponse(digestResponse({ entries: [] }, "same")));
+    render(<DigestFeed />);
+    await user.click(await screen.findByRole("button", { name: "Load more digest items" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("repeated pagination cursor");
+    expect(screen.queryByText("No digest items found")).toBeNull();
+  });
+
   it("distinguishes generated summaries, original content, attribution, dates, and backend groups", async () => {
     const user = userEvent.setup();
     installFetch(async () => httpResponse(digestResponse({ groups: [{ id: "group-1", label: "Week supplied by service", entries: [entry] }] })));

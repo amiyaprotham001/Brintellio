@@ -8,21 +8,9 @@ The app includes Supabase SSR email/password authentication routes for sign-in, 
 
 ## Routes and layouts
 
-Route groups organize layouts without changing URLs. Create routes only when their workflows are implemented.
+Route groups organize layouts without changing URLs. The implemented App Router paths are listed in the [canonical route inventory](../ARCHITECTURE.md#4-frontend-architecture); route existence does not imply a connected service. Current public informational paths share `(public)/[section]/page.tsx`, which validates the supported section names. `/register` is the registration status/form route. Research task selection uses `/app/research?taskId=...`, not a task-ID path segment. Keep this document focused on layout and component boundaries rather than duplicating the route inventory.
 
-```text
-src/app/
-  layout.tsx                    # existing root providers, metadata, globals
-  (marketing)/                  # public landing and approved informational pages
-  (auth)/                       # public sign-in, sign-up, recovery, auth callback
-  (product)/app/                # protected product layout and feature routes
-    layout.tsx                  # existing shell with session verification
-    page.tsx                    # existing /app overview
-    loading.tsx, error.tsx      # existing segment boundaries
-  api/v1/                       # planned handlers only for actual HTTP contracts
-```
-
-The root layout owns shared theme, tooltip, and toast providers. Marketing and auth layouts should share public branding without the product shell. The product layout should validate the session for navigation UX and reuse the existing responsive shell and page header. A layout redirect is not authorization: every protected read and mutation must independently verify access. Add root error and not-found boundaries when those flows are implemented.
+The root layout owns shared theme and toast providers. The public and auth layouts share public branding without the product shell. The product layout validates the session for navigation UX and reuses the existing responsive shell and page header. A layout redirect is not authorization: every protected read and mutation must independently verify access.
 
 ## Feature and component boundaries
 

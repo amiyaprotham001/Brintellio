@@ -13,6 +13,14 @@ vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: auth.creat
 afterEach(() => vi.clearAllMocks());
 
 describe("Supabase auth callback", () => {
+  it.each(["/app/settings?tab=security", "/app/workspace/projects/project%2F1?workspaceId=space%252F1"])("returns to %s after a mocked code exchange", async (destination) => {
+    auth.exchangeCodeForSession.mockResolvedValue({ error: null });
+    auth.createSupabaseServerClient.mockResolvedValue({ auth: { exchangeCodeForSession: auth.exchangeCodeForSession } });
+    const response = await GET(new NextRequest(`https://brintellio.example/auth/callback?code=synthetic-code&next=${encodeURIComponent(destination)}`));
+    expect(response.headers.get("location")).toBe(`https://brintellio.example${destination}`);
+    expect(response.headers.get("location")).not.toContain("synthetic-code");
+  });
+
   it("exchanges a real authorization code and returns only to a same-origin path", async () => {
     auth.exchangeCodeForSession.mockResolvedValue({ error: null });
     auth.createSupabaseServerClient.mockResolvedValue({ auth: { exchangeCodeForSession: auth.exchangeCodeForSession, verifyOtp: auth.verifyOtp } });

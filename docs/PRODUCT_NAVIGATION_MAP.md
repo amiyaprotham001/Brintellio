@@ -2,6 +2,8 @@
 
 **Status:** proposed frontend information architecture, not a claim that any service is live. Baseline: accepted current-state audit of 2026-12-13. Route existence comes from the App Router inventory; service readiness is governed by [the readiness matrix](FRONTEND_READINESS_MATRIX.md). [The UX spec](FRONTEND_UX_SPEC.md) defines screen behavior.
 
+**Current decision:** retain the existing application navigation. The requested product/service catalogue is missing, and this proposal does not establish owner approval for further information-architecture changes. The current shell already has five linked groups; their presence does not establish approval of this proposal or completion of its acceptance criteria.
+
 ## Product Structure
 
 The journey is Discover -> Understand -> Verify -> Listen -> Remember. This is an orientation model, not a required wizard: users can start at any accessible route and move directly between source material, interpretation, evidence, playback and saved knowledge. Never suggest that these handoffs work until their destination capability is confirmed.
@@ -9,7 +11,7 @@ The journey is Discover -> Understand -> Verify -> Listen -> Remember. This is a
 ### Public navigation
 
 - Header: Home `/`, Features `/features`, Pricing `/pricing`, About `/about`; account entry `/login` and `/register`.
-- Footer: Contact `/contact`, Privacy `/privacy`, Terms `/terms`, plus the public links above. Keep legal draft status and contact delivery status visible where relevant.
+- Footer: Contact `/contact`, Privacy `/privacy`, Terms `/terms`, plus the public links above. Keep legal-unavailable status and contact delivery status visible where relevant.
 - Auth routes `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password` use an uncluttered auth layout with a return to `/`. `/auth/callback` is a handler, not navigation.
 
 ### Proposed application navigation
@@ -26,7 +28,7 @@ Use five primary entries, each a link to its landing route. A disclosure adjacen
 
 Settings `/app/settings`, theme and sign-out belong in the account utility area, not the primary hierarchy. Notifications are a clearly labeled utility entry with an unavailable explanation until a service is confirmed. Search is a global utility, not a primary destination. Developer routes remain directly reachable and discoverable through a low-emphasis settings/help link labelled planned; do not promote developer operations in core navigation or expose internal product APIs as a public API.
 
-This is a proposed replacement for the current expanded navigation in `src/components/shell/application-navigation.ts`. It does not hide reachable UI-ready routes merely because their backend is pending. Show a short, text-based readiness label at the destination and, where space permits, in navigation. Provide an explanation on selection; do not present the route itself as disabled if it contains useful status or guidance.
+The current navigation in `src/components/shell/application-navigation.ts` already contains these five linked groups. Retain its existing structure pending the missing catalogue and owner approval; this document does not authorize a further redesign. Do not hide reachable UI-ready routes merely because their backend is pending. Show a short, text-based readiness label at the destination and, where space permits, in navigation. Provide an explanation on selection; do not present the route itself as disabled if it contains useful status or guidance.
 
 ### Every current developer route
 
@@ -41,8 +43,9 @@ If a future approved change is necessary, first inventory inbound/internal links
 ## Context And Navigation
 
 - Treat pathname plus valid query string as the shareable source of route, selected task, applied filters, sort and pagination where already supported. Preserve it through safe sign-in redirects, browser back/forward and result links. Validate return destinations as local paths, reject external/protocol-relative targets, and never use a client-supplied project or workspace ID as authorization.
-- Do not discard a nested target in the product-layout auth fallback. Middleware already attempts to preserve pathname and query, but the layout fallback still defaults to `/app`; this is a required future correction, not a completed fix. Preserve only fragments that can safely be captured client-side; HTTP requests do not transmit fragments. Avoid placing secrets, private content or sensitive search terms into a URL by default; any exception needs product/privacy review.
+- Middleware and the product-layout auth fallback preserve the nested pathname and query as the login return target. A selected research task remains `/app/research?taskId=...`. HTTP requests do not transmit browser fragments, so server redirects cannot preserve them. Avoid placing secrets, private content or sensitive search terms into a URL by default; any exception needs product/privacy review.
 - Preserve a selected project only when it is explicitly selected and authorized. Carry current supported context in existing URL state where available; otherwise retain it in the current session with an explicit return link. Do not invent a cross-page or account-persisted project-selection contract. If the target no longer exists or access is denied, offer a safe return to the owning list without substituting another project.
+- Project links currently include `?workspaceId=...` on `/app/workspace/projects/[projectId]`; the detail view requires this context and checks access through the existing owner-scoped service. A direct project URL without it cannot load the project.
 - Back/return behavior should restore the originating list's valid filter, sort and page state when possible. Direct entry gets a sensible parent link rather than relying on browser history. Never silently reset a task, filter or collection selection.
 
 ## Global Search And Command Entry
@@ -64,11 +67,11 @@ After authenticated entry, offer a compact, dismissible orientation on `/app`: e
 
 ## Navigation Acceptance And Evidence
 
-This proposed hierarchy changes labels/grouping, not URL paths. It is not implemented by this document. Benchmark input and its limitations are in [the task benchmark](COMPETITOR_FRONTEND_BENCHMARK.md); relevant references are Notion's public search/workspace help, not a directly inspected signed-in Brintellio or competitor workflow.
+The current shell contains five groups, but their presence does not establish approval or completion of this proposal. No URL changes are authorized by this document. Benchmark input and its limitations are in [the task benchmark](COMPETITOR_FRONTEND_BENCHMARK.md); relevant references are Notion's public search/workspace help, not a directly inspected signed-in Brintellio or competitor workflow.
 
 - Every existing route must remain reachable by an appropriately labelled link or contextual result. The five group links remain navigable even when their disclosures are expanded; direct access and browser history must not depend on expansion state.
 - Test first use by entering `/app`, dismissing orientation, then locating Discover, Research and Library without blocking an experienced user's direct deep link. This is a future cognitive/interaction test, not observed user research.
 - Test keyboard search entry, result traversal, Enter, Escape and focus restoration at 375, 768 and 1440px; test unavailable separately from a genuine empty response. Do not intercept editable-input shortcuts unless the resulting behavior has been explicitly tested.
-- Preserve only contract-supported, privacy-reviewed query state. A URL's research ID must use the same validation rules at the result producer and destination; current mismatch remains open. Selected project state must not imply an unsupported cross-feature project association.
+- Preserve only contract-supported, privacy-reviewed query state. Research task IDs use the shared navigation validator at search-result production and the `/app/research` destination. Selected project state must not imply an unsupported cross-feature project association.
 - Notification entry and developer links may show honest status pages, but may not fabricate unread counts, API credentials or operational endpoints. An unavailable backend operation is not enabled merely because its page can be opened.
 - Current authenticated screenshots, dark theme, screen-reader and touch behavior have not been inspected for this specification. Capture them before any shell redesign.

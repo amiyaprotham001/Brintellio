@@ -131,60 +131,67 @@ flowchart LR
 
 ## 4. Frontend architecture
 
-This is the canonical target frontend structure. Some routes and workflows are implemented; route entries below describe intended URLs and are not by themselves evidence that each workflow is connected to a live service. Check [frontend implementation status](docs/FRONTEND_ARCHITECTURE.md) before claiming availability. Add route files as product flows are built, not as empty placeholders. Route groups organize layouts and do not appear in URLs.
+This section separates implemented App Router paths from future targets. A route's presence is not evidence that its backend operation is live; consult [frontend implementation status](docs/FRONTEND_ARCHITECTURE.md). Route groups organize layouts and do not appear in URLs. This is the canonical route inventory; other frontend documents link here instead of maintaining competing lists.
 
-### Route groups and URL map
+### Implemented page routes
 
-| App Router location | URL | Purpose |
+| App Router location | URL | Scope |
 |---|---|---|
-| `app/(marketing)/page.tsx` | `/` | Public landing page |
-| `app/(marketing)/about/page.tsx` | `/about` | Product information |
-| `app/(marketing)/privacy/page.tsx` | `/privacy` | Privacy notice |
-| `app/(marketing)/terms/page.tsx` | `/terms` | Terms |
-| `app/(marketing)/security/page.tsx` | `/security` | Publish only approved security information |
-| `app/(marketing)/pricing/page.tsx` | `/pricing` | Add only after pricing is decided |
-| `app/(auth)/login/page.tsx` | `/login` | Sign in |
-| `app/(auth)/register/page.tsx` | `/register` | Registration |
-| `app/(auth)/verify-email/page.tsx` | `/verify-email` | Verification help and resend |
-| `app/(auth)/forgot-password/page.tsx` | `/forgot-password` | Recovery request |
-| `app/(auth)/reset-password/page.tsx` | `/reset-password` | Password reset |
-| `app/(auth)/auth/callback/route.ts` | `/auth/callback` | Supabase auth code/session callback |
-| `app/(product)/app/page.tsx` | `/app` | Authenticated home |
-| `app/(product)/app/discover/page.tsx` | `/app/discover` | Discovery |
-| `app/(product)/app/digest/page.tsx` | `/app/digest` | Digest |
-| `app/(product)/app/research/page.tsx` | `/app/research` | Research tasks |
-| `app/(product)/app/research/[taskId]/page.tsx` | `/app/research/:taskId` | Research task/report |
-| `app/(product)/app/documents/page.tsx` | `/app/documents` | Documents |
-| `app/(product)/app/documents/[documentId]/page.tsx` | `/app/documents/:documentId` | Document detail |
-| `app/(product)/app/listen/page.tsx` | `/app/listen` | Audio library/player |
-| `app/(product)/app/verify/page.tsx` | `/app/verify` | Evidence checks |
-| `app/(product)/app/library/page.tsx` | `/app/library` | Saved knowledge |
-| `app/(product)/app/assistant/page.tsx` | `/app/assistant` | Assistant |
-| `app/(product)/app/alerts/page.tsx` | `/app/alerts` | Alerts |
-| `app/(product)/app/translate/page.tsx` | `/app/translate` | Translation |
-| `app/(product)/app/workspace/page.tsx` | `/app/workspace` | Personal workspace |
-| `app/(product)/app/settings/...` | `/app/settings/*` | Account/preferences settings, added as needed |
-| `app/(product)/app/usage/page.tsx` | `/app/usage` | Usage visibility |
+| `src/app/(public)/page.tsx` | `/` | Public landing page |
+| `src/app/(public)/[section]/page.tsx` | `/features`, `/pricing`, `/about`, `/contact`, `/privacy`, `/terms` | Validated public information sections |
+| `src/app/(auth)/login/page.tsx` | `/login` | Sign-in form |
+| `src/app/(auth)/register/page.tsx` | `/register` | Registration status; public registration is closed |
+| `src/app/(auth)/verify-email/page.tsx` | `/verify-email` | Verification help |
+| `src/app/(auth)/forgot-password/page.tsx` | `/forgot-password` | Recovery request |
+| `src/app/(auth)/reset-password/page.tsx` | `/reset-password` | Password reset |
+| `src/app/(auth)/auth/callback/route.ts` | `/auth/callback` | Auth callback handler, not a page |
+| `src/app/(product)/app/page.tsx` | `/app` | Protected overview |
+| `src/app/(product)/app/alerts/page.tsx` | `/app/alerts` | Alerts status page |
+| `src/app/(product)/app/articles/[articleId]/page.tsx` | `/app/articles/[articleId]` | Article detail |
+| `src/app/(product)/app/assistant/page.tsx` | `/app/assistant` | Assistant status/workspace |
+| `src/app/(product)/app/developer/page.tsx` | `/app/developer` | Developer status |
+| `src/app/(product)/app/developer/api-keys/page.tsx` | `/app/developer/api-keys` | API-key status |
+| `src/app/(product)/app/developer/docs/page.tsx` | `/app/developer/docs` | Developer documentation status |
+| `src/app/(product)/app/developer/usage/page.tsx` | `/app/developer/usage` | Usage status |
+| `src/app/(product)/app/developer/webhooks/page.tsx` | `/app/developer/webhooks` | Webhook status |
+| `src/app/(product)/app/digest/page.tsx` | `/app/digest` | Digest |
+| `src/app/(product)/app/discover/page.tsx` | `/app/discover` | Discovery |
+| `src/app/(product)/app/documents/page.tsx` | `/app/documents` | Documents |
+| `src/app/(product)/app/documents/[documentId]/page.tsx` | `/app/documents/[documentId]` | Document detail |
+| `src/app/(product)/app/library/page.tsx` | `/app/library` | Library |
+| `src/app/(product)/app/library/collections/[collectionId]/page.tsx` | `/app/library/collections/[collectionId]` | Collection detail |
+| `src/app/(product)/app/listen/page.tsx` | `/app/listen` | Listen status/player |
+| `src/app/(product)/app/notes/page.tsx` | `/app/notes` | Notes status |
+| `src/app/(product)/app/research/page.tsx` | `/app/research?taskId=...` | Research; selected task is query state, not a separate route |
+| `src/app/(product)/app/settings/page.tsx` | `/app/settings` | Account settings; tabs use query state |
+| `src/app/(product)/app/sources/page.tsx` | `/app/sources` | Sources |
+| `src/app/(product)/app/topics/[topicId]/page.tsx` | `/app/topics/[topicId]` | Topic detail |
+| `src/app/(product)/app/translate/page.tsx` | `/app/translate` | Translation status/workspace |
+| `src/app/(product)/app/verify/page.tsx` | `/app/verify` | Verification status/workspace |
+| `src/app/(product)/app/workspace/page.tsx` | `/app/workspace` | Workspace |
+| `src/app/(product)/app/workspace/projects/[projectId]/page.tsx` | `/app/workspace/projects/[projectId]` | Project detail |
 
-Versioned request handlers live outside route groups under `app/api/v1/`. Build only handlers required by a browser/API contract. The developer/API-key area is not part of the initial route map. The product shell uses a persistent sidebar on wide screens and a drawer/compact navigation on small screens, with page title, contextual search, notifications, and account controls in the header. Do not show workspace switching until multiple workspaces are supported.
+### Planned or unadopted route targets
 
-### Canonical folder structure
+These URLs are not current routes and must not be linked as implemented destinations. `/security` remains a possible informational route only after approved content exists; `/app/usage` is not the implemented developer status page at `/app/developer/usage`. A path-based `/app/research/[taskId]` is not adopted: selected tasks remain at `/app/research?taskId=...`. Registration uses `/register`, not `/signup`.
+
+Versioned request handlers live outside route groups under `src/app/api/v1/`; only the workspace/project handlers are implemented. The product shell uses a persistent sidebar on wide screens and compact navigation on small screens. Do not show workspace switching until multiple workspaces are supported.
+
+### Illustrative source structure (not a route inventory)
+
+This structural example is separate from the implemented URL inventory above. The parenthesized route groups show the current `(public)`, `(auth)`, and `(product)` organization; `<feature>` and `<resourceId>` are future implementation patterns, not current routes.
 
 ```text
 src/
   app/
-    (marketing)/
+    (public)/
       layout.tsx
       page.tsx
-      about/page.tsx
-      privacy/page.tsx
-      terms/page.tsx
-      security/page.tsx
-      pricing/page.tsx              # after pricing is defined
+      [section]/page.tsx            # implemented validated public sections
     (auth)/
       layout.tsx
       login/page.tsx
-      signup/page.tsx
+      register/page.tsx
       forgot-password/page.tsx
       reset-password/page.tsx
       auth/callback/route.ts
@@ -223,7 +230,7 @@ src/
     env.ts                          # validated public/server environment split
     errors.ts                       # safe error mapping
     utils.ts                        # small, genuinely shared helpers only
-  styles/globals.css
+  app/globals.css
 tests/
   unit/
   integration/

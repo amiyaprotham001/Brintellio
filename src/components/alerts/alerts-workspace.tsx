@@ -62,10 +62,11 @@ function validateDraft(draft: AlertDraft, capabilities: AlertCapabilities) {
   return "";
 }
 
-function AlertForm({ draft, capabilities, busy, error, onChange, onSubmit, onCancel }: {
+function AlertForm({ draft, capabilities, busy, uncertain, error, onChange, onSubmit, onCancel }: {
   draft: AlertDraft;
   capabilities: AlertCapabilities;
   busy: boolean;
+  uncertain: boolean;
   error: string;
   onChange: (draft: AlertDraft) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -84,7 +85,7 @@ function AlertForm({ draft, capabilities, busy, error, onChange, onSubmit, onCan
     {capabilities.sourceFilters.length > 0 && <fieldset aria-invalid={sourcesInvalid || undefined} aria-describedby={sourcesInvalid ? "alert-form-error" : undefined} className="space-y-2 rounded-md border border-border p-3 sm:p-4"><legend className="px-1 text-sm font-medium">Source filters</legend><div className="grid gap-2 sm:grid-cols-2">{capabilities.sourceFilters.map((source) => <label key={source.id} className="flex min-w-0 items-start gap-2 text-sm"><Checkbox checked={draft.sourceIds.includes(source.id)} onCheckedChange={(checked) => onChange({ ...draft, sourceIds: checked === true ? [...new Set([...draft.sourceIds, source.id])] : draft.sourceIds.filter((id) => id !== source.id) })} className="mt-0.5" /><span className="break-words">{source.label}</span></label>)}{draft.sourceIds.filter((id) => !capabilities.sourceFilters.some((source) => source.id === id)).map((id) => <label key={id} className="flex min-w-0 items-start gap-2 text-sm text-muted-foreground"><Checkbox checked onCheckedChange={() => onChange({ ...draft, sourceIds: draft.sourceIds.filter((sourceId) => sourceId !== id) })} className="mt-0.5" /><span className="break-words">Unavailable source filter {id} (remove)</span></label>)}</div></fieldset>}
     {capabilities.schedules.length > 0 ? <label className="block space-y-1.5"><span className="text-sm font-medium">Check frequency <span className="text-destructive">*</span></span><NativeSelect aria-label="Alert frequency" aria-invalid={scheduleInvalid || undefined} aria-describedby={scheduleInvalid ? "alert-form-error" : undefined} required value={draft.scheduleId} onChange={(event) => onChange({ ...draft, scheduleId: event.target.value })}><option value="">Choose a backend-supported schedule</option>{capabilities.schedules.map((schedule) => <option key={schedule.id} value={schedule.id}>{schedule.label}</option>)}</NativeSelect><span className="text-xs text-muted-foreground">Choose only a schedule offered by the monitoring service.</span></label> : <p role="note" className="rounded-md border border-border bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">No schedule options were advertised. This form does not select or imply a monitoring frequency.</p>}
     {error && <p id="alert-form-error" role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p>}
-    <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button><Button type="submit" disabled={busy || !capabilities.scheduler || capabilities.schedules.length === 0}>{busy && <LoaderCircle aria-hidden="true" className="animate-spin" />}{busy ? "Saving..." : draft.id ? "Save alert" : "Create alert"}</Button></div>
+    <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button><Button type="submit" disabled={busy || uncertain || !capabilities.scheduler || capabilities.schedules.length === 0}>{busy && <LoaderCircle aria-hidden="true" className="animate-spin" />}{busy ? "Saving..." : draft.id ? "Save alert" : "Create alert"}</Button></div>
   </form>;
 }
 
@@ -118,6 +119,7 @@ export function AlertsWorkspace() {
   const [draft, setDraft] = useState<AlertDraft | null>(null);
   const [formError, setFormError] = useState("");
   const [formBusy, setFormBusy] = useState(false);
+  const [formUncertain, setFormUncertain] = useState(false);
   const formInFlight = useRef(false);
   const [alertBusyId, setAlertBusyId] = useState<string | null>(null);
   const [alertErrors, setAlertErrors] = useState<Record<string, string>>({});
@@ -142,6 +144,8 @@ export function AlertsWorkspace() {
         setCapabilities(parsed.capabilities);
         setPreferences(parsed.preferences);
         setPreferenceDraft(parsed.preferences);
+        setFormUncertain(false);
+        setFormError("");
         setStatus("ready");
       })
       .catch((error) => {
@@ -175,7 +179,7 @@ export function AlertsWorkspace() {
 
   async function saveAlert(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft || !capabilities?.scheduler || formInFlight.current) return;
+    if (!draft || !capabilities?.scheduler || formInFlight.current || formUncertain) return;
     const validationError = validateDraft(draft, capabilities);
     if (validationError) {
       setFormError(validationError);
@@ -192,6 +196,7 @@ export function AlertsWorkspace() {
         body: JSON.stringify(buildPayload(draft)),
       });
       if (!response.ok) throw new Error(String(response.status));
+      if (response.status !== (isEditing ? 200 : 201)) throw new Error("response");
       const parsed = parseAlertMutation(await response.json());
       if (!parsed || (isEditing && parsed.id !== draft.id)) throw new Error("response");
       setAlerts((current) => isEditing ? current.map((alert) => alert.id === parsed.id ? parsed : alert) : [parsed, ...current]);
@@ -199,6 +204,7 @@ export function AlertsWorkspace() {
     } catch (error) {
       const reason = error instanceof Error ? error.message : "request";
       setFormError(reason === "response" ? "The service did not confirm a valid saved alert. Refresh to check its current state before retrying." : `${alertRequestError(Number(reason))} The result could not be confirmed; refresh before retrying.`);
+      setFormUncertain(true);
     } finally {
       formInFlight.current = false;
       setFormBusy(false);
@@ -216,8 +222,9 @@ export function AlertsWorkspace() {
         body: JSON.stringify({ status: nextStatus }),
       });
       if (!response.ok) throw new Error(String(response.status));
+      if (response.status !== 200) throw new Error("response");
       const parsed = parseAlertMutation(await response.json());
-      if (!parsed || parsed.id !== alert.id) throw new Error("response");
+      if (!parsed || parsed.id !== alert.id || parsed.status !== nextStatus) throw new Error("response");
       setAlerts((current) => current.map((item) => item.id === parsed.id ? parsed : item));
     } catch (error) {
       const reason = error instanceof Error ? error.message : "request";
@@ -259,8 +266,9 @@ export function AlertsWorkspace() {
         body: JSON.stringify({ preferences: submitted.map(({ id, enabled }) => ({ id, enabled })) }),
       });
       if (!response.ok) throw new Error(String(response.status));
+      if (response.status !== 200) throw new Error("response");
       const parsed = parseAlertPreferences(await response.json());
-      if (!parsed) throw new Error("response");
+      if (!parsed || parsed.length !== submitted.length || new Set(parsed.map((item) => item.id)).size !== parsed.length || submitted.some((item) => !parsed.some((returned) => returned.id === item.id && returned.enabled === item.enabled))) throw new Error("response");
       setPreferences(parsed);
       setPreferenceDraft(parsed);
       setPreferencesNotice("Notification preferences were saved by the service.");
@@ -287,7 +295,8 @@ export function AlertsWorkspace() {
       <section aria-label="Monitoring service status" className="mt-6 rounded-lg border border-border bg-muted/20 p-4 sm:p-5"><p className="flex items-start gap-2 text-sm leading-relaxed"><BellRing aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" /><span>{capabilities.create || alerts.length > 0 ? "Monitoring configuration was returned by the backend. Listed status, filters, schedules, and controls reflect that service response." : "The backend has not enabled alert creation or returned any active alert configuration."}</span></p></section>
 
       <section aria-labelledby="active-alerts-title" className="mt-8"><div className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><h2 id="active-alerts-title" className="font-editorial text-2xl tracking-tight">Monitoring alerts</h2><p className="mt-1 text-sm text-muted-foreground">Active and paused statuses and allowed actions are taken from the monitoring service.</p></div>{canCreate && !draft && <Button type="button" onClick={startCreate}><Plus aria-hidden="true" />Create alert</Button>}</div>
-         {draft && capabilities && <div className="mb-4"><AlertForm draft={draft} capabilities={capabilities} busy={formBusy} error={formError} onChange={(nextDraft) => { setDraft(nextDraft); setFormError(""); }} onSubmit={(event) => void saveAlert(event)} onCancel={() => { setDraft(null); setFormError(""); }} /></div>}
+        {formUncertain && <p role="status" className="mb-4 text-sm text-muted-foreground">Refresh monitoring configuration and check the returned alerts before saving another change.</p>}
+         {draft && capabilities && <div className="mb-4"><AlertForm draft={draft} capabilities={capabilities} busy={formBusy} uncertain={formUncertain} error={formError} onChange={(nextDraft) => { setDraft(nextDraft); if (!formUncertain) setFormError(""); }} onSubmit={(event) => void saveAlert(event)} onCancel={() => { setDraft(null); if (!formUncertain) setFormError(""); }} /></div>}
         {!canCreate && <p role="status" className="mb-4 rounded-md border border-border px-4 py-3 text-sm text-muted-foreground">Alert creation is unavailable until the service confirms a scheduler, supported frequency and monitoring capability.</p>}
         {alerts.length === 0 ? <div className="rounded-xl border border-border bg-card p-5 text-center shadow-soft sm:p-8"><h3 className="font-editorial text-lg">No alerts returned</h3><p className="mt-2 text-sm leading-relaxed text-muted-foreground">The monitoring service returned no alert records. This does not imply that unreported monitoring is running.</p>{canCreate && !draft && <Button type="button" variant="outline" className="mt-4" onClick={startCreate}><Plus aria-hidden="true" />Create alert</Button>}</div> : <ul className="space-y-3">{alerts.map((alert) => <AlertCard key={alert.id} alert={alert} capabilities={capabilities} busy={alertBusyId === alert.id} error={alertErrors[alert.id] ?? ""} onEdit={() => startEdit(alert)} onStatusChange={(nextStatus) => void changeAlertStatus(alert, nextStatus)} onDelete={() => void deleteAlert(alert)} />)}</ul>}
       </section>

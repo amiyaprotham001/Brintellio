@@ -147,29 +147,12 @@ function ThemeMenu() {
   );
 }
 
-function AccountMenu({ userEmail, accountProfile }: { userEmail: string | null; accountProfile: ShellAccountProfile | null }) {
+function AccountMenu({ userEmail, accountProfile, signingOut, onSignOut, open, onOpenChange }: { userEmail: string | null; accountProfile: ShellAccountProfile | null; signingOut: boolean; onSignOut: () => void; open: boolean; onOpenChange: (open: boolean) => void }) {
   const fullName = accountProfile?.fullName.trim();
   const email = accountProfile?.email ?? userEmail;
-  const [signOutError, setSignOutError] = useState<string | null>(null);
-
-  async function handleSignOut() {
-    setSignOutError(null);
-    try {
-      const result = await signOut();
-      if (result.error) {
-        setSignOutError(result.error);
-        notifyError(result.error);
-      }
-    } catch (error) {
-      unstable_rethrow(error);
-      const message = "Sign out could not be completed. Please try again.";
-      setSignOutError(message);
-      notifyError(message);
-    }
-  }
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
@@ -186,8 +169,7 @@ function AccountMenu({ userEmail, accountProfile }: { userEmail: string | null; 
         {email ? <p className="break-all px-2 pb-2 text-xs leading-relaxed text-muted-foreground">{email}</p> : !fullName ? <p className="break-all px-2 pb-2 text-xs leading-relaxed text-muted-foreground">Signed in to Brintellio</p> : null}
         <DropdownMenuSeparator />
         {applicationUtilityNavigation.map(({ href, menuLabel, planned }) => <DropdownMenuItem key={href} asChild><Link href={href}>{menuLabel}{planned && <span className="ml-auto text-xs text-muted-foreground">Planned</span>}</Link></DropdownMenuItem>)}
-        <DropdownMenuItem onSelect={(event) => { event.preventDefault(); void handleSignOut(); }}>Sign out</DropdownMenuItem>
-        {signOutError && <p role="alert" className="mx-2 my-2 rounded-md border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">{signOutError}</p>}
+        <DropdownMenuItem disabled={signingOut} onSelect={(event) => { event.preventDefault(); onSignOut(); }}>{signingOut ? "Signing out..." : "Sign out"}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -220,13 +202,43 @@ export function ApplicationShell({ children, player, userEmail = null, accountPr
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const route = `${pathname}?${searchParams.toString()}`;
+  const [hydrated, setHydrated] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileNavigation, setMobileNavigation] = useState({ route, open: false });
   const mobileOpen = mobileNavigation.route === route && mobileNavigation.open;
   const desktopSidebarRef = useRef<HTMLElement>(null);
   const [currentAccountProfile, setCurrentAccountProfile] = useState(accountProfile);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const signOutPending = useRef(false);
+
+  async function handleSignOut() {
+    if (signOutPending.current) return;
+    signOutPending.current = true;
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      const result = await signOut();
+      if (result.error) {
+        setAccountMenuOpen(false);
+        setSignOutError(result.error);
+        notifyError(result.error);
+      }
+    } catch (error) {
+      unstable_rethrow(error);
+      const message = "Sign out could not be completed. Please try again.";
+      setAccountMenuOpen(false);
+      setSignOutError(message);
+      notifyError(message);
+    } finally {
+      signOutPending.current = false;
+      setSigningOut(false);
+    }
+  }
   useEffect(() => {
     setMobileNavigation({ route, open: false });
+    setHydrated(true);
   }, [route]);
   useEffect(() => {
     const desktop = window.matchMedia?.("(min-width: 1024px)");
@@ -246,7 +258,7 @@ export function ApplicationShell({ children, player, userEmail = null, accountPr
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-[var(--header-height)] shrink-0 items-center gap-1 border-b border-border bg-background px-2 sm:gap-2 sm:px-6 lg:static lg:px-8">
           <Dialog open={mobileOpen} onOpenChange={setMobileOpen}>
-            <DialogTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label="Open navigation" className="-ml-2 !h-[44px] !w-[44px] shrink-0 lg:hidden"><Menu aria-hidden="true" /></Button></DialogTrigger>
+            <DialogTrigger asChild><Button type="button" variant="ghost" size="icon" aria-label="Open navigation" disabled={!hydrated} className="-ml-2 !h-[44px] !w-[44px] shrink-0 lg:hidden"><Menu aria-hidden="true" /></Button></DialogTrigger>
             <DialogContent data-motion="drawer" data-side="left" onCloseAutoFocus={(event) => {
               if (window.matchMedia?.("(min-width: 1024px)").matches) {
                 event.preventDefault();
@@ -259,9 +271,9 @@ export function ApplicationShell({ children, player, userEmail = null, accountPr
               <Sidebar onNavigate={() => setMobileOpen(false)} />
             </DialogContent>
           </Dialog>
-          <Button type="button" variant="ghost" size="icon" className="-ml-2 hidden lg:inline-flex" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+          <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" className="-ml-2 hidden lg:inline-flex" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
             {collapsed ? <PanelLeftOpen aria-hidden="true" /> : <PanelLeftClose aria-hidden="true" />}
-          </Button>
+          </Button></TooltipTrigger><TooltipContent>{collapsed ? "Expand sidebar" : "Collapse sidebar"}</TooltipContent></Tooltip>
           <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-border lg:block" />
           <Breadcrumbs />
           <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-2">
@@ -269,9 +281,10 @@ export function ApplicationShell({ children, player, userEmail = null, accountPr
             <NotificationCenter />
             <ThemeMenu />
             <span aria-hidden="true" className="mx-1 hidden h-6 w-px bg-border sm:block" />
-            <AccountMenu userEmail={userEmail} accountProfile={currentAccountProfile} />
+            <AccountMenu userEmail={userEmail} accountProfile={currentAccountProfile} signingOut={signingOut} onSignOut={() => void handleSignOut()} open={accountMenuOpen} onOpenChange={setAccountMenuOpen} />
           </div>
         </header>
+        {signOutError && <p role="alert" className="mx-2 my-2 rounded-md border border-destructive/30 bg-destructive/5 p-2 text-sm text-destructive sm:mx-6 lg:mx-8">{signOutError}</p>}
         <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 overflow-x-hidden overscroll-y-contain lg:min-h-0 lg:overflow-y-auto"><div key={pathname} data-motion="page" className="min-h-full w-full">{children}</div></main>
         {player}
       </div>

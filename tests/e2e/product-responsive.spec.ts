@@ -10,6 +10,7 @@ const productRoutes = [
   "/app/sources",
   "/app/articles/responsive-article",
   "/app/research",
+  "/app/research?taskId=task-responsive",
   "/app/verify",
   "/app/documents",
   "/app/documents/responsive-document",
@@ -31,10 +32,12 @@ const productRoutes = [
 ];
 
 const viewports = [
-  { name: "small mobile", width: 375, height: 812 },
+  { name: "small mobile", width: 375, height: 844 },
+  { name: "requested mobile", width: 390, height: 844 },
   { name: "large mobile", width: 430, height: 932 },
   { name: "tablet", width: 768, height: 1024 },
   { name: "desktop", width: 1366, height: 900 },
+  { name: "requested desktop", width: 1440, height: 900 },
   { name: "wide desktop", width: 1920, height: 1080 },
 ];
 const longToken = "ExtremelyLongUnbrokenReferenceToken".repeat(8);
@@ -78,8 +81,8 @@ async function installResponsiveApis(page: import("@playwright/test").Page) {
     title: `Audio briefing ${longToken}`,
     audioUrl: "https://media.example.test/responsive-audio.wav",
     resource: { type: "article", id: "responsive-article", title: story.title },
-    durationSeconds: 600,
-    positionSeconds: 90,
+    durationSeconds: 60,
+    positionSeconds: 9,
     lastPlayedAt: "2026-12-10T10:00:00.000Z",
     transcript: `Transcript ${longToken}`,
     actions: { queue: true },
@@ -160,7 +163,7 @@ async function installResponsiveApis(page: import("@playwright/test").Page) {
       body = { data: { items: [audio], recentlyPlayed: [audio], continueListening: [audio], capabilities: { queue: true, playbackRates: [0.75, 1, 1.25] } }, page: { nextCursor: null } };
       status = 200;
     } else if (path === "/api/v1/audio/history/responsive-audio") {
-      body = { data: { id: "responsive-audio", positionSeconds: 90, durationSeconds: 600, completed: false } };
+      body = { data: { id: "responsive-audio", positionSeconds: 9, durationSeconds: 60, completed: false } };
       status = 200;
     } else if (path === "/api/v1/research") {
       body = { data: [task], page: { nextCursor: null }, meta: { requestId: "responsive-test" } };
@@ -340,6 +343,12 @@ test("populated readers, reports, forms, and the audio player fit each device cl
 
     await page.goto("/app/articles/responsive-article", { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: /responsive story/i })).toBeVisible();
+    const metadata = await page.locator("article > dl").first().evaluate((element) => ({
+      viewport: document.documentElement.clientWidth,
+      fragments: Array.from(element.querySelectorAll("a, time")).flatMap((node) => Array.from(node.getClientRects(), (rect) => ({ left: rect.left, right: rect.right }))),
+    }));
+    expect(metadata.fragments.length, `article metadata exists at ${viewport.name}`).toBeGreaterThanOrEqual(3);
+    expect(metadata.fragments.every(({ left, right }) => left >= -1 && right <= metadata.viewport + 1), `article source and dates wrap at ${viewport.name}: ${JSON.stringify(metadata)}`).toBe(true);
     await expectNoPageOverflow(page, `Article reader at ${viewport.name}`);
     await expect(page.getByRole("progressbar", { name: "Reading progress" })).toHaveCount(0);
 

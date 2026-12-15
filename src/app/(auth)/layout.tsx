@@ -37,7 +37,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
           <div id="auth-content" tabIndex={-1} className="flex flex-1 items-start justify-center py-10 sm:items-center sm:py-14">
             <div className="w-full max-w-md">{children}</div>
           </div>
-          <p className="text-center text-xs leading-5 text-muted-foreground">Legal pages are drafts, not effective terms or a privacy policy. See the <Link className="underline underline-offset-4 hover:text-foreground" href="/terms">terms outline</Link> and <Link className="underline underline-offset-4 hover:text-foreground" href="/privacy">privacy outline</Link>.</p>
+          <p className="text-center text-xs leading-5 text-muted-foreground">Approved terms and privacy policy wording is not published. See the <Link className="underline underline-offset-4 hover:text-foreground" href="/terms">terms status</Link> and <Link className="underline underline-offset-4 hover:text-foreground" href="/privacy">privacy status</Link>.</p>
         </section>
       </div>
     </main>

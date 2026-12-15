@@ -47,6 +47,32 @@ const source = {
 };
 
 describe("source directory", () => {
+  it("rejects malformed mocked recent content rather than reporting it as empty", async () => {
+    installFetch(async () => httpResponse(directoryResponse([{ ...source, recentContent: {} }])));
+    render(<SourceDirectory />);
+    expect((await screen.findByRole("alert")).textContent).toContain("unreadable response");
+    expect(screen.queryByText("No recent content available.")).toBeNull();
+  });
+
+  it("distinguishes a mocked empty page with a cursor from a final empty result", async () => {
+    const user = userEvent.setup();
+    installFetch(async (input) => httpResponse(String(input).includes("cursor=") ? directoryResponse([source]) : directoryResponse([], "next")));
+    render(<SourceDirectory />);
+    expect(await screen.findByText("No sources on this page. More results may be available.")).toBeDefined();
+    expect(screen.queryByText("No sources match this search.")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Load more sources" }));
+    expect(await screen.findByRole("heading", { name: "Catalog publisher" })).toBeDefined();
+  });
+
+  it("reports a mocked cursor loop without claiming no sources match", async () => {
+    const user = userEvent.setup();
+    installFetch(async () => httpResponse(directoryResponse([], "same")));
+    render(<SourceDirectory />);
+    await user.click(await screen.findByRole("button", { name: "Load more sources" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("repeated pagination cursor");
+    expect(screen.queryByText("No sources match this search.")).toBeNull();
+  });
+
   it("does not retain unrelated sources when a different filter page fails", async () => {
     window.history.replaceState(null, "", "/app/sources?q=old&page=2");
     installFetch(async (input) => {

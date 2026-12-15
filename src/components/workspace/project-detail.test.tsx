@@ -52,6 +52,33 @@ describe("Project detail", () => {
     expect(fetchMock.mock.calls[0][1]?.cache).toBe("no-store");
   });
 
+  it.each([
+    { id: "research-1", href: "/app/research?taskId=research-1" },
+    { id: "task /?&%#", href: "/app/research?taskId=task%20%2F%3F%26%25%23" },
+    { id: "x".repeat(201), href: null },
+  ])("links saved research only for navigable task IDs: $href", async ({ id, href }) => {
+    currentProject = { id: "project-1", name: "Climate research", actions: { edit: true, delete: true } };
+    const response = detailResponse();
+    response.data.project.savedResources = [{ id: "save-1", resourceType: "research", resourceId: id, title: "Saved research", savedAt: "2026-10-15T11:00:00Z" }];
+    installFetch(async () => httpResponse(response));
+    render(<ProjectDetailView workspaceId="personal-1" projectId="project-1" />);
+
+    const resources = within(await screen.findByRole("region", { name: "Saved resources" }));
+    expect(resources.getByText("Saved research")).toBeDefined();
+    if (href) expect(resources.getByRole("link", { name: "Saved research" }).getAttribute("href")).toBe(href);
+    else expect(resources.queryByRole("link", { name: "Saved research" })).toBeNull();
+  });
+
+  it("rejects a malformed saved-resource ID without rendering a broken link", async () => {
+    currentProject = { id: "project-1", name: "Climate research", actions: { edit: true, delete: true } };
+    const response = detailResponse();
+    response.data.project.savedResources = [{ id: "save-1", resourceType: "research", resourceId: "\ud800", title: "Malformed research", savedAt: "2026-10-15T11:00:00Z" }];
+    installFetch(async () => httpResponse(response));
+    render(<ProjectDetailView workspaceId="personal-1" projectId="project-1" />);
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Malformed research" })).toBeNull();
+  });
+
   it("edits the project only after a matching backend response", async () => {
     const user = userEvent.setup();
     currentProject = { id: "project-1", name: "Climate research", description: "Study regional adaptation.", updatedAt: "2026-11-01T09:30:00Z", actions: { edit: true, delete: true } };
@@ -103,5 +130,20 @@ describe("Project detail", () => {
 
     expect((await screen.findByRole("alert")).textContent).toContain("not available in your personal workspace");
     expect(screen.queryByRole("heading", { name: "Climate research" })).toBeNull();
+  });
+
+  it("disables project actions after an unconfirmed mocked deletion until reload", async () => {
+    const user = userEvent.setup();
+    currentProject = { id: "project-1", name: "Climate research", description: null, actions: { edit: true, delete: true } };
+    installFetch(async (_input, init) => init?.method === "DELETE" ? httpResponse({}, 503) : httpResponse(detailResponse()));
+    render(<ProjectDetailView workspaceId="personal-1" projectId="project-1" />);
+    await user.click(await screen.findByRole("button", { name: "Delete project" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete project" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("could not be confirmed");
+    expect(screen.queryByRole("heading", { name: "Project deleted" })).toBeNull();
+    expect((screen.getByRole("button", { name: "Delete project" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Edit project" }) as HTMLButtonElement).disabled).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Reload project" }));
+    expect((await screen.findByRole("button", { name: "Delete project" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

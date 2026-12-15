@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { getSupabaseCookieOptions } from "./cookie-options";
+import { getSafeNextPath } from "../auth/return-path";
 
 function isProtectedPath(pathname: string) {
   return pathname === "/app" || pathname.startsWith("/app/");
@@ -8,7 +9,8 @@ function isProtectedPath(pathname: string) {
 
 function redirectToLogin(request: NextRequest, unavailable = false) {
   const url = request.nextUrl.clone();
-  const destination = `${url.pathname}${url.search}`;
+  // HTTP requests do not include browser URL fragments.
+  const destination = getSafeNextPath(`${url.pathname}${url.search}`);
   url.pathname = "/login";
   url.search = "";
   url.searchParams.set("next", destination);
