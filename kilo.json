@@ -1,0 +1,10 @@
+{
+  "$schema": "https://app.kilo.ai/config.json",
+  "mcp": {
+    "polar": {
+      "type": "remote",
+      "url": "https://mcp.polar.sh/mcp/polar-mcp",
+      "enabled": true
+    }
+  }
+}

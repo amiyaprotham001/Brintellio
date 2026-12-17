@@ -64,7 +64,7 @@ describe("workspace overview", () => {
     expect(screen.queryByRole("heading", { name: "Saved knowledge" })).toBeNull();
     expect(screen.queryByText(/Development fixtures|fictional examples/)).toBeNull();
     expect(screen.getByRole("heading", { name: "Service availability" })).toBeDefined();
-    expect(screen.getByText(/Direct Azure API integration is unavailable in this frontend/)).toBeDefined();
+    expect(screen.getByText(/Workspace data uses a same-origin service boundary/)).toBeDefined();
     expect(screen.getByText("Research:").parentElement?.textContent).toContain("No items returned");
     expect(screen.queryByRole("alert")).toBeNull();
     const navigation = screen.getByRole("navigation", { name: "Explore Brintellio" });

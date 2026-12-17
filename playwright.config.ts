@@ -15,7 +15,7 @@ export default defineConfig({
   testDir: "./tests/e2e",
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: 2,
+  workers: process.env.CI ? 1 : 2,
   use: { baseURL: webServerHost, trace: "retain-on-failure" },
   projects: [{
     name: "chromium",

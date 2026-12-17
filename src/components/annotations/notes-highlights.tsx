@@ -27,6 +27,7 @@ function errorCode(status: number) {
   if (status === 401) return "session";
   if (status === 403) return "denied";
   if (status === 404) return "unavailable";
+  if (status === 422) return "resource-unavailable";
   return "request";
 }
 
@@ -35,6 +36,7 @@ function serviceError(error: unknown, mutation = false) {
   const detail = reason === "session" ? "Your session could not be verified. Sign in again."
     : reason === "denied" ? "You do not have permission to access this annotation request."
     : reason === "unavailable" ? "The notes and highlights service or requested resource is unavailable."
+    : reason === "resource-unavailable" ? "Annotations currently support processed private documents only; article annotations are unavailable."
     : reason === "response" ? "The annotation service returned incomplete or invalid data."
     : "The annotation request could not be completed.";
   return mutation ? `${detail} The outcome could not be confirmed. Refresh the list and check before retrying.` : detail;
@@ -518,7 +520,7 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
   const availableKinds: AnnotationKind[] = ["note", "highlight"].filter((kind): kind is AnnotationKind => kind === "note" ? Boolean(capabilities?.createNote) : Boolean(capabilities?.createHighlight));
 
   return <div className="page-container py-8 sm:py-10 lg:py-12">
-    <PageHeader eyebrow="Knowledge · Personal workspace" title="Notes & Highlights" description="Revisit annotations alongside the articles and documents they refer to." actions={<div className="flex flex-wrap gap-2">{availableKinds.map((kind) => <Button key={kind} type="button" variant={kind === "note" ? "default" : "outline"} onClick={() => openCreate(kind)}><Plus aria-hidden="true" />New {kind}</Button>)}<Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={status === "loading"}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}Refresh</Button></div>} />
+    <PageHeader eyebrow="Knowledge · Personal workspace" title="Notes & Highlights" description="Revisit annotations attached to processed private documents. Article annotations are unavailable until a news source is enabled." actions={<div className="flex flex-wrap gap-2">{availableKinds.map((kind) => <Button key={kind} type="button" variant={kind === "note" ? "default" : "outline"} onClick={() => openCreate(kind)}><Plus aria-hidden="true" />New {kind}</Button>)}<Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={status === "loading"}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}Refresh</Button></div>} />
     <div className="mt-5 border-l-2 border-primary/40 pl-4 text-sm leading-relaxed text-muted-foreground"><p>Source links open the article or document, not a specific passage. References are shown as returned by the service.</p><p className="mt-1">Authorship is shown only when provided by the service. This page does not store notes in the browser or claim synchronization.</p></div>
 
     <form onSubmit={applyFilters} className="mt-5 grid gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_9rem_9rem_12rem_10rem_auto] xl:items-end" aria-label="Notes and highlights filters">

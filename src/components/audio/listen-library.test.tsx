@@ -75,7 +75,7 @@ describe("Listen library", () => {
     expect(audioMocks.load).toHaveBeenCalledWith(expect.objectContaining({ id: "audio-1", url: audio.audioUrl, resumePositionSeconds: 90, playbackRates: [0.75, 1, 1.25] }));
     expect(audioMocks.play).toHaveBeenCalledOnce();
     expect(screen.getAllByRole("link", { name: "Morning briefing" })[0]?.getAttribute("href")).toBe("/app/articles/article-1");
-    expect(fetchMock).toHaveBeenCalledWith("/api/v1/audio/library?", expect.objectContaining({ headers: { Accept: "application/json" } }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/audio/library?", expect.objectContaining({ headers: expect.objectContaining({ Accept: "application/json" }) }));
   });
 
   it("hides stale resume points until a refresh begun after the latest save completes", async () => {

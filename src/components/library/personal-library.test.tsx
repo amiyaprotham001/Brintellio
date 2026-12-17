@@ -37,7 +37,7 @@ describe("personal library", () => {
     expect(screen.getByText(/Saving depends on the relevant service/)).toBeDefined();
     expect(screen.getByRole("link", { name: "Notes & Highlights" }).getAttribute("href")).toBe("/app/notes");
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/library?");
-    expect(fetchMock.mock.calls[0]?.[1]?.headers).toEqual({ Accept: "application/json" });
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get("Accept")).toBe("application/json");
   });
 
   it("searches and filters using the library API, then renders returned private resources", async () => {

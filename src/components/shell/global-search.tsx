@@ -303,6 +303,7 @@ export function GlobalSearch() {
               </DialogClose>
             </div>
           </form>
+          <p className="border-b border-border bg-muted/20 px-4 py-2 text-xs text-muted-foreground sm:px-5">Search currently covers processed private documents only. Articles, research, and topics are unavailable until their source services are enabled.</p>
           <div className="max-h-[60vh] overflow-y-auto px-4 py-4 sm:px-5" aria-live="polite">
              {status === "idle" && <p data-motion="content" className="py-6 text-center text-sm text-muted-foreground">Search your authorized workspace resources.</p>}
              {status === "loading" && <p data-motion="content" role="status" className="py-6 text-center text-sm text-muted-foreground">Searching your workspace...</p>}

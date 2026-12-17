@@ -58,7 +58,7 @@ describe("Alerts workspace", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("monitoring service is not connected");
     expect(screen.queryByRole("button", { name: "Create alert" })).toBeNull();
     expect(screen.queryByText("Active")).toBeNull();
-    expect(fetchMock).toHaveBeenCalledWith("/api/v1/alerts", expect.objectContaining({ headers: { Accept: "application/json" } }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/alerts", expect.objectContaining({ headers: expect.objectContaining({ Accept: "application/json" }) }));
   });
 
   it("shows the service-backed empty state when no alerts are returned", async () => {

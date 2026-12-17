@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { updateSupabaseSession } from "./middleware";
 
@@ -7,6 +7,13 @@ vi.mock("@supabase/ssr", () => ({ createServerClient: supabase.createServerClien
 
 const originalUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const originalAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const originalPublishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+
+beforeEach(() => {
+  delete process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+});
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -15,6 +22,8 @@ afterEach(() => {
   else process.env.NEXT_PUBLIC_SUPABASE_URL = originalUrl;
   if (originalAnonKey === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   else process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = originalAnonKey;
+  if (originalPublishableKey === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  else process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = originalPublishableKey;
 });
 
 describe("Supabase route middleware", () => {
@@ -50,7 +59,7 @@ describe("Supabase route middleware", () => {
   it("preserves a protected deep link for an unauthenticated Supabase session", async () => {
     vi.stubEnv("NODE_ENV", "production");
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.example.test";
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "test-anon-key";
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "test-publishable-key";
     supabase.getUser.mockResolvedValue({ data: { user: null }, error: null });
     supabase.createServerClient.mockImplementation((_url, _key, options) => ({
       auth: { getUser: supabase.getUser },
@@ -63,6 +72,7 @@ describe("Supabase route middleware", () => {
     expect(supabase.getUser).toHaveBeenCalledOnce();
     expect(new URL(response.headers.get("location") as string).searchParams.get("next")).toBe("/app/library?collection=reading");
     const options = supabase.createServerClient.mock.calls[0][2];
+    expect(supabase.createServerClient.mock.calls[0][1]).toBe("test-publishable-key");
     expect(options.cookieOptions).toMatchObject({ httpOnly: true, sameSite: "lax", secure: true });
     expect(response.headers.get("cache-control")).toBe("private, no-store");
   });

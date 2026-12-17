@@ -298,7 +298,7 @@ export function DiscoverFeed() {
           method: "DELETE",
           headers: { Accept: "application/json" },
         });
-        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
+        if (!response.ok) throw new Error(response.status === 404 || response.status === 422 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
         if (response.status !== 204) throw new Error("unconfirmed");
         confirmedSaves.current.set(story.id, { revision: ++saveRevision.current, savedItemId: null });
         setStories((current) => current.map((item) => item.id === story.id ? { ...item, savedItemId: null } : item));
@@ -309,7 +309,7 @@ export function DiscoverFeed() {
           headers: { Accept: "application/json", "Content-Type": "application/json" },
           body: JSON.stringify({ resourceType: "article", resourceId: story.id }),
         });
-        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
+        if (!response.ok) throw new Error(response.status === 404 || response.status === 422 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
         if (response.status !== 200 && response.status !== 201) throw new Error("unconfirmed");
         const payload: unknown = await response.json().catch(() => null);
         const data = isRecord(payload) && isRecord(payload.data) ? payload.data : null;

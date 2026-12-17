@@ -15,6 +15,7 @@ import { documentStatusLabel, parseDocumentList, type DocumentItem } from "@/lib
 import { parsePersonalLibrary, type LibrarySavedItem } from "@/lib/library/contracts";
 import { isNavigableResearchTaskId } from "@/lib/research-task-id";
 import { parsePersonalWorkspace, type PersonalWorkspace } from "@/lib/workspace/contracts";
+import { workspaceApiPrefix } from "@/lib/workspace/client";
 
 type LoadState<T> = { status: "loading" } | { status: "ready"; data: T } | { status: "error"; message: string };
 type ResearchItem = { id: string; question: string; status: string; createdAt: string };
@@ -142,7 +143,7 @@ export function OverviewInteractions() {
           setData((current) => ({ ...current, [key]: { status: "error", message: errorMessage(reason, key === "workspace") } } as OverviewStates));
         });
     }
-    load("workspace", "/api/v1/workspaces/personal", parseWorkspace);
+    load("workspace", `${workspaceApiPrefix}/workspaces/personal`, parseWorkspace);
     load("research", "/api/v1/research", parseResearch);
     load("documents", "/api/v1/documents?", (value) => {
       const items = parseDocumentList(value)?.items;
@@ -212,7 +213,7 @@ export function OverviewInteractions() {
 
     <section aria-labelledby="availability-title" className="mt-6 border-t border-border py-6">
       <div className="flex flex-wrap items-start justify-between gap-4"><div><h2 id="availability-title" className="font-editorial text-xl">Service availability</h2>{failures.length > 0 ? <p role="alert" className="mt-2 text-sm text-muted-foreground">Some workspace services could not be loaded. No example data is substituted.</p> : <p className="mt-2 text-sm text-muted-foreground">{loading ? "Checking for service responses." : "Each area reflects the latest response received for this view."}</p>}</div><Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)}><RefreshCw aria-hidden="true" />Refresh overview</Button></div>
-      <p className="mt-3 text-sm text-muted-foreground">Direct Azure API integration is unavailable in this frontend: its endpoint and authentication contract have not been confirmed. The availability below reflects existing same-origin services, including the legacy workspace routes.</p>
+      <p className="mt-3 text-sm text-muted-foreground">Workspace data uses a same-origin service boundary. The backend BFF is enabled only after its approved origin and Supabase settings are configured; unavailable services do not substitute example data.</p>
       <ul className="mt-4 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">{serviceLabels.map(({ key, label }) => {
         const state = data[key];
         const message = state.status === "loading" ? "Checking..." : state.status === "error" ? state.message : key === "workspace" ? (workspace?.projects.length ? "Projects returned." : "Workspace returned; no projects.") : key === "listening" ? (listening.length ? "Unfinished listening returned." : "No unfinished listening returned.") : Array.isArray(state.data) && state.data.length > 0 ? "Items returned." : "No items returned.";

@@ -1,0 +1,25 @@
+# Release Defects And Test Blockers
+
+Date: 2026-12-17  
+Disposition: **STOP - release-quality browser/E2E verification is incomplete.** The local backend/frontend checks passed, but these blockers prevent a release pass.
+
+| ID | Priority | Finding | Evidence / impact | Required action |
+|---|---|---|---|---|
+| TEST-01 | Blocker | Available Node is `v26.15.0`, outside both package engine ranges; Playwright explicitly refuses Node 26. | `npm run test:e2e` exits while loading `playwright.config.ts:5`. Browser did not launch; E2E test count and screenshots are unavailable. | Run on a supported Node version (for example Node 22) and repeat Playwright. Preserve the guard unless the Playwright compatibility issue is resolved and validated. |
+| TEST-02 | Blocker | Existing E2E harness does not start the backend service and uses a mock Supabase server/test fixture mode; several specs intercept API calls. | `playwright.config.ts:27-45`; `tests/e2e/*.spec.ts`. A passing run of these specs alone would not prove real backend response flows. | Add a local backend service to the test harness, configure a safe test database/account, and exercise real backend responses. Keep third-party providers mocked unless explicitly sandbox-configured. |
+| TEST-03 | Blocker | No end-to-end browser run, responsive check, accessibility browser audit, screenshot, console capture, or network capture completed. | Playwright failed before discovery/server startup. See `docs/backend/59-full-test-report.md` and `docs/backend/60-e2e-flow-report.md`. | Rerun all browser suites on supported Node, archive screenshot/trace paths, capture browser console/network errors, and report route/viewport/theme/user state per scenario. |
+| CFG-01 | High | A frontend Supabase URL and public key are present locally, but no isolated test-account credentials were established. The configured E2E harness deliberately substitutes a local mock Supabase service. | Local key names were checked without exposing values; real authentication/profile/session workflows were not attempted. | Provision a dedicated non-production test project and disposable accounts before running real auth or cross-user tests. Do not use production user accounts. |
+| CFG-02 | High | Backend environment and live service dependencies are not configured for this workspace. No backend `.env`, backend API origin, AI provider/key, Polar credentials, or Monetag activation was found. | Backend `.env` absent; `.env.example` leaves backend origin commented and keeps billing/Monetag disabled. No live Research/Verify/AI/translation/audio/checkout/webhook/ad flow was run. | Configure isolated staging/test dependencies and explicit safety limits. Do not enable paid/private providers or live billing as part of local verification. |
+| SEC-01 | High | Account deletion and complete private-data erasure remain an open security/privacy release gate. | Previously confirmed in `docs/backend/56-security-audit.md` and `docs/backend/58-remediation-register.md`; no remediation was part of this test-only task. | Obtain owner/privacy policy approval, implement staged idempotent deletion and retention handling, and add local integration tests before release. |
+| TEST-04 | Medium | Requested failure matrix is only partially represented by isolated unit assertions; there was no single real browser/backend failure-injection run for offline, 401/403/404/409/422/429/500, provider timeout, database outage, queue failure, invalid file, and expired session. | Local simulated coverage is itemized in `docs/backend/59-full-test-report.md`; network-offline browser behavior was not tested. | Add deterministic backend/API contract tests for missing cases and browser tests for user-visible recovery, with only local/sandbox dependencies. |
+| TEST-05 | Medium | Browser test evidence has no run-specific screenshot or trace artifact. Pre-existing `test-results-diagnostic/` files cannot substantiate this run. | Browser never launched; no screenshot output path exists. | Re-run after TEST-01 and archive current-run screenshot/trace artifacts using stable, documented paths. |
+| SEC-08 | Informational | Dependency advisory status remains unverified. | The test task did not run an approved SCA/advisory scan; see `docs/backend/58-remediation-register.md`. | Attach an approved advisory scan before release; this run made no dependency upgrades. |
+
+## Green Checks That Do Not Clear These Defects
+
+- Backend typecheck, lint, build, 132 unit tests, and 33 local integration/migration tests passed.
+- Frontend typecheck, lint, build, and 749 unit/component tests passed.
+- API contract, authorization, migration, and security assertions are present in these local suites, but they are not live deployment/browser coverage.
+- All successful checks were executed with Node 26, which is outside the declared supported engine ranges.
+
+**Release status: NOT PASS / STOP.** Resolve the runtime and real-backend browser harness blockers, run safe external flows only where isolated test dependencies exist, and close the existing SEC-01 High finding before claiming release-quality verification.

@@ -39,7 +39,7 @@ describe("global workspace search", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/search?q=climate+policy",
-      expect.objectContaining({ headers: { Accept: "application/json" } }),
+      expect.objectContaining({ headers: expect.objectContaining({ Accept: "application/json" }) }),
     );
     expect((await screen.findByRole("alert")).textContent).toContain("Workspace search is unavailable");
     expect(screen.queryByRole("list", { name: "Search results" })).toBeNull();

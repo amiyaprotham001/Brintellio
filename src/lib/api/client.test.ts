@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { ApiError, requestJson, requestNoContent } from "./client";
+import { ApiError, fetchApi, requestJson, requestNoContent } from "./client";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -19,8 +19,7 @@ describe("API client", () => {
 
   it("hides server error details and retains the safe code and request ID", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
-      error: { code: "PROJECT_NOT_FOUND", message: "SQL connection string: postgres://secret" },
-      meta: { requestId: "req_123" },
+      error: { code: "PROJECT_NOT_FOUND", message: "SQL connection string: postgres://secret", requestId: "req_123" },
     }), { status: 404 })));
 
     await expect(requestJson("/api/v1/projects/missing", z.unknown())).rejects.toMatchObject({
@@ -38,5 +37,39 @@ describe("API client", () => {
 
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 200 })));
     await expect(requestNoContent("/api/v1/projects/1", { method: "DELETE" })).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("adds a valid request ID and retries a failed safe read once", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError("temporary network failure"))
+      .mockResolvedValueOnce(new Response("ready", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await fetchApi("/api/v1/status");
+    expect(response.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const firstHeaders = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    const secondHeaders = new Headers(fetchMock.mock.calls[1]?.[1]?.headers);
+    expect(firstHeaders.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(secondHeaders.get("x-request-id")).toBe(firstHeaders.get("x-request-id"));
+    expect(fetchMock.mock.calls[0]?.[1]?.credentials).toBe("same-origin");
+    expect(fetchMock.mock.calls[0]?.[1]?.cache).toBe("no-store");
+  });
+
+  it("does not retry mutations and respects caller cancellation", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchApi("/api/v1/projects", { method: "POST", body: "{}" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const controller = new AbortController();
+    const cancelledFetch = vi.fn<typeof fetch>((_input, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    }));
+    vi.stubGlobal("fetch", cancelledFetch);
+    const pending = fetchApi("/api/v1/status", { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toBeDefined();
+    expect(cancelledFetch).toHaveBeenCalledTimes(1);
   });
 });

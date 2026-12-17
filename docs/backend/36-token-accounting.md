@@ -1,0 +1,11 @@
+# AI Token Accounting and Cost Control
+
+**Status:** EVENT CONTRACT AND ATOMIC SQL LEDGER IMPLEMENTED; PLAN INTEGRATION PENDING
+
+`AiUsageEvent` records actor/workspace, request, task, provider/model/version, platform/BYOK mode, input/cached-input/output tokens, estimated and actual USD micro-cost, response-cache status, duration, error, source of usage and registry/prompt versions. Token counts are nullable. Only normalized provider-reported counts populate them. A cache hit is reported as `response_cache` with token counts null, not invented provider zero-token usage.
+
+`actualCostMicrosUsd` must only be populated by a verified adapter when the provider reports billed cost. Rates applied to reported token counts are estimates and remain in `estimatedCostMicrosUsd`. For platform usage, atomic reservations use the maximum estimated request cost and actual/estimated settlement; unknown billability leaves an ambiguous reservation. BYOK has zero platform financial charge but can still record token and rate-derived estimate telemetry. Do not present BYOK estimates as provider invoices.
+
+The migration creates server-managed plan entitlements, user/workspace monthly budget rows, idempotent reservations, usage events, and `get_ai_plan`, `reserve_ai_usage`, `settle_ai_usage`, and `record_ai_usage_event` RPCs. Only `get_ai_plan` is callable by an authenticated user and returns that caller's plan (default Free). Financial reservation/settlement and usage-event RPCs are service-role-only; all sensitive tables deny browser-role access. The trusted backend must authenticate the actor before invoking them and must never expose the Supabase service-role credential. A missing budget rejects inference. Subscription sync, monthly budget provisioning, database repository/service-role wiring, failed-timeout reconciliation and operational dashboards are not configured yet.
+
+The gateway makes one provider attempt. It does not automatically retry timeouts or ambiguous failures. The adapter/repository integration must preserve the same request idempotency key on a client retry, treat duplicate reservations as already processed, and reconcile unknown provider billing before releasing held reservations. Budget/capacity values are owner-controlled deployment policy, not guessed defaults.

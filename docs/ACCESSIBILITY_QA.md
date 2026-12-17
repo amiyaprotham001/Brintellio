@@ -2,7 +2,7 @@
 
 ## Current Checks
 
-Playwright runs axe-core 4.14.1 against WCAG 2.0 A/AA, WCAG 2.1 A/AA, WCAG 2.2 AA, and axe best-practice rules. The automated route suite checks 12 public/authentication routes and 24 authenticated product routes in light and dark themes. Separate audits cover populated Discover, article, document/chat, research, translation, assistant, audio, and workspace interfaces at 375px and 1366px viewports.
+Playwright runs axe-core 4.14.1 against WCAG 2.0 A/AA, WCAG 2.1 A/AA, WCAG 2.2 AA, and axe best-practice rules. The automated route suite lists 12 public/authentication URLs and 27 authenticated product URLs in light and dark themes (26 unique product pathnames; the Research task URL is an additional query-state case). Separate audits cover populated Discover, article, document/chat, research, translation, assistant, audio, and workspace interfaces at 375px and 1366px viewports. The configured browser suite is currently blocked before execution on Node 26; this describes the suite, not a current passing result.
 
 The keyboard checks exercise the authentication skip link, form-error announcements, workspace search opening and Escape/focus restoration, theme-menu arrow/Escape handling, and mobile-navigation Escape/focus restoration. A text-resizing check scales root text to 200% at 320px, 375px, 640px, 768px, and 1280px and checks for horizontal overflow or clipped header controls.
 

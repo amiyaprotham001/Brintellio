@@ -32,12 +32,12 @@ function nextPageResponse(request: NextRequest, protectedPath: boolean) {
 export async function updateSupabaseSession(request: NextRequest) {
   const protectedPath = isProtectedPath(request.nextUrl.pathname);
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) return protectedPath ? redirectToLogin(request) : nextPageResponse(request, false);
+  const publicKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !publicKey) return protectedPath ? redirectToLogin(request) : nextPageResponse(request, false);
 
   let response = nextPageResponse(request, protectedPath);
   try {
-    const supabase = createServerClient(url, anonKey, {
+    const supabase = createServerClient(url, publicKey, {
       cookieOptions: getSupabaseCookieOptions(),
       cookies: {
         getAll: () => request.cookies.getAll(),

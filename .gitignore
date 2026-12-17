@@ -8,6 +8,7 @@ playwright-report/
 test-results/
 coverage/
 /dist/
+/backend/dist/
 .wrangler/
 .open-next/
 .dev.vars

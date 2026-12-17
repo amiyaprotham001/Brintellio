@@ -3,9 +3,13 @@ import { z } from "zod";
 const errorEnvelopeSchema = z.object({
   error: z.object({
     code: z.string().optional(),
+    requestId: z.string().optional(),
   }).optional(),
   meta: z.object({ requestId: z.string().optional() }).optional(),
 });
+
+const DEFAULT_TIMEOUT_MS = 15_000;
+const NETWORK_RETRY_DELAY_MS = 100;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -22,15 +26,53 @@ export class ApiError extends Error {
 }
 
 export function createRequestId() {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+  else bytes.forEach((_, index) => { bytes[index] = Math.floor(Math.random() * 256); });
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function fetchApi(input: RequestInfo | URL, init: RequestInit = {}) {
-  return fetch(input, {
-    ...init,
-    cache: "no-store",
-    credentials: init.credentials ?? "same-origin",
-  });
+export type FetchApiOptions = { timeoutMs?: number };
+
+export async function fetchApi(input: RequestInfo | URL, init: RequestInit = {}, options: FetchApiOptions = {}) {
+  const method = (init.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  const headers = new Headers(input instanceof Request ? input.headers : undefined);
+  new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+  const requestId = headers.get("x-request-id") ?? createRequestId();
+  headers.set("x-request-id", requestId);
+  const fetchHeaders: HeadersInit = init.headers && !(init.headers instanceof Headers) && !Array.isArray(init.headers)
+    ? Object.fromEntries([...headers].map(([key, value]) => {
+      const originalKey = Object.keys(init.headers as Record<string, string>).find((candidate) => candidate.toLowerCase() === key);
+      return [originalKey ?? key, value];
+    }))
+    : headers;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120_000) throw new RangeError("API request timeout must be between 1 and 120000 milliseconds");
+  const callerSignal = init.signal ?? (input instanceof Request ? input.signal : undefined);
+  const attempts = method === "GET" ? 2 : 1;
+
+  for (let attempt = 0; ; attempt += 1) {
+    const signal = callerSignal ? AbortSignal.any([callerSignal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
+    try {
+      const response = await fetch(input, {
+        ...init,
+        headers: fetchHeaders,
+        signal,
+        cache: "no-store",
+        credentials: init.credentials ?? "same-origin",
+      });
+      return response;
+    } catch (error) {
+      if (callerSignal?.aborted || attempt + 1 === attempts) throw error;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, NETWORK_RETRY_DELAY_MS));
+    if (callerSignal?.aborted) throw callerSignal.reason;
+  }
 }
 
 async function send(input: RequestInfo | URL, init: RequestInit = {}) {
@@ -56,7 +98,9 @@ async function throwApiError(response: Response) {
   const body = await responseBody(response);
   const parsed = errorEnvelopeSchema.safeParse(body);
   const error = parsed.success ? parsed.data.error : undefined;
-  const requestId = parsed.success ? parsed.data.meta?.requestId ?? null : null;
+  const requestId = parsed.success
+    ? parsed.data.meta?.requestId ?? parsed.data.error?.requestId ?? response.headers?.get?.("x-request-id") ?? null
+    : response.headers?.get?.("x-request-id") ?? null;
   throw new ApiError(
     "The service could not complete this request.",
     response.status,

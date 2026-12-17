@@ -25,6 +25,7 @@ function errorCode(status: number) {
   if (status === 401) return "session";
   if (status === 403) return "permission";
   if (status === 404) return "unavailable";
+  if (status === 422) return "resource-unavailable";
   return "request";
 }
 
@@ -33,6 +34,7 @@ function libraryError(error: unknown, detail: boolean) {
   if (reason === "session") return "Your session could not be verified. Sign in again to view your private library.";
   if (reason === "permission") return detail ? "This collection could not be found or you do not have permission to view it." : "You do not have permission to view this library.";
   if (reason === "unavailable") return detail ? "This collection could not be found or you do not have permission to view it." : "Your personal library is not connected yet.";
+  if (reason === "resource-unavailable") return "That resource type is unavailable. The library currently supports processed private documents only.";
   if (reason === "response") return "The library service returned an unreadable response. No saved resources are shown.";
   return "Your personal library could not be loaded. Try again.";
 }
@@ -334,7 +336,7 @@ export function PersonalLibrary({ collectionId }: PersonalLibraryProps) {
     <PageHeader
       eyebrow="Knowledge · Your space"
       title={currentName}
-      description={collectionId ? "Explore the resources returned for this collection." : "Find and organize saved articles, research, documents, and topics."}
+      description={collectionId ? "Explore the resources returned for this collection." : "Organize processed private documents. Articles, research, and topics become available when their source services are enabled."}
       actions={<Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={status === "loading" || loadingMore || Boolean(busyItemId) || creatingCollection || collectionBusy}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <RefreshCw aria-hidden="true" />}Refresh library</Button>}
     />
 
