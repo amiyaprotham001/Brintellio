@@ -1,0 +1,41 @@
+[Unit]
+Description=Brintellio Hono API
+Documentation=https://brintellio.me
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=brintellio
+Group=brintellio
+WorkingDirectory=/opt/brintellio/current
+EnvironmentFile=/etc/brintellio/backend.env
+ExecStart=/usr/bin/env node /opt/brintellio/current/dist/server.js
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=35s
+KillSignal=SIGTERM
+KillMode=mixed
+UMask=0027
+LimitNOFILE=65536
+TasksMax=256
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=brintellio-backend
+
+[Install]
+WantedBy=multi-user.target

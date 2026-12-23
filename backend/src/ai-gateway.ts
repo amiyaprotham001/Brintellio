@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { ExactResponseCache, aiCacheKey } from "./ai-cache.js";
 import { estimateMaximumCostMicrosUsd, estimateCostMicrosUsd, providerTokenUsageSchema, type AiUsageEvent, type ProviderTokenUsage } from "./ai-accounting.js";
 import { aiTaskContracts, validateTaskInput, validateTaskOutput, type AiTask } from "./ai-tasks.js";
 import { ByokService } from "./byok.js";
 import { isModelRunnable, modelRegistry, type ModelRegistration, type ModelRegistry } from "./model-registry.js";
+import { AiProviderError } from "./ai-provider-errors.js";
 import { z } from "zod";
 
 export type AiAuthorization = { permissionVersion: string };
@@ -28,6 +30,7 @@ export type AiExecutor = {
 export type AiReservation = { id: string; duplicate: boolean };
 export type AiStoredResult = {
   output: unknown;
+  requestFingerprint: string;
   planReservationId: string;
   settledCostMicrosUsd: number | null;
   settlementSource: "provider_actual" | "usage_estimate" | "zero_charge" | "none";
@@ -131,6 +134,17 @@ function citationsAreAuthorized(task: AiTask, output: unknown, allowedSourceIds:
   return true;
 }
 
+function fingerprintRequest(value: unknown): string {
+  const normalize = (input: unknown): unknown => {
+    if (Array.isArray(input)) return input.map(normalize);
+    if (typeof input === "object" && input !== null) {
+      return Object.fromEntries(Object.entries(input).sort(([left], [right]) => left.localeCompare(right)).map(([key, item]) => [key, normalize(item)]));
+    }
+    return input;
+  };
+  return createHash("sha256").update(JSON.stringify(normalize(value)) ?? "null").digest("hex");
+}
+
 export class AiGateway {
   private readonly registry: ModelRegistry;
   private readonly cache: ExactResponseCache<unknown>;
@@ -163,9 +177,10 @@ export class AiGateway {
 
   private async replayStoredResult(
     request: AiGatewayRequest,
-    model: ModelRegistration,
+    models: readonly ModelRegistration[],
     reservationId: string,
     cacheKey: string,
+    requestFingerprint: string,
     input: unknown,
     allowedSourceIds: ReadonlySet<string>,
   ): Promise<{ output: unknown; cacheStatus: "hit" | "miss" }> {
@@ -173,22 +188,30 @@ export class AiGateway {
     try { stored = await this.dependencies.usage.getResult(request.actorId, request.requestId); }
     catch { throw new AiGatewayError("ACCOUNTING_UNAVAILABLE", "AI request status could not be recovered."); }
     if (!stored) throw new AiGatewayError("DUPLICATE_REQUEST", "This AI request is still processing or could not be recovered.");
+    if (!/^[0-9a-f]{64}$/.test(stored.requestFingerprint)) {
+      throw new AiGatewayError("ACCOUNTING_UNAVAILABLE", "Stored AI result has no verified request fingerprint.");
+    }
+    if (stored.requestFingerprint !== requestFingerprint) {
+      throw new AiGatewayError("IDEMPOTENCY_CONFLICT", "This request ID was already used with different AI input.");
+    }
     const output = validateTaskOutput(request.task, stored.output);
+    const storedModel = models.find((model) => model.providerId === stored.event.providerId
+      && model.modelId === stored.event.modelId && model.modelVersion === stored.event.modelVersion);
     const resultStateValid = ["settled", "released", "ambiguous"].includes(stored.settlementStatus)
       && ["provider_actual", "usage_estimate", "zero_charge", "none"].includes(stored.settlementSource)
       && (stored.settlementStatus === "settled"
         ? stored.settledCostMicrosUsd !== null && stored.settlementSource !== "none"
         : stored.settledCostMicrosUsd === null && stored.settlementSource === "none");
-    if (!output.success || !z.string().uuid().safeParse(stored.planReservationId).success
+    if (!output.success || !/^[0-9a-f]{64}$/.test(stored.requestFingerprint) || !z.string().uuid().safeParse(stored.planReservationId).success
       || stored.event.actorId !== request.actorId || stored.event.requestId !== request.requestId
-      || stored.event.task !== request.task || stored.event.modelId !== model.modelId || !resultStateValid
+      || stored.event.task !== request.task || !storedModel || !resultStateValid
       || !citationsAreAuthorized(request.task, output.data, allowedSourceIds)) {
       throw new AiGatewayError("ACCOUNTING_UNAVAILABLE", "Stored AI result failed integrity validation.");
     }
     if (request.task === "embeddings") {
       const embeddings = output.data as { vectors: number[][]; dimensions: number };
       if (embeddings.vectors.length !== expectedEmbeddingCount(input) || embeddings.vectors.some((vector) => vector.length !== embeddings.dimensions)
-        || (model.embeddingDimensions != null && embeddings.dimensions !== model.embeddingDimensions)) {
+        || (storedModel.embeddingDimensions != null && embeddings.dimensions !== storedModel.embeddingDimensions)) {
         throw new AiGatewayError("ACCOUNTING_UNAVAILABLE", "Stored AI result failed integrity validation.");
       }
     }
@@ -242,14 +265,25 @@ export class AiGateway {
     }
     const runnable = this.registry.models.filter((model) => isModelRunnable(model, contract.capability));
     const modelAccess = await Promise.all(runnable.map((model) => this.dependencies.entitlements.allowsModel(request.actorId, model.modelId)));
-    const models = runnable.filter((_, index) => modelAccess[index]);
-    if (models.length !== 1) throw new AiGatewayError("MODEL_UNAVAILABLE", "No verified model is enabled for this AI task.");
-    const model = models[0]!;
-    const maxOutputTokens = Math.min(MAX_OUTPUT_TOKENS[request.task], model.outputLimit!);
-    const inputTokens = await this.dependencies.executor.countInputTokens(model, request.task, input);
-    if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 || inputTokens > contract.contextBudget || inputTokens > model.inputLimit!) {
+    const available = runnable.filter((_, index) => modelAccess[index]);
+    if (available.length === 0) throw new AiGatewayError("MODEL_UNAVAILABLE", "No verified model is enabled for this AI task.");
+    const candidates: Array<{ model: ModelRegistration; inputTokens: number; maxOutputTokens: number; maxCost: number }> = [];
+    for (const model of available) {
+      const inputTokens = await this.dependencies.executor.countInputTokens(model, request.task, input);
+      if (!Number.isSafeInteger(inputTokens) || inputTokens < 0) {
+        throw new AiGatewayError("CONTEXT_LIMIT", "AI task input could not be measured safely.");
+      }
+      if (inputTokens > contract.contextBudget || inputTokens > model.inputLimit!) continue;
+      const maxOutputTokens = Math.min(MAX_OUTPUT_TOKENS[request.task], model.outputLimit!);
+      const maxCost = estimateMaximumCostMicrosUsd(model, inputTokens, maxOutputTokens);
+      if (maxCost === null) throw new AiGatewayError("PRICE_UNAVAILABLE", "Verified model pricing is unavailable.");
+      candidates.push({ model, inputTokens, maxOutputTokens, maxCost });
+    }
+    if (candidates.length === 0) {
       throw new AiGatewayError("CONTEXT_LIMIT", "AI task input exceeds the verified context limit.");
     }
+    let model = candidates[0]!.model;
+    let maxOutputTokens = candidates[0]!.maxOutputTokens;
 
     const cacheKey = aiCacheKey({
       actorId: request.actorId,
@@ -258,9 +292,16 @@ export class AiGateway {
       promptVersion: this.dependencies.promptVersion,
       sourceVersions: input.sources?.map((source) => `${source.id}:${source.version}`) ?? [],
       task: request.task,
-      modelKey: `${model.providerId}:${model.modelId}:${model.modelVersion}:${keyMode}`,
+      modelKey: `${candidates.map(({ model: candidate }) => `${candidate.providerId}:${candidate.modelId}:${candidate.modelVersion}`).join(",")}:${keyMode}`,
       registryVersion: this.registry.version,
     }, input);
+    const requestFingerprint = fingerprintRequest({
+      actorId: request.actorId,
+      workspaceId: request.workspaceId,
+      task: request.task,
+      keyMode,
+      input,
+    });
 
     let cachedOutput: unknown;
     if (contract.cache === "exact") {
@@ -272,8 +313,7 @@ export class AiGateway {
       }
     }
 
-    const estimatedCost = cachedOutput === undefined ? estimateMaximumCostMicrosUsd(model, inputTokens, maxOutputTokens) : 0;
-    if (estimatedCost === null) throw new AiGatewayError("PRICE_UNAVAILABLE", "Verified model pricing is unavailable.");
+    const estimatedCost = cachedOutput === undefined ? Math.max(...candidates.map((candidate) => candidate.maxCost)) : 0;
     const reservation = await this.dependencies.usage.reserve({
       actorId: request.actorId,
       workspaceId: request.workspaceId,
@@ -281,7 +321,7 @@ export class AiGateway {
       estimatedCostMicrosUsd: keyMode === "platform" ? estimatedCost : 0,
       keyMode,
     });
-    if (reservation.duplicate) return this.replayStoredResult(request, model, reservation.id, cacheKey, input, allowedSourceIds);
+    if (reservation.duplicate) return this.replayStoredResult(request, candidates.map((candidate) => candidate.model), reservation.id, cacheKey, requestFingerprint, input, allowedSourceIds);
 
     let planUsage: { id: string; duplicate: boolean };
     try {
@@ -302,6 +342,7 @@ export class AiGateway {
     if (cachedOutput !== undefined) {
       const result: AiStoredResult = {
         output: cachedOutput,
+        requestFingerprint,
         planReservationId: planUsage.id,
         settledCostMicrosUsd: null,
         settlementSource: "none",
@@ -328,14 +369,27 @@ export class AiGateway {
         ? AbortSignal.any([request.signal, AbortSignal.timeout(this.timeoutMs)])
         : AbortSignal.timeout(this.timeoutMs);
       executionSignal = signal;
-      const execute = (apiKey: Buffer | null) => {
-        if (signal.aborted) throw new AiGatewayError("REQUEST_CANCELLED", "AI request was cancelled before provider execution.");
-        providerAttempted = true;
-        return this.dependencies.executor.execute({ model, task: request.task, input, maxOutputTokens, apiKey, signal });
-      };
-      const rawResult = keyMode === "byok"
-        ? await this.dependencies.byok!.withCredential(request.actorId, model.providerId, execute)
-        : await execute(null);
+      let rawResult: AiModelResult | undefined;
+      for (const [index, candidate] of candidates.entries()) {
+        model = candidate.model;
+        maxOutputTokens = candidate.maxOutputTokens;
+        const execute = (apiKey: Buffer | null) => {
+          if (signal.aborted) throw new AiGatewayError("REQUEST_CANCELLED", "AI request was cancelled before provider execution.");
+          providerAttempted = true;
+          return this.dependencies.executor.execute({ model, task: request.task, input, maxOutputTokens, apiKey, signal });
+        };
+        try {
+          rawResult = keyMode === "byok"
+            ? await this.dependencies.byok!.withCredential(request.actorId, model.providerId, execute)
+            : await execute(null);
+          break;
+        } catch (error) {
+          if (error instanceof AiProviderError && error.safeToFallback && index < candidates.length - 1 && !signal.aborted) continue;
+          if (error instanceof AiProviderError) throw new AiGatewayError("PROVIDER_FAILURE", "AI provider request failed.");
+          throw error;
+        }
+      }
+      if (!rawResult) throw new AiGatewayError("PROVIDER_FAILURE", "AI provider request failed.");
       providerResult = { output: rawResult.output };
       if (rawResult.usage) {
         const parsedUsage = providerTokenUsageSchema.safeParse(rawResult.usage);
@@ -367,6 +421,7 @@ export class AiGateway {
       const settlementSource = settlementStatus === "ambiguous" ? "none" : keyMode === "byok" ? "zero_charge" : actualCost !== null ? "provider_actual" : "usage_estimate";
       const result: AiStoredResult = {
         output: output.data,
+        requestFingerprint,
         planReservationId: planUsage.id,
         settledCostMicrosUsd: settlementStatus === "ambiguous" ? null : keyMode === "platform" ? settlementCost : 0,
         settlementSource,

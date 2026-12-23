@@ -134,6 +134,7 @@ describe("AI gateway entitlement and budget migration", () => {
     ));
     const result = {
       output: { text: "Recovered output" },
+      requestFingerprint: "a".repeat(64),
       planReservationId: "60000000-0000-4000-8000-000000000006",
       settledCostMicrosUsd: 150,
       settlementSource: "usage_estimate",

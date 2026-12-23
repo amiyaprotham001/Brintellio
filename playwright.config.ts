@@ -32,6 +32,12 @@ export default defineConfig({
       timeout: 30_000,
     },
     {
+      command: "node tests/e2e/mock-backend-server.cjs",
+      url: "http://127.0.0.1:3202/health",
+      reuseExistingServer: false,
+      timeout: 30_000,
+    },
+    {
       command: process.env.PLAYWRIGHT_PRODUCTION === "1"
         ? "npm run start -- --hostname 127.0.0.1 --port 3101"
         : "npm run dev -- --hostname 127.0.0.1 --port 3101",
@@ -41,6 +47,9 @@ export default defineConfig({
       env: {
         NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
         NEXT_PUBLIC_SUPABASE_ANON_KEY: "responsive-test-anon",
+        // Existing UI fixtures cover legacy routes; backend-bff.spec exercises the BFF directly.
+        NEXT_PUBLIC_WORKSPACE_API_MODE: "legacy",
+        BACKEND_API_ORIGIN: "http://127.0.0.1:3202",
         BRINTELLIO_PLAYWRIGHT_TASK_FIXTURES: process.env.PLAYWRIGHT_PRODUCTION === "1" ? "0" : "1",
       },
     },

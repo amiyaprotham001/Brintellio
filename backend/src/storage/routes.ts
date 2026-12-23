@@ -27,7 +27,7 @@ function errorResponse(context: Context<AppEnv>, status: 400 | 403 | 404 | 413 |
 }
 
 function statusFor(error: StorageServiceError): { status: 400 | 403 | 404 | 413 | 503; code: string; message: string } {
-  if (error.code === "PROCESSING_UNAVAILABLE") return { status: 503, code: error.code, message: "File processing is not configured." };
+  if (error.code === "PROCESSING_UNAVAILABLE") return { status: 503, code: error.code, message: "Document processing is not ready." };
   if (["WORKSPACE_ACCESS_DENIED", "STORAGE_AUTH_REQUIRED", "UPLOAD_GRANT_INVALID"].includes(error.code)) return { status: 403, code: error.code, message: "The storage operation is not permitted." };
   if (error.code === "ASSET_NOT_FOUND") return { status: 404, code: error.code, message: "The asset was not found." };
   if (error.code === "UPLOAD_SIZE_LIMIT") return { status: 413, code: error.code, message: "The asset exceeds the upload size limit." };
@@ -44,8 +44,9 @@ function authorization(context: Context<AppEnv>, config: AppConfig, workspaceId:
   };
 }
 
-export function registerStorageRoutes(app: OpenAPIHono<AppEnv>, config: AppConfig, service: StorageService, verifier?: TokenVerifier) {
+export function registerStorageRoutes(app: OpenAPIHono<AppEnv>, config: AppConfig, service: StorageService | null, verifier?: TokenVerifier) {
   app.put("/api/v1/storage/uploads/:assetId", async (context) => {
+    if (!service) return errorResponse(context, 503, "STORAGE_UNAVAILABLE", "Private storage is not configured.");
     const assetId = context.req.param("assetId");
     const grant = context.req.header("x-storage-upload-grant") ?? "";
     const contentType = context.req.header("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -106,6 +107,7 @@ export function registerStorageRoutes(app: OpenAPIHono<AppEnv>, config: AppConfi
     },
   });
   app.openapi(uploadRoute, async (context) => {
+    if (!service) return errorResponse(context, 503, "STORAGE_UNAVAILABLE", "Private storage is not configured.");
     try {
       const params = context.req.valid("param");
       const body = context.req.valid("json");
@@ -135,6 +137,7 @@ export function registerStorageRoutes(app: OpenAPIHono<AppEnv>, config: AppConfi
     },
   });
   app.openapi(finalizeRoute, async (context) => {
+    if (!service) return errorResponse(context, 503, "STORAGE_UNAVAILABLE", "Private storage is not configured.");
     try {
       const params = context.req.valid("param");
       const result = await service.finalizeUpload(authorization(context, config, params.workspaceId), params.assetId, context.req.raw.signal);
@@ -162,6 +165,7 @@ export function registerStorageRoutes(app: OpenAPIHono<AppEnv>, config: AppConfi
     },
   });
   app.openapi(downloadRoute, async (context) => {
+    if (!service) return errorResponse(context, 503, "STORAGE_UNAVAILABLE", "Private storage is not configured.");
     try {
       const params = context.req.valid("param");
       const result = await service.createDownloadGrant(authorization(context, config, params.workspaceId), params.assetId);
@@ -189,6 +193,7 @@ export function registerStorageRoutes(app: OpenAPIHono<AppEnv>, config: AppConfi
     },
   });
   app.openapi(statusRoute, async (context) => {
+    if (!service) return errorResponse(context, 503, "STORAGE_UNAVAILABLE", "Private storage is not configured.");
     try {
       const params = context.req.valid("param");
       const result = await service.getAssetStatus(authorization(context, config, params.workspaceId), params.assetId);
@@ -216,6 +221,7 @@ export function registerStorageRoutes(app: OpenAPIHono<AppEnv>, config: AppConfi
     },
   });
   app.openapi(deleteRoute, async (context) => {
+    if (!service) return errorResponse(context, 503, "STORAGE_UNAVAILABLE", "Private storage is not configured.");
     try {
       const params = context.req.valid("param");
       const result = await service.deleteAsset(authorization(context, config, params.workspaceId), params.assetId);

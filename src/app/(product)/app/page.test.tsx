@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OverviewPage from "./page";
 
 const workspace = { data: { workspace: { id: "workspace-1", name: "Personal workspace", description: null, type: "personal", actions: { createProject: true } }, projects: [] } };
@@ -31,6 +31,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
+
+beforeEach(() => vi.stubEnv("NEXT_PUBLIC_WORKSPACE_API_MODE", "legacy"));
 
 describe("workspace overview", () => {
   it("excludes fictional fixtures in production-mode rendering with mocked unavailable services", async () => {

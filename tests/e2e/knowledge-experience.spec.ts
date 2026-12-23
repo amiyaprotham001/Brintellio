@@ -6,7 +6,7 @@ const capabilities = { create: true, topic: true, keywords: true, sourceFilters:
 const responses: Record<string, unknown> = {
   "/api/v1/library": { data: { items: [{ id: "save-1", resourceType: "article", resourceId: "story-1", title: longTitle, sourceName: "City Desk", tags: ["Research"], savedAt: "2026-12-11T10:00:00Z", actions: { move: false, remove: false } }], collections: [], capabilities: { createCollection: false } }, page: { nextCursor: null } },
   "/api/v1/annotations": { data: { annotations: [{ id: "note-1", kind: "note", title: longTitle, body: "A user note.", origin: "user", resource: { id: "story-1", type: "article", title: "Source article" }, createdAt: "2026-12-10T10:00:00Z", updatedAt: "2026-12-11T10:00:00Z", actions: {} }], collections: [], capabilities: { createNote: false, createHighlight: false, associateCollection: false } }, page: { nextCursor: null } },
-  "/api/v1/alerts": { data: { alerts: [{ id: "alert-1", name: longTitle, status: "paused", topic: "Transit", scheduleId: "daily", timeZone: "Asia/Dhaka", actions: { edit: true } }], capabilities, preferences: [{ id: "email", label: "Email", enabled: false, editable: true }] } },
+  "/api/v1/alerts": { data: { alerts: [{ id: "alert-1", name: longTitle, status: "paused", topic: "Transit", scheduleId: "daily", timeZone: "Asia/Dhaka", actions: { edit: false, delete: false } }], capabilities, preferences: [{ id: "email", label: "Email", enabled: false, editable: true }] } },
   "/api/v1/workspaces/personal": { data: { workspace: { id: "workspace-1", name: "Personal workspace", type: "personal", actions: { createProject: false } }, projects: [{ id: "project-1", name: longTitle, actions: { edit: false, delete: false } }] } },
 };
 
@@ -81,4 +81,35 @@ test("synthetic collection detail reflows and distinguishes empty, filtered and 
     await expect(page.getByRole("button", { name: "Retry library" })).toBeVisible();
     await expect(page.getByRole("region", { name: "This collection is empty" })).toHaveCount(0);
   }
+});
+
+test("alert rules persist only as paused configuration when the scheduler is unavailable", async ({ page }) => {
+  await page.context().addCookies([{ name: "sb-127-auth-token", value: mockSessionCookie(), url: "http://127.0.0.1:3101", httpOnly: true, sameSite: "Lax" }]);
+  const posted: unknown[] = [];
+  const workspace = {
+    data: {
+      alerts: [],
+      capabilities: { create: true, topic: true, keywords: true, sourceFilters: [], schedules: [], history: false, notificationPreferences: false, scheduler: false, delivery: false, configurationOnly: true },
+      preferences: [],
+    },
+  };
+  await page.route("**/api/v1/alerts**", async (route) => {
+    if (route.request().method() === "POST") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      posted.push(body);
+      return route.fulfill({ status: 201, json: { data: { alert: { id: "persisted-paused-alert", name: body.name, topic: body.topic, keywords: body.keywords, sourceIds: [], status: "paused", scheduleId: null, timeZone: null, nextRunAt: null, actions: { edit: true, pause: false, resume: false, delete: true }, history: [] } } } });
+    }
+    return route.fulfill({ status: 200, json: workspace });
+  });
+
+  await page.goto("/app/alerts");
+  await page.getByRole("button", { name: "Create alert" }).first().click();
+  await page.getByRole("textbox", { name: "Alert name" }).fill("Coastal watch");
+  await page.getByRole("textbox", { name: "Monitoring topic" }).fill("Coastal flooding");
+  await page.getByRole("textbox", { name: "Alert keywords" }).fill("surge, flood");
+  await expect(page.getByText(/No source polling, scheduler, or notification delivery is active/)).toBeVisible();
+  await page.getByRole("button", { name: "Save paused alert" }).click();
+  await expect(page.getByRole("heading", { name: "Coastal watch" })).toBeVisible();
+  await expect(page.getByRole("article", { name: /Coastal watch/ })).toContainText("paused");
+  expect(posted).toEqual([{ name: "Coastal watch", topic: "Coastal flooding", keywords: ["surge", "flood"] }]);
 });

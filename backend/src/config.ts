@@ -8,6 +8,10 @@ const environmentSchema = z.object({
   ),
   HOST: z.string().trim().min(1).max(255).default("0.0.0.0"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
+  FRONTEND_ORIGINS: z.preprocess(
+    (value) => typeof value === "string" ? value.split(",").map((origin) => origin.trim()).filter(Boolean) : value,
+    z.array(z.string().url()).default([]),
+  ),
   SUPABASE_URL: z.string().url().optional(),
   SUPABASE_ANON_KEY: z.string().min(1).optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
@@ -20,8 +24,20 @@ const environmentSchema = z.object({
   PUBLIC_APP_URL: z.string().url().optional(),
   MONETAG_ENABLED: z.preprocess((value) => value === "true", z.boolean()).default(false),
   STORAGE_UPLOAD_SIGNING_SECRET: z.string().min(32).max(512).optional(),
+  DOCUMENT_PROCESSING_ENABLED: z.preprocess((value) => value === "true", z.boolean()).default(false),
+  DOCUMENT_CLAMAV_HOST: z.string().trim().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).optional(),
+  DOCUMENT_CLAMAV_PORT: z.preprocess((value) => value === undefined ? 3310 : value, z.coerce.number().int().min(1).max(65_535)),
+  DOCUMENT_OCR_URL: z.string().url().optional(),
+  DOCUMENT_OCR_API_KEY: z.string().min(16).max(8_192).regex(/^\S+$/).optional(),
+  DOCUMENT_OCR_VERSION: z.string().trim().min(1).max(80).regex(/^[a-zA-Z0-9._-]+$/).default("document-ocr-v1"),
   AI_PROXY_BASE_URL: z.string().url().optional(),
   AI_PROXY_API_KEY: z.string().min(16).max(8_192).regex(/^\S+$/).optional(),
+  AI_MODEL_REGISTRY_JSON: z.string().min(1).max(65_536).optional(),
+  AI_PROMPT_VERSION: z.string().trim().min(1).max(80).regex(/^[a-zA-Z0-9._-]+$/).default("brintellio-v1"),
+  AI_GATEWAY_TIMEOUT_MS: z.preprocess(
+    (value) => value === undefined ? 30_000 : value,
+    z.coerce.number().int().min(1_000).max(120_000),
+  ),
   AI_BYOK_KEYRING_JSON: z.string().min(1).max(16_384).optional(),
   SUPABASE_AUTH_TIMEOUT_MS: z.preprocess(
     (value) => (value === undefined ? 5_000 : value),
@@ -42,9 +58,44 @@ const configSchema = environmentSchema.superRefine((config, context) => {
   if (Boolean(config.SUPABASE_URL) !== Boolean(config.SUPABASE_ANON_KEY)) {
     context.addIssue({ code: "custom", path: [config.SUPABASE_URL ? "SUPABASE_ANON_KEY" : "SUPABASE_URL"], message: "Both Supabase settings must be configured together." });
   }
+  if (config.SUPABASE_SERVICE_ROLE_KEY && !config.SUPABASE_URL) {
+    context.addIssue({ code: "custom", path: ["SUPABASE_URL"], message: "Server-side Supabase access requires the project URL." });
+  }
+  if (config.STORAGE_UPLOAD_SIGNING_SECRET && (!config.SUPABASE_URL || !config.SUPABASE_ANON_KEY || !config.SUPABASE_SERVICE_ROLE_KEY)) {
+    context.addIssue({ code: "custom", path: ["STORAGE_UPLOAD_SIGNING_SECRET"], message: "Private storage upload signing requires complete Supabase credentials." });
+  }
+  if (config.DOCUMENT_PROCESSING_ENABLED && (!config.SUPABASE_URL || !config.SUPABASE_ANON_KEY || !config.SUPABASE_SERVICE_ROLE_KEY || !config.STORAGE_UPLOAD_SIGNING_SECRET || !config.DOCUMENT_CLAMAV_HOST)) {
+    context.addIssue({ code: "custom", path: ["DOCUMENT_PROCESSING_ENABLED"], message: "Document processing requires private storage credentials and a configured ClamAV scanner." });
+  }
+  if (config.DOCUMENT_PROCESSING_ENABLED && (!config.DOCUMENT_OCR_URL || !config.DOCUMENT_OCR_API_KEY)) {
+    context.addIssue({ code: "custom", path: ["DOCUMENT_OCR_URL"], message: "Document processing requires a configured OCR service for scanned PDFs." });
+  }
+  if (Boolean(config.DOCUMENT_OCR_URL) !== Boolean(config.DOCUMENT_OCR_API_KEY)) {
+    context.addIssue({ code: "custom", path: [config.DOCUMENT_OCR_URL ? "DOCUMENT_OCR_API_KEY" : "DOCUMENT_OCR_URL"], message: "Both OCR endpoint settings must be configured together." });
+  }
+  if (config.DOCUMENT_OCR_URL) {
+    const url = new URL(config.DOCUMENT_OCR_URL);
+    const localHttp = config.NODE_ENV !== "production" && url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if ((url.protocol !== "https:" && !localHttp) || url.username || url.password || url.search || url.hash) {
+      context.addIssue({ code: "custom", path: ["DOCUMENT_OCR_URL"], message: "OCR endpoint must use HTTPS and cannot include credentials, query, or fragment." });
+    }
+  }
+  if (config.BACKGROUND_JOBS_ENABLED && (!config.SUPABASE_URL || !config.SUPABASE_SERVICE_ROLE_KEY)) {
+    context.addIssue({ code: "custom", path: ["BACKGROUND_JOBS_ENABLED"], message: "Background jobs require server-side Supabase access." });
+  }
 
   if (config.NODE_ENV === "production" && (!config.SUPABASE_URL || !config.SUPABASE_ANON_KEY)) {
     context.addIssue({ code: "custom", path: ["SUPABASE_URL"], message: "Supabase Auth configuration is required in production." });
+  }
+  if (config.NODE_ENV === "production" && config.FRONTEND_ORIGINS.length === 0) {
+    context.addIssue({ code: "custom", path: ["FRONTEND_ORIGINS"], message: "Explicit frontend origins are required in production." });
+  }
+  for (const origin of config.FRONTEND_ORIGINS) {
+    const url = new URL(origin);
+    const localHttp = config.NODE_ENV !== "production" && url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if ((url.protocol !== "https:" && !localHttp) || url.origin !== origin || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+      context.addIssue({ code: "custom", path: ["FRONTEND_ORIGINS"], message: "Frontend origins must be exact HTTPS origins (HTTP is permitted for local development)." });
+    }
   }
 
   if (config.NODE_ENV === "production" && !config.STORAGE_UPLOAD_SIGNING_SECRET) {
@@ -96,6 +147,9 @@ const configSchema = environmentSchema.superRefine((config, context) => {
 
   if (Boolean(config.AI_PROXY_BASE_URL) !== Boolean(config.AI_PROXY_API_KEY)) {
     context.addIssue({ code: "custom", path: [config.AI_PROXY_BASE_URL ? "AI_PROXY_API_KEY" : "AI_PROXY_BASE_URL"], message: "Both private AI proxy settings must be configured together." });
+  }
+  if (config.AI_MODEL_REGISTRY_JSON && !config.AI_PROXY_BASE_URL) {
+    context.addIssue({ code: "custom", path: ["AI_MODEL_REGISTRY_JSON"], message: "A verified model registry requires the approved private AI proxy." });
   }
 
   if (config.AI_PROXY_BASE_URL) {

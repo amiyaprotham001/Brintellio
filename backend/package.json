@@ -21,6 +21,7 @@
     "@polar-sh/sdk": "1.6.0",
     "@supabase/supabase-js": "2.120.0",
     "hono": "5.0.3",
+    "pdfjs-dist": "5.4.624",
     "pino": "10.4.0",
     "zod": "4.6.7"
   },

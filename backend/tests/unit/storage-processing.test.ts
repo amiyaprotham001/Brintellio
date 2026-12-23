@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SignedStorageUrl, StorageAccess, StorageAdapter, StorageAsset } from "../../src/storage/contracts.js";
 import { AudioJobProcessor, type AudioJob, type AudioJobRepository, type AudioProvider } from "../../src/storage/audio-processing.js";
 import { StorageDeletionProcessor } from "../../src/storage/deletion-processing.js";
-import { DocumentProcessor, type DocumentProcessingDependencies, type ProcessingJob } from "../../src/storage/document-processing.js";
+import { DocumentProcessor, type DocumentExtractor, type DocumentProcessingDependencies, type ProcessingJob } from "../../src/storage/document-processing.js";
 
 const ownerId = "10000000-0000-4000-8000-000000000001";
 const workspaceId = "20000000-0000-4000-8000-000000000002";
@@ -31,14 +31,15 @@ const documentAsset = (overrides: Partial<StorageAsset> = {}): StorageAsset => (
   ...overrides,
 });
 
-const documentJob: ProcessingJob = { id: "40000000-0000-4000-8000-000000000004", ownerId, workspaceId, assetId, processingVersion: "document-v1", requireEmbeddings: false };
+const documentJob: ProcessingJob = { id: "40000000-0000-4000-8000-000000000004", leaseOwnerId: "40000000-0000-4000-8000-000000000005", ownerId, workspaceId, assetId, processingVersion: "document-v1", requireEmbeddings: false };
 
-function documentHarness(options: { bytes?: Uint8Array; scan?: "clean" | "infected" | "unavailable"; pages?: { pageNumber: number; text: string }[]; cache?: { pages: { pageNumber: number; text: string }[]; sections: { sectionNumber: number; pageStart: number; pageEnd: number; text: string }[] } | null; ocr?: boolean } = {}) {
+function documentHarness(options: { bytes?: Uint8Array; scan?: "clean" | "infected" | "unavailable"; scannerConfigured?: boolean; pages?: { pageNumber: number; text: string }[]; cache?: { pages: { pageNumber: number; text: string }[]; sections: { sectionNumber: number; pageStart: number; pageEnd: number; text: string }[] } | null; ocr?: boolean } = {}) {
   const repository = {
     loadLeasedAsset: vi.fn(async () => documentAsset()),
     markProcessing: vi.fn(async () => {}),
     findReusableExtraction: vi.fn(async () => options.cache ?? null),
     commitDocumentResult: vi.fn(async () => {}),
+    markProcessingRetryable: vi.fn(async () => {}),
     markProcessingFailed: vi.fn(async () => {}),
   };
   const storage: StorageAdapter = {
@@ -50,14 +51,14 @@ function documentHarness(options: { bytes?: Uint8Array; scan?: "clean" | "infect
     createSignedUploadUrl: vi.fn(async (): Promise<SignedStorageUrl> => ({ url: "/upload", method: "PUT", headers: {}, expiresAt: new Date().toISOString() })),
     createSignedDownloadUrl: vi.fn(async (): Promise<SignedStorageUrl> => ({ url: "https://storage.example/signed", method: "GET", headers: {}, expiresAt: new Date().toISOString() })),
   };
-  const extractor = {
+  const extractor: DocumentExtractor = {
     version: "txt-v1",
     extract: vi.fn(async () => options.pages ?? [{ pageNumber: 1, text: new TextDecoder().decode(textBytes) }]),
   };
   const ocr = { version: "ocr-v1", recognizePdf: vi.fn(async () => [{ pageNumber: 1, text: "OCR output recognized from scanned page." }]) };
   const dependencies: DocumentProcessingDependencies = {
     repository,
-    scanners: new Map([["default", { version: "scan-v1", scan: vi.fn(async () => options.scan ?? "clean") }]]),
+    scanners: new Map(options.scannerConfigured === false ? [] : [["default", { version: "scan-v1", scan: vi.fn(async () => options.scan ?? "clean") }]]),
     extractors: new Map([["text/plain", extractor], ["application/pdf", extractor]]),
     ...(options.ocr ? { ocr } : {}),
     storageProviders: new Map([[storage.providerId, storage]]),
@@ -89,15 +90,21 @@ describe("document processing", () => {
     expect(state.repository.commitDocumentResult).not.toHaveBeenCalled();
   });
 
-  it("quarantines malicious files and scanner outages without extraction", async () => {
+  it("quarantines malicious files and retries scanner outages without extraction", async () => {
     const infected = documentHarness({ scan: "infected" });
     await expect(infected.processor.process(documentJob)).rejects.toMatchObject({ code: "MALICIOUS_FILE", quarantined: true });
-    expect(infected.repository.markProcessingFailed).toHaveBeenCalledWith(ownerId, assetId, "quarantined", "MALICIOUS_FILE");
+    expect(infected.repository.markProcessingFailed).toHaveBeenCalledWith(expect.objectContaining({ ownerId, assetId, leaseOwnerId: documentJob.leaseOwnerId, status: "quarantined", code: "MALICIOUS_FILE" }));
     expect(infected.extractor.extract).not.toHaveBeenCalled();
 
     const unavailable = documentHarness({ scan: "unavailable" });
-    await expect(unavailable.processor.process(documentJob)).rejects.toMatchObject({ code: "MALWARE_SCAN_UNAVAILABLE", quarantined: true });
+    await expect(unavailable.processor.process(documentJob)).rejects.toMatchObject({ code: "MALWARE_SCAN_UNAVAILABLE", retryable: true });
+    expect(unavailable.repository.markProcessingRetryable).toHaveBeenCalledWith(expect.objectContaining({ code: "MALWARE_SCAN_UNAVAILABLE" }));
+    expect(unavailable.repository.markProcessingFailed).not.toHaveBeenCalled();
     expect(unavailable.repository.commitDocumentResult).not.toHaveBeenCalled();
+
+    const notConfigured = documentHarness({ scannerConfigured: false });
+    await expect(notConfigured.processor.process(documentJob)).rejects.toMatchObject({ code: "MALWARE_SCANNER_UNAVAILABLE", quarantined: false, retryable: false });
+    expect(notConfigured.repository.markProcessingFailed).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", code: "MALWARE_SCANNER_UNAVAILABLE" }));
   });
 
   it("reuses owner-scoped extraction and performs OCR only for low-text PDF pages", async () => {
@@ -117,16 +124,36 @@ describe("document processing", () => {
     const mismatch = documentHarness({ bytes: new TextEncoder().encode("short") });
     await expect(mismatch.processor.process(documentJob)).rejects.toMatchObject({ code: "DOCUMENT_SIZE_MISMATCH", quarantined: true });
 
+    const invalidContent = documentHarness({ bytes: new Uint8Array(textBytes.byteLength) });
+    await expect(invalidContent.processor.process(documentJob)).rejects.toMatchObject({ code: "FILE_SIGNATURE_MISMATCH", quarantined: true, retryable: false });
+    expect(invalidContent.repository.markProcessingFailed).toHaveBeenCalledWith(expect.objectContaining({ status: "quarantined", code: "FILE_SIGNATURE_MISMATCH" }));
+
     const extractionFailure = documentHarness();
     vi.mocked(extractionFailure.extractor.extract).mockRejectedValueOnce(new Error("parser details"));
-    await expect(extractionFailure.processor.process(documentJob)).rejects.toMatchObject({ code: "DOCUMENT_PROCESSING_FAILED" });
-    expect(JSON.stringify(extractionFailure.repository.markProcessingFailed.mock.calls)).not.toContain("parser details");
+    await expect(extractionFailure.processor.process(documentJob)).rejects.toMatchObject({ code: "DOCUMENT_PROCESSING_FAILED", retryable: true });
+    expect(JSON.stringify(extractionFailure.repository.markProcessingRetryable.mock.calls)).not.toContain("parser details");
 
     const pdf = new TextEncoder().encode("%PDF-1.7" + "x".repeat(20));
     const noOcr = documentHarness({ bytes: pdf, pages: [{ pageNumber: 1, text: "" }] });
     vi.mocked(noOcr.storage.download).mockResolvedValueOnce(pdf);
     vi.mocked(noOcr.repository.loadLeasedAsset).mockResolvedValueOnce(documentAsset({ declaredMimeType: "application/pdf", expectedBytes: pdf.byteLength }));
     await expect(noOcr.processor.process(documentJob)).rejects.toMatchObject({ code: "OCR_REQUIRED_BUT_UNAVAILABLE" });
+    expect(noOcr.repository.markProcessingFailed).toHaveBeenCalledWith(expect.objectContaining({ status: "failed", code: "OCR_REQUIRED_BUT_UNAVAILABLE" }));
+  });
+
+  it("retries an active extraction cancelled by worker shutdown", async () => {
+    const state = documentHarness();
+    const controller = new AbortController();
+    vi.mocked(state.extractor.extract).mockImplementationOnce((_bytes, _mimeType, _maxPages, signal) => new Promise<readonly { pageNumber: number; text: string }[]>((_, reject) => {
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }));
+    const processing = state.processor.process(documentJob, controller.signal);
+    await vi.waitFor(() => expect(state.extractor.extract).toHaveBeenCalledOnce());
+    controller.abort(new Error("DOCUMENT_PROCESSING_CANCELLED"));
+
+    await expect(processing).rejects.toMatchObject({ code: "PROCESSING_CANCELLED", retryable: true });
+    expect(state.repository.markProcessingRetryable).toHaveBeenCalledWith(expect.objectContaining({ code: "PROCESSING_CANCELLED" }));
+    expect(state.repository.markProcessingFailed).not.toHaveBeenCalled();
   });
 });
 

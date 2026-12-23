@@ -6,9 +6,15 @@ const MAX_EXTRACTED_CHARACTERS = 1_000_000;
 const SECTION_CHARACTERS = 8_000;
 const SECTION_OVERLAP = 400;
 const OCR_MIN_TEXT_CHARACTERS = 40;
+const terminalAdapterErrors = new Set([
+  "FILE_SIGNATURE_MISMATCH", "TEXT_EXTRACTION_UNAVAILABLE", "TEXT_EXTRACTION_LIMIT",
+  "PDF_EXTRACTION_UNAVAILABLE", "PDF_PAGE_LIMIT", "PDF_TEXT_LIMIT",
+  "DOCUMENT_OCR_RESPONSE_TOO_LARGE", "DOCUMENT_OCR_RESPONSE_INVALID",
+]);
 
 export type ProcessingJob = {
   id: string;
+  leaseOwnerId: string;
   ownerId: string;
   workspaceId: string;
   assetId: string;
@@ -26,17 +32,17 @@ export type CachedExtraction = {
 
 export interface MalwareScanner {
   readonly version: string;
-  scan(bytes: Uint8Array, filename: string): Promise<"clean" | "infected" | "unavailable">;
+  scan(bytes: Uint8Array, filename: string, signal?: AbortSignal): Promise<"clean" | "infected" | "unavailable">;
 }
 
 export interface DocumentExtractor {
   readonly version: string;
-  extract(bytes: Uint8Array, mimeType: string, maxPages: number): Promise<readonly ExtractedPage[]>;
+  extract(bytes: Uint8Array, mimeType: string, maxPages: number, signal?: AbortSignal): Promise<readonly ExtractedPage[]>;
 }
 
 export interface DocumentOcr {
   readonly version: string;
-  recognizePdf(bytes: Uint8Array, maxPages: number): Promise<readonly ExtractedPage[]>;
+  recognizePdf(bytes: Uint8Array, maxPages: number, signal?: AbortSignal): Promise<readonly ExtractedPage[]>;
 }
 
 export interface DocumentEmbedder {
@@ -48,9 +54,11 @@ export interface DocumentEmbedder {
 
 export type DocumentProcessingRepository = {
   loadLeasedAsset(job: ProcessingJob): Promise<StorageAsset | null>;
-  markProcessing(ownerId: string, assetId: string, jobId: string): Promise<void>;
+  markProcessing(ownerId: string, assetId: string, jobId: string, leaseOwnerId: string): Promise<void>;
   findReusableExtraction(ownerId: string, workspaceId: string, sha256: string, version: string): Promise<CachedExtraction | null>;
   commitDocumentResult(input: {
+    jobId: string;
+    leaseOwnerId: string;
     ownerId: string;
     workspaceId: string;
     assetId: string;
@@ -61,7 +69,8 @@ export type DocumentProcessingRepository = {
     sections: readonly DocumentSection[];
     embeddings: readonly (readonly number[])[] | null;
   }): Promise<void>;
-  markProcessingFailed(ownerId: string, assetId: string, status: "quarantined" | "failed", code: string): Promise<void>;
+  markProcessingRetryable(input: { ownerId: string; workspaceId: string; assetId: string; jobId: string; leaseOwnerId: string; code: string }): Promise<void>;
+  markProcessingFailed(input: { ownerId: string; workspaceId: string; assetId: string; jobId: string; leaseOwnerId: string; status: "quarantined" | "failed"; code: string }): Promise<void>;
 };
 
 export type DocumentProcessingDependencies = {
@@ -76,7 +85,7 @@ export type DocumentProcessingDependencies = {
 };
 
 export class DocumentProcessingError extends Error {
-  constructor(readonly code: string, readonly quarantined = false) { super(code); }
+  constructor(readonly code: string, readonly quarantined = false, readonly retryable = false) { super(code); }
 }
 
 export class DocumentProcessor {
@@ -87,15 +96,15 @@ export class DocumentProcessor {
   }
 
   async process(job: ProcessingJob, signal?: AbortSignal): Promise<{ assetId: string; reused: boolean; pages: number; sections: number }> {
-    if (!job.id || !job.ownerId || !job.workspaceId || !job.assetId || !job.processingVersion) {
+    if (!job.id || !job.leaseOwnerId || !job.ownerId || !job.workspaceId || !job.assetId || !job.processingVersion) {
       throw new DocumentProcessingError("INVALID_JOB");
     }
     const asset = await this.dependencies.repository.loadLeasedAsset(job);
     if (!asset || asset.ownerId !== job.ownerId || asset.workspaceId !== job.workspaceId || asset.id !== job.assetId
-      || asset.status !== "queued" || asset.kind !== "document" || asset.privacy !== "private") {
+      || (asset.status !== "queued" && asset.status !== "processing") || asset.kind !== "document" || asset.privacy !== "private") {
       throw new DocumentProcessingError("ASSET_NOT_PROCESSABLE");
     }
-    await this.dependencies.repository.markProcessing(job.ownerId, job.assetId, job.id);
+    await this.dependencies.repository.markProcessing(job.ownerId, job.assetId, job.id, job.leaseOwnerId);
 
     try {
       if (!Number.isSafeInteger(asset.expectedBytes) || asset.expectedBytes < 1 || asset.expectedBytes > MAX_UPLOAD_BYTES) {
@@ -109,10 +118,15 @@ export class DocumentProcessor {
       const detectedMimeType = validateFileContent(bytes, asset.declaredMimeType, "document");
 
       const scanner = this.dependencies.scanners.get(asset.providerId) ?? this.dependencies.scanners.get("default");
-      if (!scanner) throw new DocumentProcessingError("MALWARE_SCANNER_UNAVAILABLE", true);
-      const scan = await scanner.scan(bytes, asset.originalFilename);
+      if (!scanner) throw new DocumentProcessingError("MALWARE_SCANNER_UNAVAILABLE");
+      let scan: "clean" | "infected" | "unavailable";
+      try {
+        scan = await scanner.scan(bytes, asset.originalFilename, signal);
+      } catch {
+        throw new DocumentProcessingError("MALWARE_SCAN_UNAVAILABLE", false, true);
+      }
       if (scan === "infected") throw new DocumentProcessingError("MALICIOUS_FILE", true);
-      if (scan !== "clean") throw new DocumentProcessingError("MALWARE_SCAN_UNAVAILABLE", true);
+      if (scan !== "clean") throw new DocumentProcessingError("MALWARE_SCAN_UNAVAILABLE", false, true);
 
       const digest = sha256(bytes);
       const extractor = this.dependencies.extractors.get(detectedMimeType);
@@ -127,6 +141,8 @@ export class DocumentProcessor {
           ? cached.embeddings ?? await this.embed(cached.sections, signal)
           : null;
         await this.dependencies.repository.commitDocumentResult({
+          jobId: job.id,
+          leaseOwnerId: job.leaseOwnerId,
           ownerId: job.ownerId,
           workspaceId: job.workspaceId,
           assetId: job.assetId,
@@ -140,11 +156,11 @@ export class DocumentProcessor {
         return { assetId: asset.id, reused: true, pages: cached.pages.length, sections: cached.sections.length };
       }
 
-      let pages = await extractor.extract(bytes, detectedMimeType, MAX_PAGES);
+      let pages = await extractor.extract(bytes, detectedMimeType, MAX_PAGES, signal);
       this.validatePages(pages);
       const extractedLength = pages.reduce((sum, page) => sum + page.text.trim().length, 0);
       if (detectedMimeType === "application/pdf" && extractedLength < OCR_MIN_TEXT_CHARACTERS && this.dependencies.ocr) {
-        pages = await this.dependencies.ocr.recognizePdf(bytes, MAX_PAGES);
+        pages = await this.dependencies.ocr.recognizePdf(bytes, MAX_PAGES, signal);
         this.validatePages(pages);
       } else if (detectedMimeType === "application/pdf" && extractedLength < OCR_MIN_TEXT_CHARACTERS) {
         throw new DocumentProcessingError("OCR_REQUIRED_BUT_UNAVAILABLE");
@@ -154,6 +170,8 @@ export class DocumentProcessor {
       const sections = chunkPages(pages);
       const embeddings = job.requireEmbeddings ? await this.embed(sections, signal) : null;
       await this.dependencies.repository.commitDocumentResult({
+        jobId: job.id,
+        leaseOwnerId: job.leaseOwnerId,
         ownerId: job.ownerId,
         workspaceId: job.workspaceId,
         assetId: job.assetId,
@@ -168,8 +186,23 @@ export class DocumentProcessor {
     } catch (error) {
       const processingError = error instanceof DocumentProcessingError
         ? error
-        : signal?.aborted ? new DocumentProcessingError("PROCESSING_CANCELLED") : new DocumentProcessingError("DOCUMENT_PROCESSING_FAILED");
-      await this.dependencies.repository.markProcessingFailed(job.ownerId, job.assetId, processingError.quarantined ? "quarantined" : "failed", processingError.code);
+        : (() => {
+          const code = signal?.aborted ? "PROCESSING_CANCELLED"
+            : error instanceof Error && /^[A-Z0-9_]{1,80}$/.test(error.message) ? error.message
+              : "DOCUMENT_PROCESSING_FAILED";
+          return new DocumentProcessingError(code, code === "FILE_SIGNATURE_MISMATCH", signal?.aborted === true || !terminalAdapterErrors.has(code));
+        })();
+      if (processingError.retryable) {
+        await this.dependencies.repository.markProcessingRetryable({
+          ownerId: job.ownerId, workspaceId: job.workspaceId, assetId: job.assetId, jobId: job.id,
+          leaseOwnerId: job.leaseOwnerId, code: processingError.code,
+        });
+      } else {
+        await this.dependencies.repository.markProcessingFailed({
+          ownerId: job.ownerId, workspaceId: job.workspaceId, assetId: job.assetId, jobId: job.id,
+          leaseOwnerId: job.leaseOwnerId, status: processingError.quarantined ? "quarantined" : "failed", code: processingError.code,
+        });
+      }
       throw processingError;
     }
   }

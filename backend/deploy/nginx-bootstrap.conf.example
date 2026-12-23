@@ -1,0 +1,24 @@
+# Temporary HTTP-only site for Let's Encrypt webroot issuance.
+# Replace api.example.com and install before requesting the certificate.
+server {
+    listen 80 default_server;
+    server_name _;
+    return 444;
+}
+
+server {
+    listen 80;
+    server_name api.example.com;
+
+    server_tokens off;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 503;
+    }
+}

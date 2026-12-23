@@ -43,6 +43,8 @@ describe("private storage migration", () => {
     await database.exec(knowledgeMigration);
     const billingMigration = await readFile(new URL("../../../supabase/migrations/20261216150000_billing_entitlements_credits_ads.sql", import.meta.url), "utf8");
     await database.exec(billingMigration);
+    const processingCommitMigration = await readFile(new URL("../../../supabase/migrations/20261221130000_document_processing_commit.sql", import.meta.url), "utf8");
+    await database.exec(processingCommitMigration);
     await database.exec(`
       insert into public.billing_plan_catalog (plan_id, version, enabled, is_paid, is_free, ads_eligible)
       values ('free-storage-test', 1, true, false, true, false);
@@ -83,6 +85,11 @@ describe("private storage migration", () => {
     expect(policies.rows.map((row) => row.cmd)).toContain("SELECT");
     const rls = await database.query<{ relrowsecurity: boolean }>("select relrowsecurity from pg_class where oid = 'storage.objects'::regclass");
     expect(rls.rows[0]?.relrowsecurity).toBe(true);
+    const functionAccess = await database.query<{ anonymous_can_commit: boolean; worker_can_commit: boolean }>(
+      `select has_function_privilege('anon', 'public.complete_document_processing(uuid,uuid,uuid,uuid,uuid,text,text,text,jsonb,jsonb,jsonb)', 'execute') as anonymous_can_commit,
+        has_function_privilege('service_role', 'public.complete_document_processing(uuid,uuid,uuid,uuid,uuid,text,text,text,jsonb,jsonb,jsonb)', 'execute') as worker_can_commit`,
+    );
+    expect(functionAccess.rows[0]).toEqual({ anonymous_can_commit: false, worker_can_commit: true });
     await expect(asActor(actorA, () => database.query(
       "insert into storage.objects (bucket_id, name, metadata) values ('brintellio-private-assets', $1, '{\"size\":1}')",
       [`${actorA}/${workspaceA}/${assetA}/direct.txt`],
@@ -180,5 +187,66 @@ describe("private storage migration", () => {
       return [collections.rows, saved.rows, notes.rows, search.rows];
     });
     expect(otherOwner).toEqual([[], [], [], []]);
+  });
+
+  it("commits extracted pages and chunks atomically only under the active storage-job lease", async () => {
+    const assetId = "60000000-0000-4000-8000-000000000006";
+    const jobId = "70000000-0000-4000-8000-000000000007";
+    const workerId = "80000000-0000-4000-8000-000000000008";
+    await database.query(`insert into public.storage_assets
+      (id, owner_id, workspace_id, provider_id, bucket, object_key, kind, privacy, original_filename,
+       declared_mime_type, expected_bytes, actual_bytes, status, processing_version)
+      values ($1, $2, $3, 'supabase-storage', 'brintellio-private-assets', $4, 'document', 'private',
+       'evidence.txt', 'text/plain', 32, 32, 'queued', 'document-v1')`, [assetId, actorA, workspaceA, `${actorA}/${workspaceA}/${assetId}/evidence.txt`]);
+    await database.query(`insert into public.storage_processing_jobs
+      (id, owner_id, workspace_id, asset_id, job_type, processing_version, status, lease_owner, lease_expires_at)
+      values ($1, $2, $3, $4, 'document_process', 'document-v1', 'leased', $5, now() + interval '1 minute')`, [jobId, actorA, workspaceA, assetId, workerId]);
+    const pages = [{ pageNumber: 1, text: "The approved document states revenue increased by twelve percent." }];
+    const sections = [{ sectionNumber: 0, pageStart: 1, pageEnd: 1, text: pages[0]!.text }];
+    await database.exec("set role service_role");
+    await database.query("select public.start_document_processing($1, $2, $3, $4)", [jobId, workerId, actorA, assetId]);
+    await database.query(`select public.complete_document_processing($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, null::jsonb)`, [
+      jobId, workerId, actorA, workspaceA, assetId, "b".repeat(64), "text/plain", "document-v1:scanner-v1:extractor-v1", JSON.stringify(pages), JSON.stringify(sections),
+    ]);
+    await database.exec("reset role");
+
+    const asset = await database.query<{ status: string; processing_version: string }>("select status, processing_version from public.storage_assets where id = $1", [assetId]);
+    expect(asset.rows).toEqual([{ status: "ready", processing_version: "document-v1:scanner-v1:extractor-v1" }]);
+    const indexed = await database.query<{ text_content: string; page_start: number }>("select text_content, page_start from public.document_sections where asset_id = $1", [assetId]);
+    expect(indexed.rows).toEqual([{ text_content: pages[0]!.text, page_start: 1 }]);
+    const match = await database.query<{ asset_id: string }>("select asset_id from public.document_sections where to_tsvector('simple', text_content) @@ plainto_tsquery('simple', 'revenue twelve') and owner_id = $1 and workspace_id = $2", [actorA, workspaceA]);
+    expect(match.rows).toEqual([{ asset_id: assetId }]);
+    const completedJob = await database.query<{ status: string; lease_owner: string | null }>("select status, lease_owner from public.storage_processing_jobs where id = $1", [jobId]);
+    expect(completedJob.rows).toEqual([{ status: "succeeded", lease_owner: null }]);
+  });
+
+  it("claims and renews document jobs without stealing image, audio, or deletion work", async () => {
+    const imageAsset = "91000000-0000-4000-8000-000000000001";
+    const documentAsset = "92000000-0000-4000-8000-000000000002";
+    const imageJob = "93000000-0000-4000-8000-000000000003";
+    const documentJob = "94000000-0000-4000-8000-000000000004";
+    const workerId = "95000000-0000-4000-8000-000000000005";
+    for (const [id, kind, mime] of [[imageAsset, "image", "image/png"], [documentAsset, "document", "application/pdf"]] as const) {
+      await database.query(`insert into public.storage_assets
+        (id, owner_id, workspace_id, provider_id, bucket, object_key, kind, privacy, original_filename, declared_mime_type, expected_bytes, status)
+        values ($1, $2, $3, 'supabase-storage', 'brintellio-private-assets', $4, $5, 'private', 'asset.bin', $6, 8, 'queued')`,
+      [id, actorA, workspaceA, `${actorA}/${workspaceA}/${id}/asset.bin`, kind, mime]);
+    }
+    await database.query(`insert into public.storage_processing_jobs
+      (id, owner_id, workspace_id, asset_id, job_type, processing_version, status)
+      values ($1, $2, $3, $4, 'image_process', 'image-v1', 'queued'), ($5, $2, $3, $6, 'document_process', 'document-v1', 'queued')`,
+    [imageJob, actorA, workspaceA, imageAsset, documentJob, documentAsset]);
+    await database.exec("set role service_role");
+    const claimed = await database.query<{ id: string; job_type: string; lease_owner: string }>(
+      "select id, job_type, lease_owner from public.claim_document_processing_job($1, 180)", [workerId],
+    );
+    expect(claimed.rows).toEqual([{ id: documentJob, job_type: "document_process", lease_owner: workerId }]);
+    const renewed = await database.query<{ active: boolean }>(
+      "select public.renew_document_processing_job($1, $2, 180) as active", [documentJob, workerId],
+    );
+    expect(renewed.rows).toEqual([{ active: true }]);
+    await database.exec("reset role");
+    const untouchedImage = await database.query<{ status: string }>("select status from public.storage_processing_jobs where id = $1", [imageJob]);
+    expect(untouchedImage.rows).toEqual([{ status: "queued" }]);
   });
 });

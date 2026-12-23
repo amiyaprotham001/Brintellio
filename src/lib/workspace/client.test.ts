@@ -6,15 +6,15 @@ afterEach(() => {
 });
 
 describe("workspace API transport selection", () => {
-  it("keeps the current same-origin API as the safe default", async () => {
-    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_API_MODE", "legacy");
+  it("uses the session BFF by default", async () => {
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_API_MODE", "");
     const { workspaceApiPrefix } = await import("./client");
-    expect(workspaceApiPrefix).toBe("/api/v1");
+    expect(workspaceApiPrefix()).toBe("/api/backend/v1");
   });
 
-  it("uses the session BFF only when explicitly enabled", async () => {
-    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_API_MODE", "bff");
+  it("keeps the legacy routes available as an explicit compatibility mode", async () => {
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_API_MODE", "legacy");
     const { workspaceApiPrefix } = await import("./client");
-    expect(workspaceApiPrefix).toBe("/api/backend/v1");
+    expect(workspaceApiPrefix()).toBe("/api/v1");
   });
 });

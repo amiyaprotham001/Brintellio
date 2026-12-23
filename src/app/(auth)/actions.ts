@@ -30,7 +30,7 @@ export async function signIn(values: unknown, nextPath?: string): Promise<AuthAc
   redirect(getSafeNextPath(nextPath));
 }
 
-export async function signOut(): Promise<AuthActionResult> {
+export async function signOut(reason: "signed-out" | "account-deletion-requested" = "signed-out"): Promise<AuthActionResult> {
   try {
     const supabase = await createSupabaseServerClient();
     if (!supabase) return { error: unavailableMessage };
@@ -40,7 +40,9 @@ export async function signOut(): Promise<AuthActionResult> {
     return { error: serviceError };
   }
 
-  redirect("/login?notice=signed-out");
+  redirect(reason === "account-deletion-requested"
+    ? "/login?notice=account-deletion-requested"
+    : "/login?notice=signed-out");
 }
 
 export async function signUp(values: unknown, nextPath?: string): Promise<AuthActionResult> {

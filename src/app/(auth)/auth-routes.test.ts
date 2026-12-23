@@ -42,6 +42,7 @@ describe("authenticated auth-page redirects", () => {
   it("keeps failed-link recovery notices reachable even with an old session", async () => {
     auth.createSupabaseServerClient.mockResolvedValue({ auth: { getUser: async () => ({ data: { user: { id: "user-1" } }, error: null }) } });
     await expect(LoginPage({ searchParams: Promise.resolve({ notice: "verification-failed", next: "/app/library" }) })).resolves.toBeDefined();
+    await expect(LoginPage({ searchParams: Promise.resolve({ notice: "account-deletion-requested" }) })).resolves.toBeDefined();
     await expect(ForgotPasswordPage({ searchParams: Promise.resolve({ notice: "reset-link-expired", next: "/app/library" }) })).resolves.toBeDefined();
     await expect(ForgotPasswordPage({ searchParams: Promise.resolve({ notice: "auth-unavailable", next: "/app/library" }) })).resolves.toBeDefined();
     expect(auth.createSupabaseServerClient).not.toHaveBeenCalled();

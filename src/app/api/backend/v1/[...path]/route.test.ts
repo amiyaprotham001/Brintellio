@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { proxyBackendRequest } from "./proxy";
+import { proxyBackendRequest, proxyBackendStreamRequest } from "./proxy";
 
 const mocks = vi.hoisted(() => ({ createSupabaseServerClient: vi.fn(), getUser: vi.fn(), getSession: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: mocks.createSupabaseServerClient }));
@@ -128,5 +128,201 @@ describe("same-origin backend session BFF", () => {
     expect(init?.method).toBe("PUT");
     expect(new Headers(init?.headers).get("content-type")).toBe("text/plain");
     expect(new Headers(init?.headers).get("x-storage-upload-grant")).toBe("signed-upload-grant");
+  });
+
+  it("allows only the authenticated feature-contract routes through the same-origin BFF", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
+    const backendFetch = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ data: {} }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", backendFetch);
+
+    const id = "50000000-0000-4000-8000-000000000005";
+    const conversationId = "60000000-0000-4000-8000-000000000006";
+    const cases: Array<{ method: string; path: string[]; query?: string; body?: string }> = [
+      { method: "GET", path: ["sources"], query: "?q=climate&type=government" },
+      { method: "GET", path: ["research"] },
+      { method: "POST", path: ["research"], body: JSON.stringify({ question: "A sufficiently detailed research question?", depth: "standard" }) },
+      { method: "GET", path: ["research", id] },
+      { method: "POST", path: ["research", id, "retry"], body: "{}" },
+      { method: "POST", path: ["research", id, "cancel"], body: JSON.stringify({ reason: "user_requested" }) },
+      { method: "POST", path: ["verify"], body: JSON.stringify({ claim: "A sufficiently detailed claim." }) },
+      { method: "GET", path: ["verify", id] },
+      { method: "GET", path: ["discover"] },
+      { method: "GET", path: ["topics", id], query: "?sort=recent" },
+      { method: "POST", path: ["topics", id, "follow"], body: "{}" },
+      { method: "DELETE", path: ["topics", id, "follow"] },
+      { method: "GET", path: ["digests"] },
+      { method: "GET", path: ["documents"] },
+      { method: "GET", path: ["documents", "capabilities"] },
+      { method: "POST", path: ["documents", "upload"], body: JSON.stringify({ name: "notes.txt", mime: "text/plain", size: 12 }) },
+      { method: "POST", path: ["documents", id, "complete-upload"], body: JSON.stringify({ uploadToken: "one-time-token" }) },
+      { method: "POST", path: ["documents", id, "retry"], body: "{}" },
+      { method: "DELETE", path: ["documents", id] },
+      { method: "GET", path: ["documents", id, "viewer"], query: "?page=1" },
+      { method: "GET", path: ["documents", id, "search"], query: "?q=budget" },
+      { method: "GET", path: ["billing", "plans"] },
+      { method: "GET", path: ["documents", id, "chat"] },
+      { method: "POST", path: ["documents", id, "chat"], body: JSON.stringify({ message: "Explain this page." }) },
+      { method: "GET", path: ["documents", id, "chat", conversationId] },
+      { method: "GET", path: ["documents", id, "chat", "tasks", conversationId], query: `?conversationId=${conversationId}` },
+      { method: "POST", path: ["documents", id, "chat", "tasks", conversationId, "retry"], body: JSON.stringify({ clientRequestId: id }) },
+      { method: "GET", path: ["assistant", "capabilities"] },
+      { method: "GET", path: ["assistant", "conversations"], query: "?q=policy&cursor=page" },
+      { method: "POST", path: ["assistant", "conversations"], body: JSON.stringify({ contextType: "general" }) },
+      { method: "GET", path: ["assistant", "conversations", conversationId] },
+      { method: "POST", path: ["assistant", "conversations", conversationId, "messages"], body: JSON.stringify({ content: "Summarize this." }) },
+      { method: "GET", path: ["assistant", "tasks", id], query: `?conversationId=${conversationId}` },
+      { method: "POST", path: ["assistant", "tasks", id, "retry"], body: JSON.stringify({ clientRequestId: id }) },
+      { method: "GET", path: ["translate", "capabilities"] },
+      { method: "POST", path: ["translate"], body: JSON.stringify({ text: "Hello", sourceLanguage: "en", targetLanguage: "fr", mode: "translate" }) },
+      { method: "GET", path: ["translate", id] },
+      { method: "GET", path: ["audio", "library"] },
+      { method: "PUT", path: ["audio", "history", id], body: JSON.stringify({ positionSeconds: 10, durationSeconds: 100, completed: false }) },
+      { method: "GET", path: ["alerts"] },
+      { method: "POST", path: ["alerts"], body: JSON.stringify({ name: "Monitor", topic: "Transit" }) },
+      { method: "PATCH", path: ["alerts", id], body: JSON.stringify({ status: "paused" }) },
+      { method: "DELETE", path: ["alerts", id] },
+      { method: "PATCH", path: ["alerts", "preferences"], body: JSON.stringify({ preferences: [] }) },
+      { method: "POST", path: ["account", "deletion"], body: JSON.stringify({ confirmation: "DELETE MY ACCOUNT" }) },
+    ];
+
+    for (const item of cases) {
+      const url = new URL(`/api/backend/v1/${item.path.join("/")}`, "https://brintellio.example");
+      url.search = item.query ?? "";
+      const method = item.method;
+      const request = new NextRequest(url, {
+        method,
+        headers: {
+          ...(method === "GET" ? {} : { origin: "https://brintellio.example", "content-type": "application/json" }),
+        },
+        ...(item.body === undefined ? {} : { body: item.body }),
+      });
+      const response = await proxyBackendRequest(request, item.path);
+      expect(response.status, `${method} ${item.path.join("/")}`).toBe(200);
+      const forwarded = backendFetch.mock.calls.at(-1)?.[1];
+      expect(forwarded?.method).toBe(method);
+      expect(new Headers(forwarded?.headers).get("authorization")).toBe("Bearer short-lived-access-token");
+    }
+
+    const audioPut = backendFetch.mock.calls.find(([, init]) => init?.method === "PUT")?.[1];
+    expect(new Headers(audioPut?.headers).get("content-type")).toBe("application/json");
+    expect(new Headers(audioPut?.headers).get("x-storage-upload-grant")).toBeNull();
+
+    const disallowed = await proxyBackendRequest(new NextRequest("https://brintellio.example/api/backend/v1/alerts/admin/extra", {
+      method: "PATCH",
+      headers: { origin: "https://brintellio.example", "content-type": "application/json" },
+      body: "{}",
+    }), ["alerts", "admin", "extra"]);
+    expect(disallowed.status).toBe(404);
+  });
+
+  it("passes private document content as a bounded PDF response", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response(new Uint8Array([37, 80, 68, 70]), {
+      status: 200,
+      headers: { "content-type": "application/pdf", "content-disposition": "inline; filename=report.pdf", "accept-ranges": "bytes" },
+    })));
+
+    const request = new NextRequest("https://brintellio.example/api/backend/v1/documents/50000000-0000-4000-8000-000000000005/content");
+    const response = await proxyBackendRequest(request, ["documents", "50000000-0000-4000-8000-000000000005", "content"]);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("application/pdf");
+    expect(response.headers.get("content-disposition")).toBe("inline; filename=report.pdf");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([37, 80, 68, 70]));
+  });
+});
+
+describe("same-origin backend SSE transport", () => {
+  const conversationId = "60000000-0000-4000-8000-000000000006";
+  const streamPath = ["assistant", "conversations", conversationId, "messages"];
+  const streamUrl = `https://brintellio.example/api/backend/stream/v1/${streamPath.join("/")}`;
+
+  function streamRequest(url = streamUrl) {
+    return new NextRequest(url, {
+      method: "POST",
+      headers: {
+        origin: "https://brintellio.example",
+        "content-type": "application/json",
+        accept: "text/event-stream",
+        "idempotency-key": requestId,
+        cookie: "sb-project-auth-token=browser-cookie",
+      },
+      body: JSON.stringify({ content: "Hello", clientRequestId: requestId }),
+    });
+  }
+
+  it("passes SSE chunks through without buffering and cancels upstream when the client stops reading", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
+    let cancelled = false;
+    const backendFetch = vi.fn<typeof fetch>(async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"delta":"hello"}\n\n'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }), { status: 200, headers: { "content-type": "text/event-stream" } }));
+    vi.stubGlobal("fetch", backendFetch);
+
+    const response = await proxyBackendStreamRequest(streamRequest(), streamPath);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/event-stream; charset=utf-8");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(response.headers.get("x-accel-buffering")).toBe("no");
+    const reader = response.body!.getReader();
+    const firstChunk = await reader.read();
+    expect(new TextDecoder().decode(firstChunk.value)).toContain('"delta":"hello"');
+    const [, init] = backendFetch.mock.calls[0] ?? [];
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer short-lived-access-token");
+    expect(new Headers(init?.headers).get("idempotency-key")).toBe(requestId);
+    expect(new Headers(init?.headers).get("cookie")).toBeNull();
+    expect(init?.redirect).toBe("manual");
+    await reader.cancel("user stopped stream");
+    expect(cancelled).toBe(true);
+  });
+
+  it("rejects unapproved paths and non-SSE backend responses", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
+    const backendFetch = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ data: {} }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", backendFetch);
+
+    const disallowed = await proxyBackendStreamRequest(streamRequest(), ["assistant", "tasks", conversationId]);
+    expect(disallowed.status).toBe(404);
+    const notStream = await proxyBackendStreamRequest(streamRequest(), streamPath);
+    expect(notStream.status).toBe(502);
+    expect(backendFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces the stream byte cap even when the upstream omits content-length", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
+    let cancelled = false;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(16 * 1024 * 1024 + 1));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    }), { status: 200, headers: { "content-type": "text/event-stream" } })));
+
+    const response = await proxyBackendStreamRequest(streamRequest(), streamPath);
+    const reader = response.body!.getReader();
+    await expect(reader.read()).rejects.toThrow("configured limit");
+    expect(cancelled).toBe(true);
   });
 });

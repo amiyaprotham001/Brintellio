@@ -8,7 +8,7 @@ This list is based on the current working tree and local test evidence. It delib
 
 - The owner-reconciled target is Azure App Service Basic B1, but a separate VM proposal exists. No final owner decision superseding B1, endpoint, resource, region or cost approval is evidenced.
 - Product API integration is partial. Workspace/project and document-personal-knowledge routes have local handlers; most feature UI API paths (Discover/source feeds, Digest, Research, Verify, Documents processing/chat, Assistant, Translate, Audio, Alerts, billing UI) do not reach complete matching backend feature adapters.
-- The BFF is optional and workspace transport mode remains `legacy` in the example. Backend origin is not configured. DTO/path mismatches exist; proxy response buffering does not support transparent SSE streaming.
+- The JSON BFF buffers responses with a 1 MiB cap. A separate authenticated `/api/backend/stream/v1/...` SSE pass-through for assistant messages and document chat now enforces same-origin POSTs, idempotency keys, an allowlist, 16 MiB byte cap, 120-second timeout and downstream cancellation. Backend assistant/document-chat capabilities still report `streaming: false`; no product streaming workflow is enabled or end-to-end verified.
 - Backend, migrations, routes and workflow content exist in untracked working-tree state. A clean checkout at inspected `HEAD` will not contain those uncommitted artifacts. There is no reproducible committed release artifact.
 - No public registration activation, final legal/privacy/terms text, contact delivery or approved feature launch/plan matrix was verified.
 
@@ -62,7 +62,8 @@ This list is based on the current working tree and local test evidence. It delib
 ## Deployment, Cost And Operations Limits
 
 - No Azure resource, App Service, VM, subscription authorization, quota/capacity lookup, domain, DNS, certificate, firewall, OIDC identity, Key Vault, deploy workflow, monitoring sink or production secret was verified/created.
-- `BACKEND_API_ORIGIN` is not set in the documented environment; frontend BFF mode is not enabled by default. Active frontend production host is unknown; preserve its settings.
+- The source/example defaults workspace/project calls to BFF and uses loopback only for local development. No approved production `BACKEND_API_ORIGIN` or active frontend deployment setting was verified; BFF calls fail closed without an origin. Preserve the hosted settings until the approved origin and authenticated browser flow are available.
+- Only workspace/project has a matching backend DTO and default BFF transport. Explicit Next.js handlers for library, annotations and search remain on the compatibility path; other allowed proxy paths are not evidence that their feature adapters or DTOs are complete. Playwright retains legacy fixtures and adds a separate authenticated BFF scenario.
 - Database startup does not auto-run migrations. Hosted migration order/state, backup/PITR entitlement, object backup, restore, RPO/RTO and downtime procedure remain unverified.
 - Only alternative VM pricing exists: East US B2ats_v2 compute at approximately `$6.86/month` for 730 h; this is not App Service B1 pricing or complete system cost. All Supabase, IP/network, disk, monitor, backup, storage, email, AI, billing, domain, tax and operator costs remain unknown.
 - No committed release artifact, controlled deployment, monitoring/alerts, on-call, disaster recovery, or practiced rollback is evidenced. Single-instance B1/VM option does not imply zero downtime.

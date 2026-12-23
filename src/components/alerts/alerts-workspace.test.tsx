@@ -35,8 +35,8 @@ const initialAlert = {
   topic: "Public transit",
   keywords: ["funding"],
   sourceIds: ["source-a"],
-  scheduleId: "daily",
-  nextRunAt: "2026-10-20T14:30:00Z",
+  scheduleId: "daily" as string | null,
+  nextRunAt: "2026-10-20T14:30:00Z" as string | null,
   actions: { edit: true, pause: true, resume: false, delete: true },
   history: [{ id: "event-1", occurredAt: "2026-10-19T10:00:00Z", message: "A matching report was received." }],
 };
@@ -44,7 +44,7 @@ const initialAlert = {
 function workspaceResponse(alerts = [initialAlert]) {
   return { data: {
     alerts,
-    capabilities: { create: true, topic: true, keywords: true, sourceFilters: [{ id: "source-a", label: "Agency sources" }], schedules: [{ id: "daily", label: "Daily" }], history: true, notificationPreferences: true, scheduler: true, delivery: true },
+    capabilities: { create: true, topic: true, keywords: true, sourceFilters: [{ id: "source-a", label: "Agency sources" }], schedules: [{ id: "daily", label: "Daily" }], history: true, notificationPreferences: true, scheduler: true, delivery: true, configurationOnly: false },
     preferences: [{ id: "email", label: "Email notifications", enabled: true, editable: true }, { id: "inApp", label: "In-app notifications", enabled: true, editable: false }],
   } };
 }
@@ -115,17 +115,45 @@ describe("Alerts workspace", () => {
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   });
 
-  it("keeps monitoring and delivery controls disabled without explicit confirmation", async () => {
-    const body = workspaceResponse();
+  it("allows managing a paused configuration without enabling monitoring or delivery", async () => {
+    const pausedAlert = { ...initialAlert, status: "paused", scheduleId: null, nextRunAt: null, actions: { edit: true, pause: false, resume: false, delete: true }, history: [] };
+    const body = workspaceResponse([pausedAlert]);
     body.data.capabilities.scheduler = false;
     body.data.capabilities.delivery = false;
+    body.data.capabilities.configurationOnly = true;
     const fetchMock = installFetch(async () => httpResponse(body));
     render(<AlertsWorkspace />);
     const card = await screen.findByRole("article", { name: /Transit watch/ });
-    expect((within(card).getByRole("button", { name: "Edit" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(card).getByRole("button", { name: "Edit" }) as HTMLButtonElement).disabled).toBe(false);
     expect((screen.getByRole("checkbox", { name: /Email notifications/ }) as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByText(/Delivery service availability has not been confirmed/)).toBeDefined();
+    expect(screen.getByText(/No source polling, scheduler, or notification delivery is active/)).toBeDefined();
     expect(fetchMock.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+  });
+
+  it("saves a real alert rule only as paused configuration when there is no scheduler", async () => {
+    const user = userEvent.setup();
+    const body = workspaceResponse([]);
+    body.data.capabilities.scheduler = false;
+    body.data.capabilities.configurationOnly = true;
+    body.data.capabilities.sourceFilters = [];
+    body.data.capabilities.schedules = [];
+    const created = { ...initialAlert, id: "alert-paused", name: "Coastal watch", topic: "Coastal flooding", status: "paused", keywords: ["surge"], sourceIds: [], scheduleId: null, nextRunAt: null, actions: { edit: true, pause: false, resume: false, delete: true }, history: [] };
+    const fetchMock = installFetch(async (input, init) => init?.method === "POST"
+      ? httpResponse({ data: { alert: created } }, 201)
+      : httpResponse(body));
+    render(<AlertsWorkspace />);
+
+    await user.click((await screen.findAllByRole("button", { name: "Create alert" }))[0]!);
+    expect(screen.getByText(/saves a paused alert configuration only/)).toBeDefined();
+    await user.type(screen.getByRole("textbox", { name: "Alert name" }), "Coastal watch");
+    await user.type(screen.getByRole("textbox", { name: "Monitoring topic" }), "Coastal flooding");
+    await user.type(screen.getByRole("textbox", { name: "Alert keywords" }), "surge");
+    await user.click(screen.getByRole("button", { name: "Save paused alert" }));
+
+    expect(await screen.findByRole("heading", { name: "Coastal watch" })).toBeDefined();
+    const createCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({ name: "Coastal watch", topic: "Coastal flooding", keywords: ["surge"] });
   });
 
   it("displays the service-provided schedule time zone", async () => {

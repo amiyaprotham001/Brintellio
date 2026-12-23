@@ -78,6 +78,44 @@ describe("health and API contract", () => {
     expect(response.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/i);
   });
 
+  it("registers feature APIs behind verified bearer authentication", async () => {
+    const config = loadConfig({ NODE_ENV: "test" });
+    const featureApp = createApp({
+      config,
+      verifyAccessToken: async (token) => token === "valid-token"
+        ? { authenticated: true, actorId: actorA }
+        : { authenticated: false, unavailable: false },
+    });
+
+    const unauthenticated = await featureApp.request("/api/v1/research");
+    expect(unauthenticated.status).toBe(401);
+    const research = await featureApp.request(authenticatedRequest("/api/v1/research"));
+    const discover = await featureApp.request(authenticatedRequest("/api/v1/discover"));
+    expect(research.status).toBe(503);
+    expect(discover.status).toBe(503);
+    expect(await research.json()).toMatchObject({ error: { code: "RESEARCH_UNAVAILABLE" } });
+    expect(await discover.json()).toMatchObject({ error: { code: "FEATURE_UNAVAILABLE" } });
+    expect(research.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("allows CORS only for explicitly configured origins without cross-origin credentials", async () => {
+    const corsApp = createApp({ config: loadConfig({ NODE_ENV: "test", FRONTEND_ORIGINS: "https://app.example.test" }) });
+    const allowed = await corsApp.request("/api/v1/health", {
+      method: "OPTIONS",
+      headers: {
+        origin: "https://app.example.test",
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "authorization,content-type",
+      },
+    });
+    expect(allowed.headers.get("access-control-allow-origin")).toBe("https://app.example.test");
+    expect(allowed.headers.get("access-control-allow-credentials")).toBeNull();
+    expect(allowed.headers.get("access-control-allow-headers")).toContain("Authorization");
+
+    const denied = await corsApp.request("/api/v1/health", { headers: { origin: "https://untrusted.example" } });
+    expect(denied.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
   it("rejects undeclared query parameters with a sanitized validation error", async () => {
     const response = await app.request("/api/v1/health?access_token=secret");
     const body = await response.json() as { error: Record<string, string> };

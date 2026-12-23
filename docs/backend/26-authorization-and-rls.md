@@ -10,7 +10,7 @@ Each Supabase REST request carries the user's verified access token, so database
 
 RLS exists only for `personal_workspaces` and `projects`. The migration uses `auth.uid()` for owner checks. The workspace owner can read/update its row; the project owner can read/create/update/delete rows whose workspace they own. The project RLS policy also re-checks the destination workspace on update, preventing moves into another tenant. The SQL migration remains the canonical policy source.
 
-The existing supported product slice is the personal workspace and project list/create/read/update/delete flow. The backend preserves its current response DTOs. Existing Next.js route handlers remain in place for compatibility and continued operation until the backend deployment is configured. `NEXT_PUBLIC_WORKSPACE_API_MODE=bff` switches browser workspace calls to the same-origin BFF; the checked-in default remains `legacy` so this checkout does not break current CRUD while `BACKEND_API_ORIGIN` is unavailable. Profile changes continue through Supabase Auth user metadata, not a new database endpoint/table.
+The existing supported product slice is the personal workspace and project list/create/read/update/delete flow. The backend preserves the current response DTOs, and contract tests validate backend-shaped responses against the frontend schemas. Existing Next.js route handlers remain in place as an explicit `NEXT_PUBLIC_WORKSPACE_API_MODE=legacy` compatibility path. Workspace calls default to the same-origin BFF; an unavailable `BACKEND_API_ORIGIN` fails closed rather than falling back. Profile changes continue through Supabase Auth user metadata, not a new database endpoint/table.
 
 ## Membership and Administrator Limits
 

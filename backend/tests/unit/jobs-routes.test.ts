@@ -10,6 +10,8 @@ const jobRow = {
   id: jobId, owner_id: owner, workspace_id: workspace, job_type: "research", input_ref: { taskId: "task-1" },
   status: "queued", progress: { completed: 0, total: null }, idempotency_key: "research:task-1",
   retry_count: 0, timeout_seconds: 60, result_ref: null, error_category: null,
+  attempts: 0, max_retries: 3, available_at: "2026-12-16T00:00:00Z", lease_owner: null,
+  lease_expires_at: null, cancellation_requested: false, started_at: null, finished_at: null,
   created_at: "2026-12-16T00:00:00Z", updated_at: "2026-12-16T00:00:00Z",
 };
 
@@ -56,13 +58,17 @@ describe("background job routes", () => {
     const { app, requests } = createJobsApp();
     const response = await app.request(authRequest(`/api/v1/jobs/${jobId}`));
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ data: { job: { id: jobId, status: "queued" } } });
+    const responseBody = await response.json() as { data: { job: Record<string, unknown> } };
+    expect(responseBody).toMatchObject({ data: { job: { id: jobId, status: "queued" } } });
+    expect(responseBody.data.job).not.toHaveProperty("lease_owner");
+    expect(responseBody.data.job).not.toHaveProperty("available_at");
 
     const accepted = await app.request(authRequest("/api/v1/jobs", {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ workspaceId: workspace, jobType: "research", inputRef: { taskId: "task-1" }, idempotencyKey: "stable-task-key" }),
     }));
     expect(accepted.status).toBe(202);
+    expect(await accepted.json()).toMatchObject({ data: { job: { id: jobId, status: "queued" } } });
     expect(requests.at(-1)).toMatchObject({
       path: "/rest/v1/rpc/create_background_job",
       authorization: "Bearer valid-token",
@@ -76,6 +82,16 @@ describe("background job routes", () => {
     const response = await app.request(authRequest(`/api/v1/jobs/${scheduleId}`));
     expect(response.status).toBe(404);
     expect(await response.json()).toMatchObject({ error: { code: "JOB_NOT_FOUND" } });
+  });
+
+  it("projects full cancellation RPC rows into the public job response", async () => {
+    const { app } = createJobsApp();
+    const response = await app.request(authRequest(`/api/v1/jobs/${jobId}/cancel`, { method: "POST" }));
+    expect(response.status).toBe(200);
+    const body = await response.json() as { data: { job: Record<string, unknown> } };
+    expect(body.data.job).toMatchObject({ id: jobId, status: "queued" });
+    expect(body.data.job).not.toHaveProperty("lease_owner");
+    expect(body.data.job).not.toHaveProperty("max_retries");
   });
 
   it("creates and disables owner schedules through scoped RPCs", async () => {

@@ -19,14 +19,16 @@ export class StorageService {
     private readonly uploadSigningSecret?: string,
     private readonly apiKey = "",
     private readonly serviceRoleKey?: string,
-    private readonly processingAvailable = true,
+    private readonly processingAvailable: boolean | (() => boolean) = true,
+    private readonly enabledKinds: ReadonlySet<AssetKind> = new Set<AssetKind>(["document", "image", "audio"]),
+    private readonly deletionAvailable: boolean | (() => boolean) = processingAvailable,
   ) {}
 
   async createUploadGrant(
     authorization: UploadAuthorization,
     input: { workspaceId: string; kind: AssetKind; filename: string; contentType: string; expectedBytes: number },
   ) {
-    if (!this.processingAvailable) throw new StorageServiceError("PROCESSING_UNAVAILABLE");
+    if (!this.isProcessingAvailable() || !this.enabledKinds.has(input.kind)) throw new StorageServiceError("PROCESSING_UNAVAILABLE");
     this.assertIdentity(authorization);
     if (input.workspaceId !== authorization.workspaceId
       || !await this.repository.assertWorkspaceOwner(authorization.ownerId, input.workspaceId, authorization.access)) {
@@ -76,10 +78,11 @@ export class StorageService {
   }
 
   async finalizeUpload(authorization: UploadAuthorization, assetId: string, signal?: AbortSignal): Promise<{ assetId: string; status: "queued" }> {
-    if (!this.processingAvailable) throw new StorageServiceError("PROCESSING_UNAVAILABLE");
+    if (!this.isProcessingAvailable()) throw new StorageServiceError("PROCESSING_UNAVAILABLE");
     this.assertIdentity(authorization);
     const asset = await this.repository.getOwnedAsset(authorization.ownerId, assetId, authorization.access);
     if (!asset || asset.workspaceId !== authorization.workspaceId) throw new StorageServiceError("ASSET_NOT_FOUND");
+    if (!this.enabledKinds.has(asset.kind)) throw new StorageServiceError("PROCESSING_UNAVAILABLE");
     if (asset.status !== "pending_upload") throw new StorageServiceError("ASSET_STATE_CONFLICT");
     const adapter = this.providers.get(asset.providerId);
     if (!adapter) throw new StorageServiceError("PRIVATE_STORAGE_UNAVAILABLE");
@@ -169,7 +172,7 @@ export class StorageService {
   }
 
   async deleteAsset(authorization: UploadAuthorization, assetId: string): Promise<{ assetId: string; status: "deleting" }> {
-    if (!this.processingAvailable) throw new StorageServiceError("PROCESSING_UNAVAILABLE");
+    if (!this.isDeletionAvailable()) throw new StorageServiceError("PROCESSING_UNAVAILABLE");
     this.assertIdentity(authorization);
     const asset = await this.repository.markDeleting(authorization.ownerId, assetId, authorization.access);
     if (!asset || asset.workspaceId !== authorization.workspaceId) throw new StorageServiceError("ASSET_NOT_FOUND");
@@ -191,6 +194,14 @@ export class StorageService {
     }
   }
 
+  private isProcessingAvailable(): boolean {
+    return typeof this.processingAvailable === "function" ? this.processingAvailable() : this.processingAvailable;
+  }
+
+  private isDeletionAvailable(): boolean {
+    return typeof this.deletionAvailable === "function" ? this.deletionAvailable() : this.deletionAvailable;
+  }
+
   private storageAccess(ownerId: string, fallback: StorageAccess): StorageAccess {
     return this.serviceRoleKey
       ? { ownerId, accessToken: this.serviceRoleKey, apiKey: this.apiKey }
@@ -198,7 +209,7 @@ export class StorageService {
   }
 
   private async loadUploadGrant(assetId: string, token: string) {
-    if (!this.processingAvailable) throw new StorageServiceError("PROCESSING_UNAVAILABLE");
+    if (!this.isProcessingAvailable()) throw new StorageServiceError("PROCESSING_UNAVAILABLE");
     const secret = this.uploadSigningSecret;
     if (!secret) throw new StorageServiceError("UPLOAD_GRANT_INVALID");
     const claims = verifyUploadGrant(token, secret);

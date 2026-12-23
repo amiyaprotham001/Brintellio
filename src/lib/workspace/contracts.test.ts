@@ -25,4 +25,20 @@ describe("personal workspace contracts", () => {
     expect(parseProjectMutation({ data: { project: { ...summary, id: "other-project" } } })?.id).toBe("other-project");
     expect(parseProjectDetail({ data: { project: { ...summary, relatedResearch: [{ id: "bad" }], relatedDocuments: [], savedResources: [] } } })).toBeNull();
   });
+
+  it("accepts backend workspace/project DTOs without changing the legacy client contract", () => {
+    const backendWorkspace = {
+      data: {
+        workspace: { id: "30000000-0000-4000-8000-000000000003", name: "Personal workspace", description: null, type: "personal", actions: { createProject: true } },
+        projects: [{ id: "40000000-0000-4000-8000-000000000004", name: "Backend project", description: null, updatedAt: "2026-11-01T09:30:00Z", actions: { edit: true, delete: true } }],
+      },
+    };
+    const backendProject = { data: { project: { ...backendWorkspace.data.projects[0], createdAt: "2026-10-01T10:00:00Z" } } };
+
+    expect(parsePersonalWorkspace(backendWorkspace)).toMatchObject({
+      id: "30000000-0000-4000-8000-000000000003",
+      projects: [{ id: "40000000-0000-4000-8000-000000000004", name: "Backend project" }],
+    });
+    expect(parseProjectDetail(backendProject)).toMatchObject({ id: "40000000-0000-4000-8000-000000000004", name: "Backend project" });
+  });
 });

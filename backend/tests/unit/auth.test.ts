@@ -51,6 +51,22 @@ describe("Supabase access token verification", () => {
     expect(new Headers(init?.headers).get("apikey")).toBe("public-test-anon-key");
   });
 
+  it("rejects users whose account deletion has been requested", async () => {
+    const verifier = createSupabaseTokenVerifier(config, responseFetcher(200, {
+      id: userId,
+      app_metadata: { account_deletion_pending: true },
+    }));
+    await expect(verifier?.("active-token")).resolves.toEqual({ authenticated: false, unavailable: false });
+  });
+
+  it("rejects Auth-banned users even when their access token has not expired", async () => {
+    const verifier = createSupabaseTokenVerifier(config, responseFetcher(200, {
+      id: userId,
+      banned_until: new Date(Date.now() + 60_000).toISOString(),
+    }));
+    await expect(verifier?.("active-token")).resolves.toEqual({ authenticated: false, unavailable: false });
+  });
+
   it.each([
     [401, { code: "bad_jwt", message: "invalid token" }],
     [401, { code: "bad_jwt", message: "expired token" }],

@@ -20,7 +20,7 @@ function gatewayStatus(error: AiGatewayError): number {
   if (error.code === "INVALID_REQUEST" || error.code === "INVALID_TASK_INPUT" || error.code === "SOURCE_REQUIRED") return 400;
   if (error.code === "CONTEXT_LIMIT") return 413;
   if (error.code === "BYOK_NOT_AVAILABLE" || error.code === "FORBIDDEN") return 403;
-  if (error.code === "DUPLICATE_REQUEST") return 409;
+  if (error.code === "DUPLICATE_REQUEST" || error.code === "IDEMPOTENCY_CONFLICT") return 409;
   if (error.code === "PROVIDER_TIMEOUT") return 504;
   if (["PROVIDER_FAILURE", "INVALID_MODEL_OUTPUT", "INVALID_MODEL_CITATION", "INVALID_PROVIDER_USAGE"].includes(error.code)) return 502;
   if (error.code === "REQUEST_CANCELLED") return 400;

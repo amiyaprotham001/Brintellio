@@ -178,6 +178,14 @@ export function registerBillingRoutes(
     } catch { return fail(context, 503, "BILLING_STATE_UNAVAILABLE", "Billing state is temporarily unavailable."); }
   });
 
+  app.get("/api/v1/billing/plans", async (context) => {
+    if (!repository || !config.POLAR_BILLING_ENABLED) return context.json({ plans: [] });
+    try {
+      const plans = await repository.availablePaidPlans(config.POLAR_ENVIRONMENT);
+      return context.json({ plans: plans.map((planId) => ({ planId })) });
+    } catch { return fail(context, 503, "BILLING_PLANS_UNAVAILABLE", "Available plans could not be loaded."); }
+  });
+
   app.post("/api/v1/billing/checkout", async (context) => {
     const actor = context.get("actor");
     if (!billing || !config.POLAR_BILLING_ENABLED) return fail(context, 503, "BILLING_UNAVAILABLE", "Checkout is not configured.");

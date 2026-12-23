@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BackgroundJob, JobFailure, JobRepository } from "../../src/jobs/contracts.js";
 import { JobExecutionError } from "../../src/jobs/contracts.js";
+import { createJobHandlers } from "../../src/jobs/handlers.js";
 import { computeBackoffSeconds, BackgroundWorker } from "../../src/jobs/runner.js";
 import { createLogger } from "../../src/logger.js";
 
@@ -28,6 +29,7 @@ const job: BackgroundJob = {
 function repository(options: {
   cancelRequested?: boolean;
   heartbeatFailure?: boolean;
+  claimedJob?: Partial<BackgroundJob>;
   onFail?: (failure: JobFailure, backoff: number) => void;
 } = {}) {
   let claimed = false;
@@ -37,7 +39,7 @@ function repository(options: {
     claim: vi.fn(async () => {
       if (claimed) return null;
       claimed = true;
-      return { ...job };
+      return { ...job, ...options.claimedJob };
     }),
     heartbeat: vi.fn(async () => {
       if (options.heartbeatFailure) throw new Error("database offline");
@@ -146,5 +148,69 @@ describe("bounded background worker", () => {
     await worker.runOnce();
     expect(observed).toEqual({ category: "invalid_input", retryable: false });
     expect(repo.fail).toHaveBeenCalledWith(jobId, expect.any(String), observed, 0);
+  });
+
+  it("executes an injected billing reconciliation handler through the durable worker", async () => {
+    const billingJob: BackgroundJob = {
+      ...job,
+      jobType: "billing_reconciliation",
+      inputRef: { ownerId: job.ownerId },
+    };
+    const repo = repository({ claimedJob: billingJob });
+    const reconcileCustomer = vi.fn(async () => ({ outcome: "updated", orders: 2, refunds: 1 }));
+    const worker = new BackgroundWorker({
+      repository: repo,
+      handlers: createJobHandlers({ billing: { reconcileCustomer } }),
+      logger,
+    });
+
+    await expect(worker.runOnce()).resolves.toBe(true);
+    expect(reconcileCustomer).toHaveBeenCalledWith(job.ownerId, { signal: expect.any(AbortSignal), idempotencyKey: jobId });
+    expect(repo.complete).toHaveBeenCalledWith(jobId, expect.any(String), { outcome: "updated", orders: 2, refunds: 1 });
+    expect(repo.fail).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when a claimed type has no handler", async () => {
+    const repo = repository();
+    const worker = new BackgroundWorker({
+      repository: repo,
+      handlers: { maintenance: async () => null },
+      logger,
+    });
+
+    await expect(worker.runOnce()).resolves.toBe(true);
+    expect(repo.fail).toHaveBeenCalledWith(jobId, expect.any(String), { category: "internal", retryable: false }, 0);
+    expect(repo.complete).not.toHaveBeenCalled();
+  });
+
+  it("returns a job claimed during shutdown to the retry queue", async () => {
+    let finishClaim!: () => void;
+    let enteredClaim!: () => void;
+    const claimEntered = new Promise<void>((resolve) => { enteredClaim = resolve; });
+    const claimGate = new Promise<void>((resolve) => { finishClaim = resolve; });
+    const repo = repository();
+    vi.mocked(repo.claim).mockImplementation(async () => {
+      enteredClaim();
+      await claimGate;
+      return { ...job };
+    });
+    const worker = new BackgroundWorker({ repository: repo, handlers: { research: async () => null }, logger });
+
+    const attempt = worker.runOnce();
+    await claimEntered;
+    worker.stop();
+    finishClaim();
+    await expect(attempt).resolves.toBe(true);
+    expect(repo.fail).toHaveBeenCalledWith(jobId, expect.any(String), { category: "worker_crash", retryable: true }, expect.any(Number));
+    expect(repo.complete).not.toHaveBeenCalled();
+  });
+
+  it("shares one long-running loop across repeated start calls and stops promptly", async () => {
+    const worker = new BackgroundWorker({ repository: repository(), handlers: { research: async () => null }, logger, pollIntervalMs: 60_000 });
+    const first = worker.start();
+    const second = worker.start();
+    expect(second).toBe(first);
+    worker.stop();
+    await expect(first).resolves.toBeUndefined();
   });
 });

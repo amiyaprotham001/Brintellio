@@ -35,13 +35,13 @@ export class PolarBillingService {
     return this.polar.createCheckout({
       productId,
       externalCustomerId: ownerId,
-      successUrl: `${origin}/app/billing?checkout=complete&checkout_id={CHECKOUT_ID}`,
+      successUrl: `${origin}/app/settings?checkout=complete&checkout_id={CHECKOUT_ID}`,
     });
   }
 
   async portal(ownerId: string) {
     if (!this.config.PUBLIC_APP_URL) throw new Error("PORTAL_UNAVAILABLE");
-    return this.polar.createCustomerPortal(ownerId, `${new URL(this.config.PUBLIC_APP_URL).origin}/app/billing`);
+    return this.polar.createCustomerPortal(ownerId, `${new URL(this.config.PUBLIC_APP_URL).origin}/app/settings`);
   }
 
   async changePlan(ownerId: string, planId: string) {
@@ -111,14 +111,26 @@ export class PolarBillingService {
       order,
       refund,
     });
+    if (ownerId && order && payload.type === "order.paid") {
+      await this.repository.grantPaidOrderCredits({
+        eventId,
+        environment: this.config.POLAR_ENVIRONMENT as BillingEnvironment,
+        externalCustomerId: ownerId,
+        order,
+      });
+    }
     return result[0] ?? { duplicate: false, outcome: "ignored" };
   }
 
-  async reconcileCustomer(ownerId: string) {
+  async reconcileCustomer(ownerId: string, options: { signal?: AbortSignal; idempotencyKey?: string } = {}) {
+    options.signal?.throwIfAborted();
     const state = await this.polar.getCustomerState(ownerId) as PolarCustomerState;
+    options.signal?.throwIfAborted();
     const eventAt = new Date().toISOString();
     const stateResult = await this.repository.applyPolarEvent({
-      eventId: `reconcile:${ownerId}:${randomUUID()}`,
+      eventId: options.idempotencyKey
+        ? `reconcile:${ownerId}:${options.idempotencyKey}`
+        : `reconcile:${ownerId}:${randomUUID()}`,
       eventType: "customer.state_changed",
       apiVersion: "2026-10",
       environment: this.config.POLAR_ENVIRONMENT as BillingEnvironment,
@@ -128,6 +140,7 @@ export class PolarBillingService {
     });
     let orders = 0;
     for await (const order of this.polar.listOrders(ownerId)) {
+      options.signal?.throwIfAborted();
       orders += 1;
       await this.repository.applyPolarEvent({
         eventId: `reconcile:order:${order.id}:${order.modified_at}`,
@@ -138,9 +151,18 @@ export class PolarBillingService {
         eventAt: order.modified_at ?? eventAt,
         order,
       });
+      if (ownerId && order.status === "paid") {
+        await this.repository.grantPaidOrderCredits({
+          eventId: `reconcile:order:${order.id}:${order.modified_at}`,
+          environment: this.config.POLAR_ENVIRONMENT as BillingEnvironment,
+          externalCustomerId: ownerId,
+          order,
+        });
+      }
     }
     let refunds = 0;
     for await (const refund of this.polar.listRefunds(ownerId)) {
+      options.signal?.throwIfAborted();
       refunds += 1;
       await this.repository.applyPolarEvent({
         eventId: `reconcile:refund:${refund.id}:${refund.modified_at}`,

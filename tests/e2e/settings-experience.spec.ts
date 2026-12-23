@@ -8,6 +8,7 @@ for (const width of [375, 1440]) {
     await page.goto("/app/settings");
     const main = page.getByRole("main");
     await expect(main.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+    await expect(main.getByRole("region", { name: "Usage and subscription" })).toContainText("Billing state is unavailable");
     const navigation = main.getByRole("navigation", { name: "Settings sections" });
     const profileLink = navigation.getByRole("link", { name: "Profile" });
     await profileLink.focus();
@@ -46,9 +47,13 @@ for (const width of [375, 1440]) {
     await other.focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/#settings-other-settings$/);
-    await expect(main.getByRole("region", { name: "Data export and deletion" })).toContainText("not available");
+    await expect(main.getByRole("region", { name: "Data export" })).toContainText("not available");
     await expect(main.getByRole("switch")).toHaveCount(0);
-    await expect(main.getByRole("button", { name: /delete account|export/i })).toHaveCount(0);
+    await expect(main.getByRole("button", { name: "Delete account" })).toBeVisible();
+    await main.getByRole("button", { name: "Delete account" }).click();
+    await expect(page.getByRole("dialog")).toContainText("Delete your account permanently?");
+    await expect(page.getByRole("button", { name: "Permanently delete account" })).toBeDisabled();
+    await page.getByRole("button", { name: "Cancel" }).click();
     await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
   });

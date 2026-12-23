@@ -23,6 +23,7 @@ function config(enabled = true) {
 function setup(options: { actualPolar?: boolean; event?: unknown; duplicate?: boolean } = {}) {
   const repository = {
     applyPolarEvent: vi.fn(async () => [{ duplicate: options.duplicate ?? false, outcome: options.duplicate ? "duplicate" : "applied" }]),
+    availablePaidPlans: vi.fn(async () => ["pro"]),
   } as unknown as BillingRepository;
   const event = options.event ?? {
     type: "customer.state_changed",
@@ -94,5 +95,18 @@ describe("Polar webhook route", () => {
     const response = await disabledApp.request("/api/v1/billing/webhooks/polar", { method: "POST", body: "{}" });
     expect(response.status).toBe(503);
     expect(app).toBeDefined();
+  });
+});
+
+describe("Polar billing plans route", () => {
+  it("lists only server-configured plans behind authentication", async () => {
+    const { app, repository } = setup();
+    const unauthorized = await app.request("/api/v1/billing/plans");
+    expect(unauthorized.status).toBe(401);
+
+    const response = await app.request("/api/v1/billing/plans", { headers: { authorization: "Bearer valid" } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ plans: [{ planId: "pro" }] });
+    expect(repository.availablePaidPlans).toHaveBeenCalledWith("sandbox");
   });
 });

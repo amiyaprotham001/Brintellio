@@ -5,9 +5,20 @@ describe("loadConfig", () => {
   it("provides local defaults and parses configured values", () => {
     expect(loadConfig({})).toEqual({
       NODE_ENV: "development",
+      SUPABASE_ANON_KEY: undefined,
+      SUPABASE_SERVICE_ROLE_KEY: undefined,
+      DOCUMENT_PROCESSING_ENABLED: false,
+      DOCUMENT_CLAMAV_HOST: undefined,
+      DOCUMENT_CLAMAV_PORT: 3310,
+      DOCUMENT_OCR_URL: undefined,
+      DOCUMENT_OCR_API_KEY: undefined,
+      DOCUMENT_OCR_VERSION: "document-ocr-v1",
       PORT: 3000,
       HOST: "0.0.0.0",
       LOG_LEVEL: "info",
+      FRONTEND_ORIGINS: [],
+      AI_PROMPT_VERSION: "brintellio-v1",
+      AI_GATEWAY_TIMEOUT_MS: 30_000,
       SUPABASE_AUTH_TIMEOUT_MS: 5_000,
       SUPABASE_REST_TIMEOUT_MS: 5_000,
       SHUTDOWN_TIMEOUT_MS: 10_000,
@@ -25,6 +36,7 @@ describe("loadConfig", () => {
       SUPABASE_ANON_KEY: "public-test-anon-key",
       SUPABASE_SERVICE_ROLE_KEY: "server-only-service-role-key",
       STORAGE_UPLOAD_SIGNING_SECRET: "a-random-test-signing-secret-that-is-long-enough",
+      FRONTEND_ORIGINS: "https://app.example.test",
     })).toMatchObject({
       PORT: 8080,
       NODE_ENV: "production",
@@ -40,6 +52,20 @@ describe("loadConfig", () => {
   it("rejects unsafe port and shutdown timeout values", () => {
     expect(() => loadConfig({ PORT: "0" })).toThrow("PORT");
     expect(() => loadConfig({ SHUTDOWN_TIMEOUT_MS: "999999" })).toThrow("SHUTDOWN_TIMEOUT_MS");
+  });
+
+  it("requires explicit exact HTTPS frontend origins in production", () => {
+    expect(() => loadConfig({
+      NODE_ENV: "production",
+      SUPABASE_URL: "https://project-ref.supabase.co",
+      SUPABASE_ANON_KEY: "public-test-anon-key",
+      SUPABASE_SERVICE_ROLE_KEY: "server-only-service-role-key",
+      STORAGE_UPLOAD_SIGNING_SECRET: "a-random-test-signing-secret-that-is-long-enough",
+    })).toThrow("FRONTEND_ORIGINS");
+
+    expect(() => loadConfig({ FRONTEND_ORIGINS: "https://app.example.test/path" })).toThrow("FRONTEND_ORIGINS");
+    expect(loadConfig({ FRONTEND_ORIGINS: "http://localhost:3000,https://app.example.test" }).FRONTEND_ORIGINS)
+      .toEqual(["http://localhost:3000", "https://app.example.test"]);
   });
 
   it("requires a paired server-side proxy URL and key and accepts only the owner-provided HTTPS origin", () => {
@@ -63,6 +89,33 @@ describe("loadConfig", () => {
     expect(config.SUPABASE_SERVICE_ROLE_KEY).toBe("server-only-test-secret-key");
   });
 
+  it("requires complete Supabase configuration for private storage and background jobs", () => {
+    expect(() => loadConfig({ SUPABASE_SERVICE_ROLE_KEY: "server-only-test-secret-key" })).toThrow("SUPABASE_URL");
+    expect(() => loadConfig({ STORAGE_UPLOAD_SIGNING_SECRET: "a-random-test-signing-secret-that-is-long-enough" }))
+      .toThrow("STORAGE_UPLOAD_SIGNING_SECRET");
+    expect(() => loadConfig({ BACKGROUND_JOBS_ENABLED: "true" })).toThrow("BACKGROUND_JOBS_ENABLED");
+  });
+
+  it("requires a malware scanner and paired private OCR settings for document processing", () => {
+    expect(() => loadConfig({ DOCUMENT_PROCESSING_ENABLED: "true" })).toThrow("DOCUMENT_PROCESSING_ENABLED");
+    expect(() => loadConfig({ DOCUMENT_OCR_URL: "https://ocr.example.test/recognize" })).toThrow("DOCUMENT_OCR_API_KEY");
+    expect(() => loadConfig({ DOCUMENT_OCR_API_KEY: "long-enough-test-ocr-key" })).toThrow("DOCUMENT_OCR_URL");
+    expect(() => loadConfig({
+      DOCUMENT_PROCESSING_ENABLED: "true",
+      DOCUMENT_CLAMAV_HOST: "127.0.0.1",
+      SUPABASE_URL: "https://project-ref.supabase.co",
+      SUPABASE_ANON_KEY: "public-test-anon-key",
+      SUPABASE_SERVICE_ROLE_KEY: "server-only-service-role-key",
+      STORAGE_UPLOAD_SIGNING_SECRET: "a-random-test-signing-secret-that-is-long-enough",
+      DOCUMENT_OCR_URL: "https://ocr.example.test/recognize",
+      DOCUMENT_OCR_API_KEY: "long-enough-test-ocr-key",
+    })).not.toThrow();
+    expect(() => loadConfig({
+      DOCUMENT_OCR_URL: "http://ocr.example.test/recognize",
+      DOCUMENT_OCR_API_KEY: "long-enough-test-ocr-key",
+    })).toThrow("DOCUMENT_OCR_URL");
+  });
+
   it("keeps billing and ads disabled by default and validates provider activation requirements", () => {
     expect(() => loadConfig({ POLAR_BILLING_ENABLED: "true" })).toThrow("POLAR_ACCESS_TOKEN");
     expect(() => loadConfig({ MONETAG_ENABLED: "true" })).toThrow("MONETAG_ENABLED");
@@ -76,6 +129,7 @@ describe("loadConfig", () => {
       SUPABASE_URL: "https://project-ref.supabase.co",
       SUPABASE_ANON_KEY: "public-test-anon-key",
       SUPABASE_SERVICE_ROLE_KEY: "server-only-service-role-key",
+      FRONTEND_ORIGINS: "https://app.example.test",
     })).toThrow("POLAR_ENVIRONMENT");
     expect(() => loadConfig({
       NODE_ENV: "production",
@@ -88,6 +142,7 @@ describe("loadConfig", () => {
       SUPABASE_ANON_KEY: "public-test-anon-key",
       SUPABASE_SERVICE_ROLE_KEY: "server-only-service-role-key",
       STORAGE_UPLOAD_SIGNING_SECRET: "a-random-test-signing-secret-that-is-long-enough",
+      FRONTEND_ORIGINS: "https://app.example.test",
     })).not.toThrow();
   });
 
@@ -101,6 +156,7 @@ describe("loadConfig", () => {
       SUPABASE_ANON_KEY: "public-test-anon-key",
       SUPABASE_SERVICE_ROLE_KEY: "server-only-service-role-key",
       POLAR_REFUNDS_ENABLED: "true",
+      FRONTEND_ORIGINS: "https://app.example.test",
     })).toThrow("BILLING_ADMIN_API_KEY");
     expect(() => loadConfig({
       POLAR_BILLING_ENABLED: "true",
@@ -112,6 +168,7 @@ describe("loadConfig", () => {
       SUPABASE_SERVICE_ROLE_KEY: "server-only-service-role-key",
       POLAR_REFUNDS_ENABLED: "true",
       BILLING_ADMIN_API_KEY: "admin-refund-test-key-with-at-least-32-bytes",
+      FRONTEND_ORIGINS: "https://app.example.test",
     })).not.toThrow();
   });
 });

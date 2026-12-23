@@ -83,6 +83,15 @@ describe("Supabase authentication actions", () => {
     expect(mocks.redirect).toHaveBeenCalledWith("/login?notice=signed-out");
   });
 
+  it("shows the queued deletion state after signing out", async () => {
+    mockSupabase();
+    mocks.signOut.mockResolvedValue({ error: null });
+
+    await signOut("account-deletion-requested");
+
+    expect(mocks.redirect).toHaveBeenCalledWith("/login?notice=account-deletion-requested");
+  });
+
   it("keeps the session visible when Supabase cannot sign out", async () => {
     mockSupabase();
     mocks.signOut.mockResolvedValue({ error: new Error("network failure") });

@@ -15,7 +15,7 @@ const config = loadConfig({
 
 describe("Supabase AI persistence adapters", () => {
   it("maps durable AI reservation, result, settlement, and idempotent event RPCs", async () => {
-    const stored = { output: { text: "result" } };
+    const stored = { output: { text: "result" }, requestFingerprint: "a".repeat(64) };
     const fetcher = vi.fn<typeof fetch>(async (input) => {
       const path = new URL(String(input)).pathname;
       if (path.endsWith("/reserve_ai_usage")) return Response.json([{ reservation_id: reservationId, duplicate: false }]);
@@ -27,7 +27,8 @@ describe("Supabase AI persistence adapters", () => {
       .resolves.toEqual({ id: reservationId, duplicate: false });
     await usage.settle({ ownerId, reservationId, settledCostMicrosUsd: 20, settlementSource: "usage_estimate", status: "settled" });
     await usage.saveResult({ reservationId, result: {
-      output: { text: "result" }, planReservationId, settledCostMicrosUsd: 20, settlementSource: "usage_estimate", settlementStatus: "settled",
+      output: { text: "result" }, requestFingerprint: "a".repeat(64), planReservationId,
+      settledCostMicrosUsd: 20, settlementSource: "usage_estimate", settlementStatus: "settled",
       event: {
         actorId: ownerId, workspaceId: null, requestId, task: "summarize", providerId: "test", modelId: "model", modelVersion: "v1",
         keyMode: "platform", inputTokens: 1, cachedInputTokens: null, outputTokens: 1, estimatedCostMicrosUsd: 20,

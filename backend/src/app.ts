@@ -3,6 +3,7 @@ import { performance } from "node:perf_hooks";
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 import { routePath } from "hono/route";
 import { bodyLimit } from "hono/body-limit";
+import { cors } from "hono/cors";
 import type { Logger } from "pino";
 import { loadConfig, type AppConfig } from "./config.js";
 import { AppError, type ErrorResponse } from "./errors.js";
@@ -17,9 +18,12 @@ import { registerStorageRoutes } from "./storage/routes.js";
 import type { StorageService } from "./storage/service.js";
 import { registerJobRoutes } from "./jobs/routes.js";
 import { registerBillingRoutes } from "./billing/routes.js";
+import { registerAiFeatureRoutes, type AiFeatureServices, type VerifiedTranslationCapabilities } from "./ai-feature-routes.js";
+import { registerContentFeatureRoutes, type ContentFeatureDependencies } from "./content-feature-routes.js";
 import type { BillingRepository } from "./billing/repository.js";
 import type { PolarGateway } from "./billing/polar.js";
 import type { JobType } from "./jobs/contracts.js";
+import { registerAccountDeletionRoutes, type AccountDeletionRequester } from "./account-deletion-routes.js";
 
 const emptyQuery = z.object({}).strict();
 const requestIdHeader = z.string().uuid();
@@ -76,6 +80,10 @@ export type CreateAppOptions = {
   billingRepository?: BillingRepository | null;
   polarGateway?: PolarGateway | null;
   enabledJobTypes?: readonly JobType[];
+  aiFeatureServices?: AiFeatureServices;
+  translateCapabilities?: VerifiedTranslationCapabilities;
+  contentFeatureDependencies?: ContentFeatureDependencies;
+  accountDeletionService?: AccountDeletionRequester | null;
 };
 
 export function createApp(options: CreateAppOptions = {}) {
@@ -91,6 +99,14 @@ export function createApp(options: CreateAppOptions = {}) {
     },
   });
   let activeRequests = 0;
+
+  app.use("*", cors({
+    origin: (origin) => config.FRONTEND_ORIGINS.includes(origin) ? origin : undefined,
+    allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowHeaders: ["Authorization", "Content-Type", "X-Request-ID"],
+    exposeHeaders: ["X-Request-ID"],
+    maxAge: 600,
+  }));
 
   app.use("*", async (context, next) => {
     const candidate = context.req.header("x-request-id");
@@ -164,6 +180,12 @@ export function createApp(options: CreateAppOptions = {}) {
       error: { code: "BODY_TOO_LARGE", message: "Request body exceeds the configured limit", requestId: context.get("requestId") },
     }, 413),
   }));
+  app.use("/api/v1/account/deletion", bodyLimit({
+    maxSize: 1_024,
+    onError: (context) => context.json({
+      error: { code: "BODY_TOO_LARGE", message: "Request body exceeds the configured limit", requestId: context.get("requestId") },
+    }, 413),
+  }));
   app.use("/api/v1/job-schedules", bodyLimit({
     maxSize: 16_384,
     onError: (context) => context.json({
@@ -202,10 +224,17 @@ export function createApp(options: CreateAppOptions = {}) {
     ...(options.byokService ? { byok: options.byokService } : {}),
     ...(verifier ? { verifier } : {}),
   });
-  if (options.storageService) {
-    registerStorageRoutes(app, config, options.storageService, verifier ?? undefined);
-  }
+  registerStorageRoutes(app, config, options.storageService ?? null, verifier ?? undefined);
   registerBillingRoutes(app, config, verifier ?? undefined, options.billingRepository ?? null, options.polarGateway ?? null);
+  registerAiFeatureRoutes(app, {
+    config,
+    ...(verifier ? { verifier } : {}),
+    ...(options.aiFeatureServices ? { services: options.aiFeatureServices } : {}),
+    ...(options.aiGateway ? { gateway: options.aiGateway } : {}),
+    ...(options.translateCapabilities ? { translateCapabilities: options.translateCapabilities } : {}),
+  });
+  registerContentFeatureRoutes(app, config, fetcher, options.contentFeatureDependencies, verifier ?? undefined);
+  registerAccountDeletionRoutes(app, config, options.accountDeletionService ?? null, verifier ?? undefined);
 
   app.doc31("/api/v1/openapi.json", {
     openapi: "3.1.0",

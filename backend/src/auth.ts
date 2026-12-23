@@ -31,7 +31,13 @@ export function createSupabaseTokenVerifier(config: AppConfig, fetcher: typeof f
         return { authenticated: false, unavailable: status === 0 || status === 429 || status >= 500 };
       }
 
-      const parsedId = z.string().uuid().safeParse(data.user?.id);
+      const user = data.user;
+      const banExpiresAt = user?.banned_until ? Date.parse(user.banned_until) : Number.NaN;
+      if (user?.app_metadata?.account_deletion_pending === true || banExpiresAt > Date.now()) {
+        return { authenticated: false, unavailable: false };
+      }
+
+      const parsedId = z.string().uuid().safeParse(user?.id);
       return parsedId.success
         ? { authenticated: true, actorId: parsedId.data }
         : { authenticated: false, unavailable: false };

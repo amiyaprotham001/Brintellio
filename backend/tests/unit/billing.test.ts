@@ -28,6 +28,7 @@ function setup() {
     entitlement: vi.fn(async () => ({ allowed: false, plan_id: null, plan_version: null, is_paid: null })),
     ownerForSubscription: vi.fn(async () => ownerId),
     applyPolarEvent: vi.fn(async () => [{ duplicate: false, outcome: "applied" }]),
+    grantPaidOrderCredits: vi.fn(async () => [{ outcome: "applied", grants_applied: 1 }]),
     beginRefund: vi.fn(async () => [{ request_id: "60000000-0000-4000-8000-000000000006", duplicate: false, status: "prepared", currency: "usd" }]),
     finishRefund: vi.fn(async () => "succeeded"),
   } as unknown as BillingRepository;
@@ -53,9 +54,15 @@ describe("Polar billing service", () => {
     expect(polar.createCheckout).toHaveBeenCalledWith({
       productId: "40000000-0000-4000-8000-000000000004",
       externalCustomerId: ownerId,
-      successUrl: "https://brintellio.example/app/billing?checkout=complete&checkout_id={CHECKOUT_ID}",
+      successUrl: "https://brintellio.example/app/settings?checkout=complete&checkout_id={CHECKOUT_ID}",
     });
     expect(repository.applyPolarEvent).not.toHaveBeenCalled();
+  });
+
+  it("creates a customer portal session scoped to the authenticated external customer", async () => {
+    const { service, polar } = setup();
+    await service.portal(ownerId);
+    expect(polar.createCustomerPortal).toHaveBeenCalledWith(ownerId, "https://brintellio.example/app/settings");
   });
 
   it("requires approved product mapping and proration policy for upgrades and downgrades", async () => {
@@ -116,6 +123,17 @@ describe("Polar billing service", () => {
     expect(duplicate).toEqual({ duplicate: true, outcome: "duplicate" });
   });
 
+  it("grants paid-order credits through the idempotent configured ledger mapping", async () => {
+    const { service, repository } = setup();
+    const order = { id: "80000000-0000-4000-8000-000000000008", status: "paid", product_id: "40000000-0000-4000-8000-000000000004" };
+    await service.receiveWebhook("evt-paid-order", "2026-10", {
+      type: "order.paid", timestamp: "2026-12-16T07:00:00Z", data: { ...order, customer: { external_id: ownerId } },
+    });
+    expect(repository.grantPaidOrderCredits).toHaveBeenCalledWith({
+      eventId: "evt-paid-order", environment: "sandbox", externalCustomerId: ownerId, order: expect.objectContaining(order),
+    });
+  });
+
   it("reconciles current subscriptions, orders, and refunds through bounded provider pagination", async () => {
     const { service, repository, polar } = setup();
     vi.mocked(polar.listOrders).mockImplementationOnce(async function* () {
@@ -124,15 +142,34 @@ describe("Polar billing service", () => {
     vi.mocked(polar.listRefunds).mockImplementationOnce(async function* () {
       yield { id: "refund-1", order_id: "order-1", status: "succeeded", modified_at: "2026-12-16T00:00:00Z" } as never;
     });
-    const result = await service.reconcileCustomer(ownerId);
+    const result = await service.reconcileCustomer(ownerId, { idempotencyKey: "job-123" });
     expect(result).toMatchObject({ outcome: "applied", orders: 1, refunds: 1 });
     expect(repository.applyPolarEvent).toHaveBeenCalledTimes(3);
+    expect(repository.applyPolarEvent).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      eventId: `reconcile:${ownerId}:job-123`, externalCustomerId: ownerId,
+    }));
     expect(repository.applyPolarEvent).toHaveBeenNthCalledWith(2, expect.objectContaining({
       eventId: "reconcile:order:order-1:2026-12-15T00:00:00Z", externalCustomerId: ownerId, order: expect.any(Object),
     }));
     expect(repository.applyPolarEvent).toHaveBeenNthCalledWith(3, expect.objectContaining({
       eventId: "reconcile:refund:refund-1:2026-12-16T00:00:00Z", externalCustomerId: ownerId, refund: expect.any(Object),
     }));
+    expect(repository.grantPaidOrderCredits).toHaveBeenCalledWith(expect.objectContaining({
+      eventId: "reconcile:order:order-1:2026-12-15T00:00:00Z", environment: "sandbox", externalCustomerId: ownerId,
+    }));
+  });
+
+  it("stops reconciliation before applying more provider pages after cancellation", async () => {
+    const { service, repository, polar } = setup();
+    const controller = new AbortController();
+    vi.mocked(polar.listOrders).mockImplementationOnce(async function* () {
+      controller.abort(new Error("cancelled"));
+      yield { id: "order-after-cancel", status: "paid", modified_at: "2026-12-15T00:00:00Z" } as never;
+    });
+
+    await expect(service.reconcileCustomer(ownerId, { signal: controller.signal, idempotencyKey: "job-456" })).rejects.toThrow("cancelled");
+    expect(repository.applyPolarEvent).toHaveBeenCalledTimes(1);
+    expect(repository.applyPolarEvent).not.toHaveBeenCalledWith(expect.objectContaining({ order: expect.any(Object) }));
   });
 
   it("rejects an invalid webhook signature using the official Polar validator", async () => {

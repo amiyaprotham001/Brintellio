@@ -16,12 +16,14 @@ function pathId(id: string) {
   return encodeURIComponent(id);
 }
 
-export const workspaceApiPrefix = process.env.NEXT_PUBLIC_WORKSPACE_API_MODE === "bff" ? "/api/backend/v1" : "/api/v1";
-const projectCollectionUrl = (workspaceId: string) => `${workspaceApiPrefix}/workspaces/${pathId(workspaceId)}/projects`;
+export function workspaceApiPrefix() {
+  return process.env.NEXT_PUBLIC_WORKSPACE_API_MODE === "legacy" ? "/api/v1" : "/api/backend/v1";
+}
+const projectCollectionUrl = (workspaceId: string) => `${workspaceApiPrefix()}/workspaces/${pathId(workspaceId)}/projects`;
 const projectUrl = (workspaceId: string, projectId: string) => `${projectCollectionUrl(workspaceId)}/${pathId(projectId)}`;
 
 export async function getPersonalWorkspace(signal?: AbortSignal): Promise<PersonalWorkspace> {
-  return requestJson(`${workspaceApiPrefix}/workspaces/personal`, personalWorkspaceResponseSchema, { signal });
+  return requestJson(`${workspaceApiPrefix()}/workspaces/personal`, personalWorkspaceResponseSchema, { signal });
 }
 
 export async function getProject(workspaceId: string, projectId: string, signal?: AbortSignal): Promise<ProjectDetail> {

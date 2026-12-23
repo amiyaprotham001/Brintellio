@@ -3,11 +3,20 @@
   "name": "brintellio",
   "compatibility_date": "2026-12-15",
   "main": ".open-next/worker.js",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
   "upload_source_maps": true,
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "APP_BASE_URL": "https://brintellio.brintellio.workers.dev"
+    "APP_BASE_URL": "https://brintellio.me"
   },
+  "routes": [
+    {
+      "pattern": "brintellio.me",
+      "custom_domain": true
+    }
+  ],
   "observability": {
     "enabled": true
   },

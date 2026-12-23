@@ -30,6 +30,7 @@ export type AlertCapabilities = {
   notificationPreferences: boolean;
   scheduler: boolean;
   delivery: boolean;
+  configurationOnly: boolean;
 };
 
 export type AlertWorkspaceData = {
@@ -99,7 +100,7 @@ export function parseAlertWorkspace(value: unknown): AlertWorkspaceData | null {
   });
   return {
     alerts: alerts as AlertItem[],
-    capabilities: { create: rawCapabilities.create, topic: rawCapabilities.topic, keywords: rawCapabilities.keywords, sourceFilters, schedules, history: rawCapabilities.history, notificationPreferences: rawCapabilities.notificationPreferences, scheduler: rawCapabilities.scheduler === true, delivery: rawCapabilities.delivery === true },
+    capabilities: { create: rawCapabilities.create, topic: rawCapabilities.topic, keywords: rawCapabilities.keywords, sourceFilters, schedules, history: rawCapabilities.history, notificationPreferences: rawCapabilities.notificationPreferences, scheduler: rawCapabilities.scheduler === true, delivery: rawCapabilities.delivery === true, configurationOnly: rawCapabilities.configurationOnly === true },
     preferences,
   };
 }

@@ -6,5 +6,5 @@ export default async function ResearchPage({ searchParams }: { searchParams: Pro
   const params = await searchParams;
   const candidate = Array.isArray(params.taskId) ? params.taskId[0] : params.taskId;
   const initialTaskId = isNavigableResearchTaskId(candidate) ? candidate : undefined;
-  return <ResearchDashboard initialTaskId={initialTaskId} submissionAvailable={await canSubmitProductTask()} />;
+  return <ResearchDashboard initialTaskId={initialTaskId} submissionAvailable={await canSubmitProductTask("research")} />;
 }

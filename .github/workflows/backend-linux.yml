@@ -1,0 +1,43 @@
+name: Backend Linux Release
+
+on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-linux.yml"
+  push:
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-linux.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Validate Nginx and systemd configuration
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y nginx
+          sudo bash backend/deploy/validate-vm-config.sh
+      - name: Build and test Linux release
+        working-directory: backend
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/backend-artifacts
+        run: bash deploy/build-release.sh "${GITHUB_SHA::12}-${GITHUB_RUN_ID}"
+      - name: Upload release artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: brintellio-backend-${{ github.sha }}
+          path: ${{ runner.temp }}/backend-artifacts/*
+          if-no-files-found: error
+          retention-days: 14

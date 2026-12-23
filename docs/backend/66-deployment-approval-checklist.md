@@ -44,7 +44,7 @@ This checklist is for explicit owner/platform/security approval after evidence i
 - [ ] Select and test Linux TLS termination/reverse proxy, origin certificates, HTTPS redirect/HSTS, origin verification, request/body/idle limits, rate controls and renewal monitoring.
 - [ ] Verify health check paths and alerting externally; acknowledge `/health/ready` is currently static and does not verify dependencies.
 - [ ] Keep current frontend hosting, Cloudflare Worker settings, DNS and workflows unchanged. The production frontend host itself is not verified by this preparation.
-- [ ] Only after backend approval, plan a separate frontend release to set the server-only `BACKEND_API_ORIGIN` and switch `NEXT_PUBLIC_WORKSPACE_API_MODE` from its present example value `legacy` to `bff`; prove login, token forwarding, CORS/origin, error handling and private upload flows first.
+- [ ] The source/example now defaults workspace/project calls to BFF and uses loopback only for local development. Before a production frontend release, set the server-only `BACKEND_API_ORIGIN` to the approved HTTPS backend and prove login, token forwarding, origin/error handling and relevant upload flows. Keep an explicit `legacy` override only if a coordinated compatibility rollback is required.
 - [ ] Confirm certificate covers browser/frontend-to-edge and edge/BFF-to-backend hops, and that secret/API origin is never exposed to browser bundles.
 
 ## E. Release, Migration, Backup, And Rollback

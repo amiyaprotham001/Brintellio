@@ -24,8 +24,10 @@ describe("billing, entitlement, credit, and advertising migration", () => {
     `);
     const workspaceMigration = await readFile(new URL("../../../supabase/migrations/20261211170000_personal_workspaces_and_projects.sql", import.meta.url), "utf8");
     const billingMigration = await readFile(new URL("../../../supabase/migrations/20261216150000_billing_entitlements_credits_ads.sql", import.meta.url), "utf8");
+    const polarCreditsMigration = await readFile(new URL("../../../supabase/migrations/20261222130000_polar_paid_order_credit_grants.sql", import.meta.url), "utf8");
     await database.exec(workspaceMigration);
     await database.exec(billingMigration);
+    await database.exec(polarCreditsMigration);
     await database.exec(`
       insert into public.billing_plan_catalog (plan_id, version, enabled, is_paid, is_free, ads_eligible)
       values ('free-test', 1, true, false, true, true), ('paid-test', 1, true, true, false, false);
@@ -96,6 +98,36 @@ describe("billing, entitlement, credit, and advertising migration", () => {
     expect(canceled.rows[0]).toEqual({ status: "free", plan_id: "free-test" });
   });
 
+  it("grants configured paid-order credits once across webhook retries and reconciliation", async () => {
+    const orderId = "70000000-0000-4000-8000-000000000007";
+    await database.query(`
+      insert into public.billing_product_credit_grants (environment, polar_product_id, credit_unit, credit_units, enabled)
+      values ('sandbox', $1, 'ai-request', 25, true)
+    `, [productPaid]);
+    const order = { id: orderId, product_id: productPaid, status: "paid" };
+    await database.query(
+      "select * from public.apply_polar_billing_event($1,$2,$3,$4,$5,$6,null,$7::jsonb,null)",
+      ["evt-credit-paid", "order.paid", "2026-10", "sandbox", owner, "2026-12-18T00:00:00Z", JSON.stringify(order)],
+    );
+
+    const first = await database.query<{ outcome: string; grants_applied: number }>(
+      "select * from public.grant_polar_paid_order_credits($1,'sandbox',$2,$3::jsonb)",
+      ["evt-credit-paid", owner, JSON.stringify(order)],
+    );
+    const retry = await database.query<{ outcome: string; grants_applied: number }>(
+      "select * from public.grant_polar_paid_order_credits($1,'sandbox',$2,$3::jsonb)",
+      ["evt-credit-paid", owner, JSON.stringify(order)],
+    );
+    const account = await database.query<{ available_units: number }>(
+      "select available_units from public.credit_accounts where owner_id = $1 and unit = 'ai-request'", [owner],
+    );
+
+    expect(first.rows[0]).toEqual({ outcome: "applied", grants_applied: 1 });
+    expect(retry.rows[0]).toEqual({ outcome: "applied", grants_applied: 1 });
+    expect(account.rows[0]?.available_units).toBe(25);
+    expect((await database.query("select id from public.credit_ledger_entries where source_ref = $1", [orderId])).rows).toHaveLength(1);
+  });
+
   it("reserves plan usage against a data-driven limit atomically and reconciles counters", async () => {
     await database.query(`
       insert into public.billing_plan_limits (plan_id, limit_key, scope_kind, unit, window_kind, limit_value)
@@ -128,8 +160,8 @@ describe("billing, entitlement, credit, and advertising migration", () => {
     await database.query("select * from public.grant_usage_credits($1, 'user', $1, 'test-unit', 100, 'grant-test', 'test')", [other]);
     const reservations = await Promise.all(Array.from({ length: 8 }, (_, index) =>
       database.query<{ reservation_id: string }>("select * from public.reserve_usage_credits($1, 'user', $1, 'test-unit', 20, $2)", [other, `reserve-${index}`])
-        .then((result) => ({ ok: true as const, row: result.rows[0] }))
-        .catch((error: { code?: string }) => ({ ok: false as const, code: error.code })),
+        .then((result) => ({ ok: true as const, index, row: result.rows[0] }))
+        .catch((error: { code?: string }) => ({ ok: false as const, index, code: error.code })),
     ));
     const accepted = reservations.filter((result) => result.ok);
     const rejected = reservations.filter((result) => !result.ok);

@@ -1,11 +1,14 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectDetailView } from "./project-detail";
+
+beforeEach(() => vi.stubEnv("NEXT_PUBLIC_WORKSPACE_API_MODE", "legacy"));
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 function httpResponse(body: unknown, status = 200) {

@@ -91,7 +91,7 @@ Inventory is in `63-production-environment.md`. Names to review (values delibera
 - Private upload signing: `STORAGE_UPLOAD_SIGNING_SECRET`.
 - AI future gates: `AI_PROXY_BASE_URL`, `AI_PROXY_API_KEY`, `AI_BYOK_KEYRING_JSON` (currently do not configure/enable without approved model and secret/key lifecycle).
 - Billing/ad future gates: `POLAR_BILLING_ENABLED`, `POLAR_ENVIRONMENT`, `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, `POLAR_REFUNDS_ENABLED`, `BILLING_ADMIN_API_KEY`, `PUBLIC_APP_URL`, `MONETAG_ENABLED`.
-- Frontend BFF only after separately approved integration: server-side `BACKEND_API_ORIGIN`, and build/runtime `NEXT_PUBLIC_WORKSPACE_API_MODE`. Current example mode is `legacy`; do not change until tested and approved.
+- Frontend BFF: server-side `BACKEND_API_ORIGIN` is required; the source/example workspace mode defaults to `bff`, and `legacy` is an explicit compatibility override. The checked-in loopback origin is local-only. Do not deploy until the approved production HTTPS origin and authenticated browser-to-backend path are verified.
 
 Use an owner-approved secret custody system with least-privileged access and rotation/audit. Application currently reads environment variables and does not implement Key Vault fetching. Configure neither a key vault nor production app setting without explicit authorization. Never echo secret values during checks.
 

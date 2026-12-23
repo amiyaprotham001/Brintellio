@@ -1,17 +1,19 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsWorkspace } from "./settings-workspace";
 
-const mocks = vi.hoisted(() => ({ setTheme: vi.fn(), updateAccountProfile: vi.fn(), updateAccountPassword: vi.fn() }));
+const mocks = vi.hoisted(() => ({ setTheme: vi.fn(), updateAccountProfile: vi.fn(), updateAccountPassword: vi.fn(), signOut: vi.fn() }));
 vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "system", setTheme: mocks.setTheme }) }));
-vi.mock("@/app/(auth)/actions", () => ({ updateAccountProfile: mocks.updateAccountProfile, updateAccountPassword: mocks.updateAccountPassword }));
+vi.mock("@/app/(auth)/actions", () => ({ updateAccountProfile: mocks.updateAccountProfile, updateAccountPassword: mocks.updateAccountPassword, signOut: mocks.signOut }));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.updateAccountProfile.mockResolvedValue({ success: "Your profile was updated." });
   mocks.updateAccountPassword.mockResolvedValue({ success: "Your password was changed." });
+  mocks.signOut.mockResolvedValue({});
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response("{}", { status: 503 })));
 });
 
 const profile = { email: "person@example.test", emailVerified: true, fullName: "Avery Example" };
@@ -48,11 +50,78 @@ describe("Settings workspace", () => {
     expect(mocks.setTheme).toHaveBeenCalledWith("dark");
     expect((await screen.findByRole("status")).textContent).toContain("Persistence depends on browser storage");
     expect(screen.getByRole("region", { name: "Appearance" }).textContent).toContain("not synced to your account");
-    for (const title of ["Language and region", "Notifications", "Privacy", "Connected AI providers", "Usage and subscription", "Data export and deletion"]) {
+    for (const title of ["Language and region", "Notifications", "Connected AI providers", "Data export"]) {
       expect(screen.getByRole("region", { name: title }).textContent).toContain("Not connected");
     }
+    expect(screen.getByRole("region", { name: "Usage and subscription" }).textContent).toContain("Billing state is unavailable");
+    expect(screen.getByRole("region", { name: "Privacy" }).textContent).toContain("queues cleanup");
     expect(screen.queryByRole("switch")).toBeNull();
-    expect(screen.queryByRole("button", { name: /delete account/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "Delete account" })).toBeDefined();
+  });
+
+  it("loads actual read-only billing state without offering unapproved checkout", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({
+      planId: "internal-plan-ref",
+      status: "active",
+      currentPeriodEnd: "2026-12-31T00:00:00Z",
+      cancelAtPeriodEnd: false,
+      byokEligible: false,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SettingsWorkspace initialProfile={profile} />);
+
+    const billing = screen.getByRole("region", { name: "Usage and subscription" });
+    expect(await within(billing).findByText("internal-plan-ref")).toBeDefined();
+    expect(within(billing).getByText("active")).toBeDefined();
+    expect(within(billing).getByRole("button", { name: "Manage subscription" })).toBeDefined();
+    expect(within(billing).queryByRole("button", { name: /checkout|subscribe/i })).toBeNull();
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/billing/state", expect.objectContaining({ cache: "no-store" }));
+  });
+
+  it("shows checkout only for plans returned by the authenticated billing service", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => String(input).endsWith("/billing/plans")
+      ? Response.json({ plans: [{ planId: "pro" }] })
+      : Response.json({ planId: "free", status: "free", currentPeriodEnd: null, cancelAtPeriodEnd: false, byokEligible: false }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SettingsWorkspace initialProfile={profile} />);
+
+    const billing = screen.getByRole("region", { name: "Usage and subscription" });
+    expect(await within(billing).findByRole("button", { name: "Choose pro" })).toBeDefined();
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/billing/plans", expect.objectContaining({ cache: "no-store" }));
+  });
+
+  it("requires exact confirmation, queues deletion, and signs out", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SettingsWorkspace initialProfile={profile} />);
+
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    expect(screen.getByRole("dialog").textContent).toContain("Delete your account permanently?");
+    const confirm = screen.getByRole("button", { name: "Permanently delete account" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await user.type(screen.getByRole("textbox", { name: "Deletion confirmation" }), "DELETE MY ACCOUNT");
+    expect(confirm.disabled).toBe(false);
+    await user.click(confirm);
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/backend/v1/account/deletion", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ confirmation: "DELETE MY ACCOUNT" }),
+    }));
+    expect(mocks.signOut).toHaveBeenCalledWith("account-deletion-requested");
+    expect((await screen.findByRole("status")).textContent).toContain("deletion request is queued");
+  });
+
+  it("does not sign out when deletion request could not be queued", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+    render(<SettingsWorkspace initialProfile={profile} />);
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    await user.type(screen.getByRole("textbox", { name: "Deletion confirmation" }), "DELETE MY ACCOUNT");
+    await user.click(screen.getByRole("button", { name: "Permanently delete account" }));
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.getByRole("alert").textContent).toContain("account has not been deleted");
+    expect(mocks.signOut).not.toHaveBeenCalled();
   });
 
   it("validates and requires confirmation before updating a password", async () => {

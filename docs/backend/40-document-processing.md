@@ -6,7 +6,7 @@
 2. The backend reserves quota, creates pending metadata, and returns the 60-second scoped upload capability.
 3. The bounded upload endpoint validates length, MIME declaration, safe key, and signature before writing to the private bucket.
 4. The owner finalizes the upload. A metadata head check and database transaction move the asset to `queued` and insert a deduplicated processing job.
-5. A worker claims jobs using `claim_storage_processing_job`; it verifies owner/workspace/asset identity, downloads with a byte limit, rechecks signature, and scans for malware.
+5. A document worker claims jobs using `claim_document_processing_job`; it verifies owner/workspace/asset identity, downloads with a byte limit, rechecks signature, and scans for malware.
 6. An injected extractor handles the detected type. PDF OCR is called only when extracted text is below the minimum threshold. Missing OCR for a low-text PDF fails closed.
 7. Pages are bounded to 200 and extracted text to one million characters. Sections are chunked to bounded lengths with overlap and page metadata. Embeddings are optional and require an injected provider.
 8. Results and status are committed atomically by the processing repository. The asset becomes downloadable only after a successful commit.
@@ -19,7 +19,7 @@ The processor hashes validated bytes with SHA-256. Extraction cache lookup inclu
 
 ## Failure States
 
-Infected files or unavailable scanners become `quarantined`; parser, OCR, embedding, or storage errors become `failed` with sanitized codes. Provider exception text and extracted private text are not written to logs or public API errors. Retry policy belongs to the job lease/retry repository, while permanent security failures must not be retried as clean content.
+Infected files and signature-mismatched content become `quarantined`. Missing scanner configuration and known deterministic format/limit failures are terminal `failed` states, not quarantine claims. Scanner outages and other retryable provider/storage/database errors return the asset to `queued` and the job to `retryable` with bounded exponential delay; the existing maximum-attempt budget ends in a terminal failure. Graceful worker shutdown aborts active work into this retry path, and a claim acquired during shutdown is released without consuming an attempt. Provider exception text and extracted private text are not written to logs or public API errors.
 
 ## Provider Configuration
 

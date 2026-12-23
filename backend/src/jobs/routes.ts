@@ -24,7 +24,7 @@ const jobRowSchema = z.object({
   error_category: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
-}).strict();
+}).passthrough();
 const scheduleRowSchema = z.object({ id: idSchema, schedule_key: z.string(), job_type: jobTypeSchema, enabled: z.boolean(), next_run_at: z.string() }).passthrough();
 const jobResponse = z.object({ data: z.object({ job: jobRowSchema }) }).strict();
 const scheduleResponse = z.object({ data: z.object({ schedule: scheduleRowSchema }) }).strict();
@@ -86,7 +86,26 @@ function error(context: Context<AppEnv>, status: 400 | 401 | 403 | 404 | 503, co
 }
 
 function presentJob(row: z.infer<typeof jobRowSchema>) {
-  return { data: { job: row } };
+  return {
+    data: {
+      job: {
+        id: row.id,
+        owner_id: row.owner_id,
+        workspace_id: row.workspace_id,
+        job_type: row.job_type,
+        input_ref: row.input_ref,
+        status: row.status,
+        progress: row.progress,
+        idempotency_key: row.idempotency_key,
+        retry_count: row.retry_count,
+        timeout_seconds: row.timeout_seconds,
+        result_ref: row.result_ref,
+        error_category: row.error_category,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      },
+    },
+  };
 }
 
 async function callRpc(config: AppConfig, token: string, name: string, body: Record<string, unknown>, fetcher: typeof fetch) {

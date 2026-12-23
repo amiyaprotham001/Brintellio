@@ -61,6 +61,20 @@ export class BillingRepository {
     return mappings[0]?.polar_product_id ?? null;
   }
 
+  async availablePaidPlans(environment: BillingEnvironment): Promise<string[]> {
+    const encodedEnvironment = encodeURIComponent(environment);
+    const now = encodeURIComponent(new Date().toISOString());
+    const [plans, mappings, settings] = await Promise.all([
+      this.request<Array<{ plan_id: string }>>(`billing_plan_catalog?select=plan_id&enabled=eq.true&is_paid=eq.true&effective_from=lte.${now}&or=(effective_until.is.null,effective_until.gt.${now})`),
+      this.request<Array<{ plan_id: string }>>(`billing_product_mappings?select=plan_id&environment=eq.${encodedEnvironment}&enabled=eq.true`),
+      this.request<Array<{ polar_enabled: boolean }>>("billing_platform_settings?select=polar_enabled&singleton_id=eq.1&limit=1"),
+    ]);
+    if (!settings[0]?.polar_enabled) return [];
+    const mappingCounts = new Map<string, number>();
+    for (const mapping of mappings) mappingCounts.set(mapping.plan_id, (mappingCounts.get(mapping.plan_id) ?? 0) + 1);
+    return plans.filter((plan) => mappingCounts.get(plan.plan_id) === 1).map((plan) => plan.plan_id).sort();
+  }
+
   async prorationBehavior(): Promise<"invoice" | "prorate" | "next_period" | null> {
     const rows = await this.request<Array<{ subscription_proration_behavior: "invoice" | "prorate" | "next_period" | null }>>(
       "billing_platform_settings?select=subscription_proration_behavior&singleton_id=eq.1&limit=1",
@@ -115,6 +129,17 @@ export class BillingRepository {
       p_customer_state: input.customerState ?? null,
       p_order: input.order ?? null,
       p_refund: input.refund ?? null,
+    });
+  }
+
+  grantPaidOrderCredits(input: {
+    eventId: string; environment: BillingEnvironment; externalCustomerId: string; order: unknown;
+  }) {
+    return this.rpc<Array<{ outcome: string; grants_applied: number }>>("grant_polar_paid_order_credits", {
+      p_event_id: input.eventId,
+      p_environment: input.environment,
+      p_external_customer_id: input.externalCustomerId,
+      p_order: input.order,
     });
   }
 

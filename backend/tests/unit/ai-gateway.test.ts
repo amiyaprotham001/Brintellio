@@ -3,6 +3,7 @@ import { AiGateway, type AiExecutionRequest, type AiModelResult, type AiSourceRe
 import { ExactResponseCache } from "../../src/ai-cache.js";
 import { estimateCostMicrosUsd } from "../../src/ai-accounting.js";
 import type { ModelRegistration } from "../../src/model-registry.js";
+import { AiProviderError } from "../../src/ai-provider-errors.js";
 
 const model: ModelRegistration = {
   providerId: "verified-test-provider",
@@ -40,6 +41,7 @@ function setup(options: {
   permissionVersion?: string;
   authorized?: boolean;
   cache?: ExactResponseCache<unknown>;
+  models?: ModelRegistration[];
 } = {}) {
   const events: Parameters<AiUsageStore["record"]>[0][] = [];
   const settlements: Parameters<AiUsageStore["settle"]>[0][] = [];
@@ -83,7 +85,7 @@ function setup(options: {
       authorize: async () => options.authorized === false ? null : ({ permissionVersion: options.permissionVersion ?? "permissions-v1" }),
     usage,
     executor: { countInputTokens, execute },
-    registry: { version: 3, models: [model] },
+    registry: { version: 3, models: options.models ?? [model] },
     cache: options.cache ?? new ExactResponseCache(),
     promptVersion: options.promptVersion ?? "prompt-v1",
     timeoutMs: options.timeoutMs ?? 20,
@@ -179,7 +181,7 @@ describe("central AI gateway", () => {
     const state = setup();
     const result = await state.gateway.run(request("10000000-0000-4000-8000-000000000012"));
     expect(result).toEqual({ output: { labels: ["science"] }, cacheStatus: "miss" });
-    expect(state.reservations[0]?.estimatedCostMicrosUsd).toBeGreaterThan(0);
+    expect(state.reservations[0]?.estimatedCostMicrosUsd).toBe(1_034);
     expect(state.events[0]).toMatchObject({
       inputTokens: 10,
       cachedInputTokens: 2,
@@ -190,6 +192,17 @@ describe("central AI gateway", () => {
       keyMode: "platform",
     });
     expect(state.settlements[0]).toMatchObject({ settledCostMicrosUsd: 19, settlementSource: "usage_estimate", status: "settled" });
+  });
+
+  it("does not retry ambiguous provider failures against another model", async () => {
+    const fallbackModel = { ...model, modelId: "verified-fallback-model", modelVersion: "2026-02" };
+    const execute = vi.fn(async (): Promise<AiModelResult> => { throw new Error("ambiguous provider result"); });
+    const state = setup({ models: [model, fallbackModel], execute });
+
+    await expect(state.gateway.run(request("10000000-0000-4000-8000-000000000042")))
+      .rejects.toMatchObject({ code: "PROVIDER_FAILURE" });
+    expect(execute).toHaveBeenCalledOnce();
+    expect(state.settlements[0]?.status).toBe("ambiguous");
   });
 
   it("prefers provider-reported actual cost while retaining the rate-based estimate", async () => {
@@ -210,6 +223,22 @@ describe("central AI gateway", () => {
     expect(state.settlements[0]).toMatchObject({ settledCostMicrosUsd: null, settlementSource: "none", status: "ambiguous" });
     expect(state.events[0]).toMatchObject({ inputTokens: null, cachedInputTokens: null, outputTokens: null, usageSource: "unavailable", errorCode: "PROVIDER_FAILURE" });
     expect(JSON.stringify(state.events)).not.toContain("secret provider details");
+  });
+
+  it("falls back in registry order only after an explicitly unbilled provider rate limit", async () => {
+    const fallbackModel = { ...model, modelId: "verified-fallback-model", modelVersion: "2026-02", outputPriceMicrosPerMillion: 4_000_000 };
+    const execute = vi.fn(async (execution: AiExecutionRequest): Promise<AiModelResult> => {
+      if (execution.model.modelId === model.modelId) throw new AiProviderError("RATE_LIMITED", true);
+      return { output: { labels: ["science"] }, usage: { inputTokens: 10, cachedInputTokens: null, outputTokens: 5, actualCostMicrosUsd: null } };
+    });
+    const state = setup({ models: [model, fallbackModel], execute });
+
+    await expect(state.gateway.run(request("10000000-0000-4000-8000-000000000041")))
+      .resolves.toMatchObject({ output: { labels: ["science"] }, cacheStatus: "miss" });
+    expect(execute.mock.calls.map(([execution]) => execution.model.modelId)).toEqual([model.modelId, fallbackModel.modelId]);
+    expect(state.reservations[0]?.estimatedCostMicrosUsd).toBe(2_058);
+    expect(state.events[0]?.modelId).toBe(fallbackModel.modelId);
+    expect(state.settlements[0]).toMatchObject({ settlementSource: "usage_estimate", status: "settled" });
   });
 
   it("uses a finite provider deadline and performs no automatic retry", async () => {
@@ -242,6 +271,28 @@ describe("central AI gateway", () => {
     expect(state.usage.getResult).toHaveBeenCalledWith("10000000-0000-4000-8000-000000000001", requestId);
     expect(state.planUsage.reserve).toHaveBeenCalledOnce();
     expect(state.planUsage.settle).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects reuse of an AI request ID with changed input", async () => {
+    const state = setup();
+    const requestId = "10000000-0000-4000-8000-000000000043";
+    await state.gateway.run(request(requestId));
+
+    await expect(state.gateway.run(request(requestId, { input: { text: "Different input" } })))
+      .rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect(state.execute).toHaveBeenCalledOnce();
+    expect(state.planUsage.reserve).toHaveBeenCalledOnce();
+  });
+
+  it("rejects reuse of an AI request ID with changed input", async () => {
+    const state = setup();
+    const requestId = "10000000-0000-4000-8000-000000000043";
+    await state.gateway.run(request(requestId));
+
+    await expect(state.gateway.run(request(requestId, { input: { text: "Different input" } })))
+      .rejects.toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+    expect(state.execute).toHaveBeenCalledOnce();
+    expect(state.planUsage.reserve).toHaveBeenCalledOnce();
   });
 
   it("uses exact cache and invalidates on permission, prompt and source-version changes", async () => {

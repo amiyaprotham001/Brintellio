@@ -143,7 +143,7 @@ export function OverviewInteractions() {
           setData((current) => ({ ...current, [key]: { status: "error", message: errorMessage(reason, key === "workspace") } } as OverviewStates));
         });
     }
-    load("workspace", `${workspaceApiPrefix}/workspaces/personal`, parseWorkspace);
+    load("workspace", `${workspaceApiPrefix()}/workspaces/personal`, parseWorkspace);
     load("research", "/api/v1/research", parseResearch);
     load("documents", "/api/v1/documents?", (value) => {
       const items = parseDocumentList(value)?.items;

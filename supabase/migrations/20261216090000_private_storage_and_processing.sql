@@ -249,12 +249,12 @@ create policy "Owners can read their private workspace objects"
     and (storage.foldername(name))[1] = (select auth.uid())::text
     and exists (
       select 1 from public.personal_workspaces workspace
-      where workspace.id::text = (storage.foldername(name))[2]
+      where workspace.id::text = (storage.foldername(storage.objects.name))[2]
         and workspace.owner_id = (select auth.uid())
     )
     and exists (
       select 1 from public.storage_assets asset
-      where asset.id::text = (storage.foldername(name))[3]
+      where asset.id::text = (storage.foldername(storage.objects.name))[3]
         and asset.owner_id = (select auth.uid())
         and asset.status = 'ready'
         and asset.bucket = storage.objects.bucket_id
@@ -302,6 +302,7 @@ begin
 
   select quota.* into v_quota from public.storage_quota_limits quota
     where quota.owner_id = v_owner and quota.workspace_id = v_workspace for update;
+  if not found and tg_op = 'DELETE' then return old; end if;
   if not found then raise exception 'storage quota is not provisioned' using errcode = 'P0001'; end if;
   if not exists (select 1 from public.personal_workspaces workspace where workspace.id = v_workspace and workspace.owner_id = v_owner) then
     raise exception 'storage workspace owner mismatch' using errcode = '42501';

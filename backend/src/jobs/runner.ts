@@ -22,6 +22,7 @@ export class BackgroundWorker {
   private readonly random: () => number;
   private stopping = false;
   private running = false;
+  private startTask: Promise<void> | null = null;
   private currentController: AbortController | null = null;
   private wakePoll: (() => void) | null = null;
   private lastMetricsAt = 0;
@@ -41,11 +42,26 @@ export class BackgroundWorker {
     this.running = true;
     try {
       await this.emitMetricsIfDue();
+      if (this.stopping) return false;
       await this.options.repository.dispatchDueSchedules(10, this.supportedTypes);
+      if (this.stopping) return false;
       const job = await this.options.repository.claim(this.workerId, this.supportedTypes);
       if (!job) return false;
       const handler = this.options.handlers[job.jobType];
-      if (!handler) return false;
+      if (this.stopping || !handler) {
+        const failure = this.stopping
+          ? { category: "worker_crash" as const, retryable: true }
+          : { category: "internal" as const, retryable: false };
+        const backoff = failure.retryable ? computeBackoffSeconds(job.retryCount, this.random) : 0;
+        const terminal = await this.options.repository.fail(job.id, this.workerId, failure, backoff);
+        this.options.logger.warn({
+          jobId: job.id,
+          jobType: job.jobType,
+          status: terminal?.status ?? "lease_lost",
+          errorCategory: failure.category,
+        }, this.stopping ? "claimed job returned during worker shutdown" : "claimed job has no registered handler");
+        return true;
+      }
       await this.execute(job, handler);
       return true;
     } finally {
@@ -54,7 +70,13 @@ export class BackgroundWorker {
     }
   }
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    if (this.startTask) return this.startTask;
+    this.startTask = this.runLoop();
+    return this.startTask;
+  }
+
+  private async runLoop(): Promise<void> {
     while (!this.stopping) {
       try {
         const processed = await this.runOnce();
@@ -157,7 +179,10 @@ export class BackgroundWorker {
         abortPromise,
       ]);
       if (controller.signal.aborted || leaseLost) throw controller.signal.reason;
-      await this.options.repository.complete(job.id, this.workerId, resultRef);
+      const completed = await this.options.repository.complete(job.id, this.workerId, resultRef);
+      if (!completed) {
+        this.options.logger.warn({ jobId: job.id, jobType: job.jobType }, "background job lease lost before completion");
+      }
     } catch (error) {
       const failure = classifyFailure(error, controller.signal.reason, leaseLost);
       const backoff = failure.retryable ? computeBackoffSeconds(job.retryCount, this.random) : 0;

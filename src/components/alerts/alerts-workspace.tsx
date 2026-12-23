@@ -57,7 +57,8 @@ function validateDraft(draft: AlertDraft, capabilities: AlertCapabilities) {
   if (capabilities.topic && !topic && capabilities.keywords && keywords.length === 0) return "Enter a topic or at least one keyword.";
   if (capabilities.topic && !capabilities.keywords && !topic) return "Enter a monitoring topic.";
   if (!capabilities.topic && capabilities.keywords && keywords.length === 0) return "Enter at least one keyword.";
-  if (!capabilities.scheduler || !capabilities.schedules.some((schedule) => schedule.id === draft.scheduleId)) return "Choose a schedule supported by the monitoring service.";
+  if (capabilities.scheduler && !capabilities.schedules.some((schedule) => schedule.id === draft.scheduleId)) return "Choose a schedule supported by the monitoring service.";
+  if (!capabilities.scheduler && !capabilities.configurationOnly) return "Alert creation is unavailable until a scheduler is configured.";
   if (capabilities.sourceFilters.length > 0 && draft.sourceIds.some((id) => !capabilities.sourceFilters.some((source) => source.id === id))) return "Remove source filters that are no longer supported by the monitoring service.";
   return "";
 }
@@ -83,9 +84,9 @@ function AlertForm({ draft, capabilities, busy, uncertain, error, onChange, onSu
     {capabilities.topic && <label className="block space-y-1.5"><span className="text-sm font-medium">Monitoring topic{capabilities.keywords && <span className="font-normal text-muted-foreground"> · optional when keywords are supplied</span>}{!capabilities.keywords && <span className="text-destructive"> *</span>}</span><Input required={!capabilities.keywords} maxLength={120} value={draft.topic} onChange={(event) => onChange({ ...draft, topic: event.target.value })} aria-label="Monitoring topic" aria-invalid={topicInvalid || undefined} aria-describedby={topicInvalid ? "alert-form-error" : undefined} placeholder="A topic returned to the monitoring service" /><span className="flex justify-between gap-2 text-xs text-muted-foreground"><span>The service monitors this topic only after it accepts the alert.</span><span className="shrink-0 tabular-nums">{draft.topic.length}/120</span></span></label>}
     {capabilities.keywords && <label className="block space-y-1.5"><span className="text-sm font-medium">Keywords{capabilities.topic && <span className="font-normal text-muted-foreground"> · optional when a topic is supplied</span>}{!capabilities.topic && <span className="text-destructive"> *</span>}</span><Textarea required={!capabilities.topic} maxLength={900} value={draft.keywords} onChange={(event) => onChange({ ...draft, keywords: event.target.value })} aria-label="Alert keywords" aria-invalid={keywordsInvalid || undefined} aria-describedby={keywordsInvalid ? "alert-form-error" : undefined} placeholder="Separate keywords with commas or new lines" /><span className="flex justify-between gap-2 text-xs text-muted-foreground"><span>Up to 10 keywords, 80 characters each. The backend applies the matching logic.</span><span className="shrink-0 tabular-nums">{draft.keywords.length}/900</span></span></label>}
     {capabilities.sourceFilters.length > 0 && <fieldset aria-invalid={sourcesInvalid || undefined} aria-describedby={sourcesInvalid ? "alert-form-error" : undefined} className="space-y-2 rounded-md border border-border p-3 sm:p-4"><legend className="px-1 text-sm font-medium">Source filters</legend><div className="grid gap-2 sm:grid-cols-2">{capabilities.sourceFilters.map((source) => <label key={source.id} className="flex min-w-0 items-start gap-2 text-sm"><Checkbox checked={draft.sourceIds.includes(source.id)} onCheckedChange={(checked) => onChange({ ...draft, sourceIds: checked === true ? [...new Set([...draft.sourceIds, source.id])] : draft.sourceIds.filter((id) => id !== source.id) })} className="mt-0.5" /><span className="break-words">{source.label}</span></label>)}{draft.sourceIds.filter((id) => !capabilities.sourceFilters.some((source) => source.id === id)).map((id) => <label key={id} className="flex min-w-0 items-start gap-2 text-sm text-muted-foreground"><Checkbox checked onCheckedChange={() => onChange({ ...draft, sourceIds: draft.sourceIds.filter((sourceId) => sourceId !== id) })} className="mt-0.5" /><span className="break-words">Unavailable source filter {id} (remove)</span></label>)}</div></fieldset>}
-    {capabilities.schedules.length > 0 ? <label className="block space-y-1.5"><span className="text-sm font-medium">Check frequency <span className="text-destructive">*</span></span><NativeSelect aria-label="Alert frequency" aria-invalid={scheduleInvalid || undefined} aria-describedby={scheduleInvalid ? "alert-form-error" : undefined} required value={draft.scheduleId} onChange={(event) => onChange({ ...draft, scheduleId: event.target.value })}><option value="">Choose a backend-supported schedule</option>{capabilities.schedules.map((schedule) => <option key={schedule.id} value={schedule.id}>{schedule.label}</option>)}</NativeSelect><span className="text-xs text-muted-foreground">Choose only a schedule offered by the monitoring service.</span></label> : <p role="note" className="rounded-md border border-border bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">No schedule options were advertised. This form does not select or imply a monitoring frequency.</p>}
+    {capabilities.schedules.length > 0 ? <label className="block space-y-1.5"><span className="text-sm font-medium">Check frequency <span className="text-destructive">*</span></span><NativeSelect aria-label="Alert frequency" aria-invalid={scheduleInvalid || undefined} aria-describedby={scheduleInvalid ? "alert-form-error" : undefined} required value={draft.scheduleId} onChange={(event) => onChange({ ...draft, scheduleId: event.target.value })}><option value="">Choose a backend-supported schedule</option>{capabilities.schedules.map((schedule) => <option key={schedule.id} value={schedule.id}>{schedule.label}</option>)}</NativeSelect><span className="text-xs text-muted-foreground">Choose only a schedule offered by the monitoring service.</span></label> : <p role="note" className="rounded-md border border-border bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">{capabilities.configurationOnly ? "This saves a paused alert configuration only. No monitoring schedule or delivery service is active." : "No schedule options were advertised. This form does not select or imply a monitoring frequency."}</p>}
     {error && <p id="alert-form-error" role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p>}
-    <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button><Button type="submit" disabled={busy || uncertain || !capabilities.scheduler || capabilities.schedules.length === 0}>{busy && <LoaderCircle aria-hidden="true" className="animate-spin" />}{busy ? "Saving..." : draft.id ? "Save alert" : "Create alert"}</Button></div>
+    <div className="flex flex-col-reverse gap-2 border-t border-border pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Button><Button type="submit" disabled={busy || uncertain || (!capabilities.scheduler && !capabilities.configurationOnly) || (capabilities.scheduler && capabilities.schedules.length === 0)}>{busy && <LoaderCircle aria-hidden="true" className="animate-spin" />}{busy ? "Saving..." : capabilities.configurationOnly ? draft.id ? "Save paused configuration" : "Save paused alert" : draft.id ? "Save alert" : "Create alert"}</Button></div>
   </form>;
 }
 
@@ -98,7 +99,7 @@ function AlertCard({ alert, capabilities, busy: actionBusy, error, onEdit, onSta
   onStatusChange: (status: "active" | "paused") => void;
   onDelete: () => void;
 }) {
-  const busy = actionBusy || !capabilities.scheduler;
+  const busy = actionBusy;
   const sourceNames = alert.sourceIds.map((id) => capabilities.sourceFilters.find((source) => source.id === id)?.label ?? `Source ${id}`);
   const scheduleName = alert.scheduleId ? capabilities.schedules.find((schedule) => schedule.id === alert.scheduleId)?.label ?? "Configured by service (label unavailable)" : null;
   return <li><article aria-label={`Alert ${alert.name}`} className="rounded-lg border border-border bg-card p-4 sm:p-5"><div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h3 className="break-words font-editorial text-lg">{alert.name}</h3><span className="rounded-full border border-border px-2.5 py-1 text-xs capitalize text-muted-foreground">{formatStatus(alert.status)}</span></div>{alert.topic && <p className="mt-2 text-sm"><span className="text-muted-foreground">Topic: </span>{alert.topic}</p>}{alert.keywords.length > 0 && <p className="mt-1 break-words text-sm"><span className="text-muted-foreground">Keywords: </span>{alert.keywords.join(", ")}</p>}{sourceNames.length > 0 && <p className="mt-1 break-words text-sm"><span className="text-muted-foreground">Sources: </span>{sourceNames.join(", ")}</p>}{scheduleName && <p className="mt-1 text-sm"><span className="text-muted-foreground">Frequency: </span>{scheduleName}</p>}{alert.nextRunAt && <p className="mt-1 text-xs text-muted-foreground">Next scheduled check reported by service (local time): {formatRunAt(alert.nextRunAt)}</p>}</div><div className="flex shrink-0 flex-wrap gap-2 sm:justify-end">{alert.actions.edit && <Button type="button" variant="outline" size="sm" onClick={onEdit} disabled={busy}><Pencil aria-hidden="true" />Edit</Button>}{alert.actions.pause && <Button type="button" variant="outline" size="sm" onClick={() => onStatusChange("paused")} disabled={busy}>{busy && <LoaderCircle aria-hidden="true" className="animate-spin" />}Pause</Button>}{alert.actions.resume && <Button type="button" variant="outline" size="sm" onClick={() => onStatusChange("active")} disabled={busy}>{busy && <LoaderCircle aria-hidden="true" className="animate-spin" />}Resume</Button>}{alert.actions.delete && <ConfirmationDialog trigger={<Button type="button" variant="outline" size="sm" disabled={busy}><Trash2 aria-hidden="true" />Delete</Button>} title="Delete this alert?" description={`“${alert.name}” will be removed from your monitoring configuration only after the service confirms deletion.`} confirmLabel="Delete alert" onConfirm={onDelete} />}</div></div>
@@ -179,7 +180,7 @@ export function AlertsWorkspace() {
 
   async function saveAlert(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft || !capabilities?.scheduler || formInFlight.current || formUncertain) return;
+    if (!draft || !capabilities?.create || (!capabilities.scheduler && !capabilities.configurationOnly) || formInFlight.current || formUncertain) return;
     const validationError = validateDraft(draft, capabilities);
     if (validationError) {
       setFormError(validationError);
@@ -198,7 +199,7 @@ export function AlertsWorkspace() {
       if (!response.ok) throw new Error(String(response.status));
       if (response.status !== (isEditing ? 200 : 201)) throw new Error("response");
       const parsed = parseAlertMutation(await response.json());
-      if (!parsed || (isEditing && parsed.id !== draft.id)) throw new Error("response");
+      if (!parsed || (isEditing && parsed.id !== draft.id) || (capabilities.configurationOnly && parsed.status !== "paused")) throw new Error("response");
       setAlerts((current) => isEditing ? current.map((alert) => alert.id === parsed.id ? parsed : alert) : [parsed, ...current]);
       setDraft(null);
     } catch (error) {
@@ -212,7 +213,7 @@ export function AlertsWorkspace() {
   }
 
   async function changeAlertStatus(alert: AlertItem, nextStatus: "active" | "paused") {
-    if (!capabilities?.scheduler) return;
+    if (!capabilities || (!capabilities.scheduler && nextStatus !== "paused")) return;
     setAlertBusyId(alert.id);
     setAlertErrors((current) => ({ ...current, [alert.id]: "" }));
     try {
@@ -235,7 +236,7 @@ export function AlertsWorkspace() {
   }
 
   async function deleteAlert(alert: AlertItem) {
-    if (!capabilities?.scheduler) return;
+    if (!capabilities) return;
     setAlertBusyId(alert.id);
     setAlertErrors((current) => ({ ...current, [alert.id]: "" }));
     try {
@@ -281,7 +282,7 @@ export function AlertsWorkspace() {
     }
   }
 
-  const canCreate = Boolean(capabilities?.scheduler && capabilities.create && capabilities.schedules.length && (capabilities.topic || capabilities.keywords));
+  const canCreate = Boolean(capabilities?.create && (capabilities.configurationOnly || (capabilities.scheduler && capabilities.schedules.length > 0)) && (capabilities.topic || capabilities.keywords));
   const alertHistory = alerts.flatMap((alert) => alert.history.map((event) => ({ alertName: alert.name, event }))).sort((left, right) => Date.parse(right.event.occurredAt) - Date.parse(left.event.occurredAt));
 
   return <div className="page-container py-8 sm:py-10 lg:py-12">
@@ -292,6 +293,7 @@ export function AlertsWorkspace() {
 
     {status === "ready" && capabilities && <>
       {!capabilities.delivery && <p role="note" className="mt-6 text-sm text-muted-foreground">Delivery service availability has not been confirmed; notification changes are disabled.</p>}
+      {capabilities.configurationOnly && <p role="note" className="mt-3 rounded-md border border-border bg-muted/20 p-3 text-sm text-muted-foreground">Alert rules can be saved as paused configuration. No source polling, scheduler, or notification delivery is active.</p>}
       <section aria-label="Monitoring service status" className="mt-6 rounded-lg border border-border bg-muted/20 p-4 sm:p-5"><p className="flex items-start gap-2 text-sm leading-relaxed"><BellRing aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" /><span>{capabilities.create || alerts.length > 0 ? "Monitoring configuration was returned by the backend. Listed status, filters, schedules, and controls reflect that service response." : "The backend has not enabled alert creation or returned any active alert configuration."}</span></p></section>
 
       <section aria-labelledby="active-alerts-title" className="mt-8"><div className="mb-4 flex flex-wrap items-end justify-between gap-3"><div><h2 id="active-alerts-title" className="font-editorial text-2xl tracking-tight">Monitoring alerts</h2><p className="mt-1 text-sm text-muted-foreground">Active and paused statuses and allowed actions are taken from the monitoring service.</p></div>{canCreate && !draft && <Button type="button" onClick={startCreate}><Plus aria-hidden="true" />Create alert</Button>}</div>

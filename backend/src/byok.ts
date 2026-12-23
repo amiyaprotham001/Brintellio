@@ -108,14 +108,14 @@ export class ByokService {
     } finally { key.fill(0); }
   }
 
-  async withCredential<T>(ownerId: string, providerId: string, use: (credential: Buffer) => Promise<T>): Promise<T> {
+  async withCredential<T>(ownerId: string, providerId: string, operation: (credential: Buffer) => Promise<T>): Promise<T> {
     if (!await this.allowsFeature(ownerId, "byok")) throw new Error("BYOK entitlement is unavailable");
     const record = await this.repository.get(ownerId, providerId);
     if (!record || record.ownerId !== ownerId || record.providerId !== providerId || record.status !== "active" || !record.ciphertext) throw new Error("Provider credential is unavailable");
     const key = this.keyring.keys.get(record.keyVersion);
     if (!key) throw new Error("Provider credential key version is unavailable");
     const plaintext = decrypt(record.ciphertext, key, credentialContext(ownerId, providerId, record.keyVersion, record.credentialVersion));
-    try { return await use(plaintext); }
+    try { return await operation(plaintext); }
     finally { plaintext.fill(0); }
   }
 
