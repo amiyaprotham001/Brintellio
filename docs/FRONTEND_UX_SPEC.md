@@ -1,5 +1,7 @@
 # Brintellio Frontend UX Specification
 
+> **Deployment target note (2026-12-23):** This is UX intent, not hosting guidance. Vercel/Worker/API assumptions in this document are superseded by Cloudflare Workers + OpenNext and Azure Linux VM. Current deployment contract: `docs/production/07-deployment-authority-and-release-contract.md`.
+
 **Status:** proposed, reviewable UX specification for every actual frontend route in the accepted 2026-12-13 audit. It is not an implementation report, a backend contract, legal/marketing copy, or evidence of a live service. Use with [navigation map](PRODUCT_NAVIGATION_MAP.md), [readiness matrix](FRONTEND_READINESS_MATRIX.md), [P05 visual direction](PREMIUM_VISUAL_DESIGN_SPEC_P05.md), and [API integration map](FRONTEND_API_INTEGRATION_MAP.md). In any conflict, current source and an approved backend contract establish actual behavior; this document describes intended behavior subject to those gates.
 
 Parts A5/A6 were not found in the repository or supplied in this task. The [task benchmark](COMPETITOR_FRONTEND_BENCHMARK.md) records dated public-reference observations and historical screenshots, with significant authenticated and visual gaps. It is research input, not proof of competitor quality or page acceptance.

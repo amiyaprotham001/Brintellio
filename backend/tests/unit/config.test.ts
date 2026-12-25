@@ -8,6 +8,7 @@ describe("loadConfig", () => {
       SUPABASE_ANON_KEY: undefined,
       SUPABASE_SERVICE_ROLE_KEY: undefined,
       DOCUMENT_PROCESSING_ENABLED: false,
+      DISCOVER_INGESTION_ENABLED: false,
       DOCUMENT_CLAMAV_HOST: undefined,
       DOCUMENT_CLAMAV_PORT: 3310,
       DOCUMENT_OCR_URL: undefined,
@@ -114,6 +115,12 @@ describe("loadConfig", () => {
       DOCUMENT_OCR_URL: "http://ocr.example.test/recognize",
       DOCUMENT_OCR_API_KEY: "long-enough-test-ocr-key",
     })).toThrow("DOCUMENT_OCR_URL");
+  });
+
+  it("requires server-side Supabase configuration before enabling Discover ingestion", () => {
+    expect(() => loadConfig({ DISCOVER_INGESTION_ENABLED: "true" })).toThrow("DISCOVER_INGESTION_ENABLED");
+    expect(() => loadConfig({ DISCOVER_INGESTION_ENABLED: "true", SUPABASE_URL: "https://project-ref.supabase.co", SUPABASE_ANON_KEY: "public-test-key", SUPABASE_SERVICE_ROLE_KEY: "server-only-test-key" }))
+      .not.toThrow();
   });
 
   it("keeps billing and ads disabled by default and validates provider activation requirements", () => {

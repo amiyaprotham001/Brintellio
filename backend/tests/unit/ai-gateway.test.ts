@@ -177,6 +177,33 @@ describe("central AI gateway", () => {
     expect(fabricated.events[0]?.errorCode).toBe("INVALID_MODEL_CITATION");
   });
 
+  it("requires verification evidence IDs to be authorized and consistent with the returned assessment", async () => {
+    const sourceResolver: AiSourceResolver = {
+      resolve: async (_actorId, _workspaceId, sources) => sources.map(({ id, version }) => ({ id, version, text: "Retrieved and owner-scoped evidence excerpt." })),
+    };
+    const validOutput = {
+      claims: [{
+        index: 0, status: "supported", supportingSourceIds: ["verify:task:0"], conflictingSourceIds: [],
+        contextSourceIds: [], insufficientSourceIds: [], uncertainty: [], confidence: "low",
+      }],
+    };
+    const valid = setup({ featureKeys: ["ai:research"], sourceResolver, execute: async () => ({ output: validOutput }) });
+    const call = (requestId: string) => valid.gateway.run(request(requestId, {
+      task: "verification_assessment",
+      input: { text: "Assess this claim.", sources: [{ id: "verify:task:0", version: "v1" }] },
+    }));
+    await expect(call("10000000-0000-4000-8000-000000000027")).resolves.toMatchObject({ output: validOutput });
+
+    const contradictory = setup({
+      featureKeys: ["ai:research"], sourceResolver,
+      execute: async () => ({ output: { claims: [{ ...validOutput.claims[0]!, conflictingSourceIds: ["verify:task:0"] }] } }),
+    });
+    await expect(contradictory.gateway.run(request("10000000-0000-4000-8000-000000000028", {
+      task: "verification_assessment",
+      input: { text: "Assess this claim.", sources: [{ id: "verify:task:0", version: "v1" }] },
+    }))).rejects.toMatchObject({ code: "INVALID_MODEL_CITATION" });
+  });
+
   it("records provider token usage and separates estimated cost from unavailable actual cost", async () => {
     const state = setup();
     const result = await state.gateway.run(request("10000000-0000-4000-8000-000000000012"));

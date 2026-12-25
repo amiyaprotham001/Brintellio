@@ -29,7 +29,7 @@ export type AssistantConversation = {
   messages: AssistantMessage[];
 };
 export type AssistantCapabilities = { enabled: boolean; streaming: boolean; contexts: AssistantContextOption[] };
-export type AssistantTask = { taskId: string; conversationId: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; message: AssistantMessage | null; failureMessage: string | null; retry: boolean };
+export type AssistantTask = { taskId: string; conversationId: string; status: "queued" | "running" | "completed" | "failed" | "cancelled"; message: AssistantMessage | null; failureMessage: string | null; retry: boolean; cancel: boolean };
 
 const contextTypes: AssistantContextType[] = ["general", "documents", "articles", "research"];
 const resourceTypes = ["article", "document", "research", "topic"] as const;
@@ -136,7 +136,7 @@ export function parseAssistantTask(value: unknown, conversationId: string, taskI
   const status = data.status as AssistantTask["status"];
   const message = status === "completed" ? parseAssistantMessage(data.assistantMessage) : null;
   if (status === "completed" && (!message || message.role !== "assistant")) return null;
-  return { taskId: data.taskId, conversationId, status, message, failureMessage: status === "failed" ? "The assistant service reported that this response failed." : null, retry: isRecord(data.actions) && data.actions.retry === true };
+  return { taskId: data.taskId, conversationId, status, message, failureMessage: status === "failed" ? "The assistant service reported that this response failed." : null, retry: isRecord(data.actions) && data.actions.retry === true, cancel: isRecord(data.actions) && data.actions.cancel === true };
 }
 
 export function assistantConversationsUrl(query: string, cursor: string | null) {

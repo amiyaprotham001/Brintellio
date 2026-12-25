@@ -6,7 +6,7 @@ const rowSchema = z.object({
   id: z.string().uuid(),
   owner_id: z.string().uuid().nullable(),
   workspace_id: z.string().uuid().nullable(),
-  job_type: z.enum(["news_ingestion", "academic_ingestion", "research", "document_extraction", "ocr", "ai_processing", "embeddings", "audio_generation", "speech_recognition", "digest_generation", "alerts", "notifications", "billing_reconciliation", "maintenance"]),
+  job_type: z.enum(["news_ingestion", "academic_ingestion", "research", "verification", "assistant", "translation", "document_extraction", "ocr", "ai_processing", "embeddings", "audio_generation", "speech_recognition", "digest_generation", "alerts", "notifications", "billing_reconciliation", "maintenance"]),
   input_ref: z.record(z.string(), z.unknown()),
   status: z.enum(["queued", "running", "succeeded", "failed", "cancelled", "dead_letter"]),
   progress: z.record(z.string(), z.unknown()),

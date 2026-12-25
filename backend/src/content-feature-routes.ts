@@ -102,6 +102,7 @@ export type AudioProgress = z.infer<typeof progressBody>;
 export type ContentFeaturePersistence = {
   resolveOwnedAudioAsset(actorId: string, accessToken: string, assetId: string): Promise<OwnedAudioAsset | null>;
   saveAudioProgress(actorId: string, accessToken: string, assetId: string, workspaceId: string, progress: AudioProgress): Promise<void>;
+  listAudioLibrary?(actorId: string, accessToken: string, query: Record<string, string>): Promise<unknown>;
   listAlerts?(actorId: string, accessToken: string): Promise<unknown>;
   createAlert?(actorId: string, accessToken: string, input: AlertCreateInput): Promise<unknown>;
   updateAlert?(actorId: string, accessToken: string, alertId: string, input: AlertPatchInput): Promise<unknown | null>;
@@ -366,7 +367,15 @@ export function registerContentFeatureRoutes(
 
   app.get("/api/v1/audio/library", async (context) => {
     const filters = query(context, audioLibraryQuery);
-    return filters ? invoke(context, dependencies, "audio.library", { query: filters }) : invalid(context);
+    if (!filters) return invalid(context);
+    if (dependencies.adapters?.["audio.library"]) return invoke(context, dependencies, "audio.library", { query: filters });
+    if (!dependencies.persistence?.listAudioLibrary) return apiError(context, 503, "AUDIO_LIBRARY_UNAVAILABLE", "The audio library service is not configured.");
+    try {
+      const result = await dependencies.persistence.listAudioLibrary(context.get("actor").id, accessToken(context), filters);
+      return mapReply(context, result);
+    } catch {
+      return apiError(context, 503, "AUDIO_LIBRARY_UNAVAILABLE", "The audio library could not be loaded.");
+    }
   });
   app.put("/api/v1/audio/history/:audioId", async (context) => {
     const audioId = safeIdParam(context, "audioId");

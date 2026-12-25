@@ -34,15 +34,23 @@ export async function createSupabaseServerClient() {
 }
 
 export function getAuthCallbackUrl(next: string) {
-  const baseUrl = process.env.APP_BASE_URL;
+  const deployment = process.env.BRINTELLIO_DEPLOYMENT_ENV;
+  const production = process.env.NODE_ENV === "production";
+  if (production && deployment !== "production" && deployment !== "preview") return null;
+  if (!production && deployment && deployment !== "development") return null;
+
+  const baseUrl = production
+    ? deployment === "production" ? process.env.APP_BASE_URL_PRODUCTION : process.env.APP_BASE_URL_PREVIEW
+    : process.env.APP_BASE_URL;
   if (!baseUrl) return null;
 
   try {
     const origin = new URL(baseUrl);
-    const localDevelopmentOrigin = process.env.NODE_ENV !== "production"
+    const localDevelopmentOrigin = !production
       && origin.protocol === "http:"
       && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
-    if ((origin.protocol !== "https:" && !localDevelopmentOrigin) || origin.username || origin.password) return null;
+    if ((origin.protocol !== "https:" && !localDevelopmentOrigin) || origin.origin !== baseUrl
+      || origin.pathname !== "/" || origin.search || origin.hash || origin.username || origin.password) return null;
     return new URL(`/auth/callback?next=${encodeURIComponent(next)}`, origin.origin).toString();
   } catch {
     return null;

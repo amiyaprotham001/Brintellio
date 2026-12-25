@@ -102,6 +102,12 @@ function fileAccept(capabilities: DocumentCapabilities) {
   return capabilities.formats.flatMap((format) => format.extensions.map((extension) => `.${extension}`)).join(",");
 }
 
+function duplicateBehaviorLabel(behavior: DocumentCapabilities["duplicateBehavior"]) {
+  if (behavior === "reuse") return "reuse existing document when matched";
+  if (behavior === "reject") return "reject duplicate content";
+  return "allow duplicate documents";
+}
+
 function FileMetadata({ document }: { document: DocumentItem }) {
   return <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
     <div className="min-w-0"><dt className="sr-only">File type</dt><dd className="break-all">{document.mimeType}</dd></div>
@@ -497,7 +503,7 @@ export function DocumentsDashboard() {
           {capabilityStatus === "loading" && <p role="status" className="mt-4 text-sm text-muted-foreground">Checking document service capabilities...</p>}
           {capabilityStatus === "error" && <div role="alert" className="mt-4 rounded-md border border-border bg-muted/30 p-3 text-sm"><p>{capabilityError}</p><p className="mt-1 text-xs text-muted-foreground">Required API: GET /api/v1/documents/capabilities. No supported formats or size limits are assumed.</p></div>}
 
-          {currentCapabilities && <div className="mt-4 border-l-2 border-primary pl-3 text-sm"><p className="font-medium">Service-supported formats</p><p className="mt-1 text-muted-foreground">{currentCapabilities.formats.map((format) => format.label).join(", ")}</p><p className="mt-1 text-xs text-muted-foreground">Maximum file size: {formatDocumentSize(currentCapabilities.maxFileSizeBytes)} · Duplicate handling: {currentCapabilities.duplicateBehavior === "reuse" ? "reuse existing document when matched" : "reject duplicate content"}</p></div>}
+          {currentCapabilities && <div className="mt-4 border-l-2 border-primary pl-3 text-sm"><p className="font-medium">Service-supported formats</p><p className="mt-1 text-muted-foreground">{currentCapabilities.formats.map((format) => format.label).join(", ")}</p><p className="mt-1 text-xs text-muted-foreground">Maximum file size: {formatDocumentSize(currentCapabilities.maxFileSizeBytes)} · Duplicate handling: {duplicateBehaviorLabel(currentCapabilities.duplicateBehavior)}</p></div>}
 
           <form onSubmit={uploadSelectedFile} className="mt-5 space-y-4">
             <div role="group" aria-label="Document drop area" onDragEnter={(event) => { event.preventDefault(); setDragActive(true); }} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; setDragActive(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragActive(false); }} onDrop={handleDrop} className={`rounded-lg border border-dashed p-4 transition-colors sm:p-5 ${dragActive ? "border-primary bg-primary/5 ring-2 ring-primary/20" : "border-border bg-muted/20"}`}>

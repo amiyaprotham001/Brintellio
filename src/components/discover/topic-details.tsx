@@ -186,7 +186,10 @@ function TopicDetailsContent({ topicId }: { topicId: string }) {
       const result = parseTopicResponse(await response.json());
       if (!result || result.topic.id !== topicId) throw new Error("response");
       return result;
-    }, (current, incoming) => ({ ...incoming, stories: [...current.stories, ...incoming.stories] }))
+    }, (current, incoming) => ({
+      ...incoming,
+      stories: [...new Map([...current.stories, ...incoming.stories].map((story) => [story.id, story])).values()],
+    }))
       .then(({ result, loadedPages, cursorLoop }) => {
         if (controller.signal.aborted) return;
         const explicitRefresh = refreshKey !== reconciledRefresh.current;

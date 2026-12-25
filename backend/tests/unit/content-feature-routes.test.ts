@@ -127,6 +127,19 @@ describe("content feature routes", () => {
     expect(writes).toHaveLength(1);
   });
 
+  it("loads the authenticated owner's persisted audio library from its adapter", async () => {
+    const calls: unknown[] = [];
+    const app = setup({ persistence: {
+      resolveOwnedAudioAsset: async () => null,
+      saveAudioProgress: async () => {},
+      listAudioLibrary: async (...args) => { calls.push(args); return { data: { items: [], recentlyPlayed: [], continueListening: [], capabilities: { queue: false, playbackRates: [1] } }, page: { nextCursor: null } }; },
+    } });
+    const response = await app.request(request("/api/v1/audio/library?q=briefing&cursor=MQ", "b"));
+    expect(response.status).toBe(200);
+    expect(calls).toEqual([[ownerB, "b", { q: "briefing", cursor: "MQ" }]]);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+
   it("does not claim document processing, alerts, schedules, or delivery are enabled by default", async () => {
     const app = setup();
     for (const path of ["/api/v1/documents/capabilities", "/api/v1/alerts", "/api/v1/digests"]) {

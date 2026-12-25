@@ -1,5 +1,7 @@
 # Missing Owner Inputs and External Evidence
 
+> **Deployment decisions updated (2026-12-23):** Cloudflare Workers + OpenNext frontend and Azure Linux VM backend are selected. This supersedes the App Service B1 and earlier Pages static-export targets; concrete VM SKU/region/cost, Worker bindings, endpoints, and production settings remain missing/approval-gated.
+
 **Audit date:** 2026-12-16  
 **Status:** Historical evidence reconciled against the current checkout and production Polar account. “Missing” means not found as an accessible authoritative file/evidence source in this checkout, not necessarily absent from the owner's possession.
 
@@ -23,7 +25,7 @@
 
 ## Owner Decisions Now Available (Conversation)
 
-Do **not** misclassify the following as unknown: same repository; root frontend preserved; backend at `/backend`; Azure App Service Basic B1 target; Supabase Auth primary and Supabase PostgreSQL canonical; Supabase Storage initial option; Cloudinary candidate for suitable media, not private documents; no default Azure Blob or MongoDB; platform AI keys default; Free disallowed from BYOK; Pro may optionally BYOK; Polar intended; Monetag eligible Free only and no Free ads to paid users; all approved product areas remain in scope; no paid provisioning/deployment without explicit approval.
+Do **not** misclassify the following as unknown: same repository; root frontend source; Cloudflare Workers + OpenNext target; backend at `/backend` on Azure Linux VM; Supabase Auth primary and Supabase PostgreSQL canonical; Supabase Storage initial option; Cloudinary candidate for suitable media, not private documents; no default Azure Blob or MongoDB; platform AI keys default; Free disallowed from BYOK; Pro may optionally BYOK; Polar intended; Monetag eligible Free only and no Free ads to paid users; all approved product areas remain in scope; no paid provisioning/deployment without explicit approval. Worker release settings and VM resource details remain unresolved.
 
 The owner subsequently requested production completion, chose dashboard-managed recurring subscriptions, and authorized using the existing Polar production organization. These decisions still do not specify subscription name/price/interval, plan limits, AI/storage processing providers, deployment target identity, or secret values. They do not establish that cloud resources or provider capabilities are ready.
 

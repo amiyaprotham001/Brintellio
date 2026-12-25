@@ -10,8 +10,10 @@ import { createRequestId, fetchApi as fetch } from "@/lib/api/client";
 import {
   parseTranslateCapabilities,
   parseTranslationResult,
+  parseTranslationHistory,
   parseTranslationTask,
   type TranslateCapabilities,
+  type TranslationHistoryItem,
   type TranslateMode,
   type TranslationResult,
 } from "@/lib/translate/contracts";
@@ -66,6 +68,9 @@ export function TranslateWorkspace() {
   const [result, setResult] = useState<DisplayResult | null>(null);
   const [completionMessage, setCompletionMessage] = useState("");
   const [taskId, setTaskId] = useState("");
+  const [history, setHistory] = useState<TranslationHistoryItem[]>([]);
+  const [historyError, setHistoryError] = useState("");
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [pending, setPending] = useState<PendingTranslation | null>(null);
   const [pollRetryKey, setPollRetryKey] = useState(0);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
@@ -98,6 +103,23 @@ export function TranslateWorkspace() {
   }, [refreshKey]);
 
   useEffect(() => {
+    if (!capabilities?.enabled) return;
+    const controller = new AbortController();
+    setHistoryError("");
+    void fetch("/api/v1/translate", { headers: { Accept: "application/json" }, signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        const parsed = parseTranslationHistory(await response.json());
+        if (!parsed) throw new Error("response");
+        setHistory(parsed.items);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHistoryError("Recent translation history is unavailable. Existing tasks remain available by their task links.");
+      });
+    return () => controller.abort();
+  }, [capabilities, historyRefreshKey]);
+
+  useEffect(() => {
     if (!taskId || !pending || !capabilities) return;
     const request = pending;
     const activeCapabilities = capabilities;
@@ -123,6 +145,14 @@ export function TranslateWorkspace() {
           setPending(null);
           return;
         }
+        if (task.status === "cancelled") {
+          setOperationErrorText("The translation task was cancelled. No output was produced.");
+          setOperationState("idle");
+          setTaskId("");
+          setPending(null);
+          setHistoryRefreshKey((value) => value + 1);
+          return;
+        }
         if (!task.result) throw new Error("response");
         if (!resultMatchesRequest(task.result, request, activeCapabilities)) {
           setOperationErrorText("The completed task returned metadata that did not match the requested operation. No result is shown.");
@@ -137,6 +167,7 @@ export function TranslateWorkspace() {
         setOperationState("idle");
         setTaskId("");
         setPending(null);
+        setHistoryRefreshKey((value) => value + 1);
       } catch (error) {
         if (!alive || controller?.signal.aborted) return;
         const reason = error instanceof Error ? error.message : "request";
@@ -171,6 +202,32 @@ export function TranslateWorkspace() {
     setOperationErrorText("");
     setOperationState("polling");
     setPollRetryKey((value) => value + 1);
+  }
+
+  async function cancelTranslationTask() {
+    if (!taskId) {
+      cancelCurrentOperation();
+      return;
+    }
+    try {
+      const response = await fetch(`/api/v1/translate/${encodeURIComponent(taskId)}/cancel`, {
+        method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify({ reason: "user_requested" }),
+      });
+      if (!response.ok) throw new Error(String(response.status));
+      const task = parseTranslationTask(await response.json());
+      if (!task || task.id !== taskId) throw new Error("response");
+      if (task.status === "cancelled") {
+        setTaskId("");
+        setPending(null);
+        setOperationState("idle");
+        setOperationErrorText("The translation task was cancelled. No output was produced.");
+        setHistoryRefreshKey((value) => value + 1);
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "request";
+      setOperationErrorText(taskStatusError(Number(reason) || 0));
+      setOperationState("status-error");
+    }
   }
 
   function validate() {
@@ -224,6 +281,11 @@ export function TranslateWorkspace() {
           setPending(null);
         } else if (task.status === "failed") {
           throw new Error(task.failure ?? "The translation task failed. No result is shown.");
+        } else if (task.status === "cancelled") {
+          setOperationErrorText("The translation task was cancelled. No output was produced.");
+          setOperationState("idle");
+          setPending(null);
+          setHistoryRefreshKey((value) => value + 1);
         } else {
           setTaskId(task.id);
           setOperationState("polling");
@@ -236,6 +298,7 @@ export function TranslateWorkspace() {
         setResult({ ...parsed, style: request.style, sourceText: request.text, requestedSourceLanguage: request.sourceLanguage });
         setCompletionMessage(parsed.mode === "simplify" ? "Simplification complete." : "Translation complete.");
         setOperationState("idle");
+        setHistoryRefreshKey((value) => value + 1);
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -312,7 +375,7 @@ export function TranslateWorkspace() {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 id="translate-source-title" className="font-editorial text-xl">Original text</h2><span className="text-xs text-muted-foreground">{sourceText.length.toLocaleString()}{capabilities ? ` / ${capabilities.maxInputCharacters.toLocaleString()}` : " characters"}</span></div>
           <Textarea aria-label="Source text" dir="auto" aria-invalid={textInvalid || undefined} aria-describedby={textInvalid ? "translate-field-error" : undefined} value={sourceText} onChange={(event) => { cancelCurrentOperation(); setSourceText(event.target.value); }} placeholder="Paste or type text in a supported language..." className="min-h-56 resize-y break-words text-start leading-relaxed [overflow-wrap:anywhere] sm:min-h-72" />
           {displayedFieldError && <p id="translate-field-error" role="alert" className="mt-2 text-sm text-destructive">{displayedFieldError}</p>}
-          <div className="mt-4 flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:flex-wrap sm:items-center"><Button type="button" onClick={() => void submit()} disabled={!canRunOperation || busy}>{(operationState === "polling" || operationState === "submitting") && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{operationState === "polling" ? "Processing..." : operationState === "submitting" ? "Submitting..." : operationState === "status-error" ? "Status unavailable" : mode === "translate" ? "Translate text" : "Simplify text"}</Button><Button type="button" variant="outline" onClick={() => { cancelCurrentOperation(); setSourceText(""); setResult(null); }} disabled={!sourceText && !result}><Trash2 aria-hidden="true" />Clear</Button><Button type="button" variant="ghost" onClick={resetWorkspace}><RotateCcw aria-hidden="true" />Reset</Button></div>
+          <div className="mt-4 flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:flex-wrap sm:items-center"><Button type="button" onClick={() => void submit()} disabled={!canRunOperation || busy}>{(operationState === "polling" || operationState === "submitting") && <LoaderCircle aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}{operationState === "polling" ? "Processing..." : operationState === "submitting" ? "Submitting..." : operationState === "status-error" ? "Status unavailable" : mode === "translate" ? "Translate text" : "Simplify text"}</Button>{busy && <Button type="button" variant="outline" onClick={() => void cancelTranslationTask()}>Cancel operation</Button>}<Button type="button" variant="outline" onClick={() => { cancelCurrentOperation(); setSourceText(""); setResult(null); }} disabled={!sourceText && !result}><Trash2 aria-hidden="true" />Clear</Button><Button type="button" variant="ghost" onClick={resetWorkspace}><RotateCcw aria-hidden="true" />Reset</Button></div>
           {capabilities && <p className="mt-3 text-xs leading-relaxed text-muted-foreground">The service receives your text only when you submit. Source text is retained separately from every returned result.</p>}
           {busy && <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Editing or clearing stops checking this request in this browser; it may still be processing on the service.</p>}
         </section>
@@ -328,5 +391,7 @@ export function TranslateWorkspace() {
         </section>
       </div>
     </section>
+
+    {canTranslate && <section aria-label="Recent translations" className="mt-8 rounded-xl border border-border bg-card p-4 shadow-soft sm:p-6"><div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-editorial text-xl">Recent translations</h2><p className="mt-1 text-sm text-muted-foreground">Task status and source previews are saved to your account.</p></div><Button type="button" variant="outline" size="sm" onClick={() => setHistoryRefreshKey((value) => value + 1)}>Refresh history</Button></div>{historyError && <p role="alert" className="mt-3 text-sm text-destructive">{historyError}</p>}{!historyError && history.length === 0 && <p className="mt-4 text-sm text-muted-foreground">No saved translation tasks yet.</p>}{history.length > 0 && <ul className="mt-4 divide-y divide-border">{history.map((item) => <li key={item.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><p className="break-words text-sm font-medium">{item.text || (item.mode === "simplify" ? "Simplification" : "Translation")}</p><p className="mt-1 text-xs text-muted-foreground">{item.mode === "simplify" ? "Simplify" : "Translate"} · {item.status.replaceAll("_", " ")} · {new Date(item.createdAt).toLocaleString()}</p></div><span className="shrink-0 rounded-full border border-border px-2.5 py-1 text-xs capitalize text-muted-foreground">{item.status}</span></li>)}</ul>}</section>}
   </div>;
 }

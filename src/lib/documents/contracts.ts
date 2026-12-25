@@ -3,7 +3,7 @@ import { isRecord, optionalText, validDate } from "@/lib/discover/contracts";
 export type SupportedDocumentFormat = { mimeType: string; extensions: string[]; label: string };
 export type DocumentCapabilities = {
   maxFileSizeBytes: number;
-  duplicateBehavior: "reject" | "reuse";
+  duplicateBehavior: "reject" | "reuse" | "allow";
   formats: SupportedDocumentFormat[];
 };
 export type DocumentItem = {
@@ -68,7 +68,7 @@ export function parseDocumentCapabilities(value: unknown): DocumentCapabilities 
   if (!isRecord(value)) return null;
   const data = isRecord(value.data) ? value.data : value;
   if (typeof data.maxFileSizeBytes !== "number" || !Number.isSafeInteger(data.maxFileSizeBytes) || data.maxFileSizeBytes <= 0) return null;
-  if (data.duplicateBehavior !== "reject" && data.duplicateBehavior !== "reuse") return null;
+  if (data.duplicateBehavior !== "reject" && data.duplicateBehavior !== "reuse" && data.duplicateBehavior !== "allow") return null;
   if (!Array.isArray(data.formats)) return null;
 
   const formats = data.formats.flatMap((item): SupportedDocumentFormat[] => {

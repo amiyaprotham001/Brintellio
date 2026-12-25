@@ -10,7 +10,7 @@ import type { AppEnv } from "./types.js";
 const emptyQuery = z.object({}).strict();
 const aiError = z.object({ error: z.object({ code: z.string(), message: z.string(), requestId: z.string() }) }).strict();
 const providerId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,119}$/);
-const taskNames = ["classify", "extract", "summarize", "explain", "research_plan", "research_synthesis", "compare_sources", "extract_claims", "verify_claims", "translate", "assistant_reply", "document_qa", "generate_audio", "embeddings"] as const;
+const taskNames = ["classify", "extract", "summarize", "explain", "research_plan", "research_synthesis", "compare_sources", "extract_claims", "verify_claims", "verification_assessment", "translate", "assistant_reply", "assistant_chat", "document_qa", "generate_audio", "embeddings"] as const;
 
 function errorResponse(context: Context<AppEnv>, status: number, code: string, message: string) {
   return context.json({ error: { code, message, requestId: context.get("requestId") } }, status as 400);

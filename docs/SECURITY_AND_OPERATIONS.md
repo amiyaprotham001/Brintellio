@@ -79,14 +79,16 @@ Track limits for free use, per-feature quotas, global provider spend and concurr
 
 ## 6. Environment and deployment blueprint
 
+> **Deployment instructions superseded (2026-12-23):** Replace Vercel references in this section with the current Cloudflare Workers + OpenNext and Azure Linux VM contract in `docs/production/07-deployment-authority-and-release-contract.md`.
+
 ### Environments
 
 | Environment | Purpose | Data/services |
 |---|---|---|
 | Local | Developer workflow and deterministic tests | Local Next.js + isolated Supabase CLI project or approved dev project; synthetic fixtures; provider mocks by default. |
-| Preview | PR review of integrated changes | Vercel preview deployment, isolated non-production Supabase project or isolated schema/project strategy, test-only buckets and credentials; never production user content. |
+| Preview | PR review of integrated changes | Cloudflare Worker preview plus isolated non-production VM/API and Supabase project or isolated schema/project strategy, test-only buckets and credentials; never production user content. |
 | Staging | Production-like release validation | Separate Supabase project, storage, auth redirect domain, job schedules and provider credentials/budgets; synthetic or explicitly scrubbed data only. |
-| Production | Customer workloads | Protected Vercel production, production Supabase project/region, private buckets, least-privileged secrets, approved providers, enabled schedules after gates. |
+| Production | Customer workloads | Protected Cloudflare Worker production and Azure Linux VM API, production Supabase project/region, private buckets, least-privileged secrets, approved providers, enabled schedules after gates. |
 
 Preview branches must not apply migrations to production. Production and staging Supabase projects must be separate; verify billing plan, region, point-in-time recovery, storage backup and queue/cron support. Configure auth redirect URLs, email templates/domains, storage policies and allowed origins per environment. Never clone real user data into preview. Job schedules and external-source ingestion remain disabled in preview unless using controlled fixtures.
 
@@ -103,7 +105,7 @@ Names below are proposed interfaces; set values only in local ignored env files 
 | `SUPABASE_DB_URL` | Server/CI only | Migration or restricted server DB connection only if needed; use least privilege and avoid app runtime where possible. |
 | `APP_BASE_URL` | Server-only | Canonical origin for callbacks/links; validated per environment. |
 | `JOB_TRIGGER_SECRET` | Server-only | Rotated secret for authenticated scheduled executor invocation; never log. |
-| `AI_*_API_KEY` | Server-only | Provider-specific credentials for enabled adapters; store in Vercel/Supabase secret manager, not DB/client. |
+| `AI_*_API_KEY` | Server-only | Provider-specific credentials for enabled adapters; store only in the separately approved Cloudflare Worker/VM secret mechanism, not DB/client. |
 | `NEWS_*`, `SEARCH_*`, `ACADEMIC_*`, `TTS_*`, `EMAIL_*` | Server-only | Only selected vendor credentials; provider-specific config must be documented and optional adapters disabled by default. |
 | `SENTRY_DSN` | Browser/server as deliberately split | Error monitoring endpoint; scrub payloads, configure source maps/PII policy. |
 | `POSTHOG_KEY`, `POSTHOG_HOST` | Browser-safe where required | Optional analytics; consent/privacy settings and event allowlist required. |
@@ -121,17 +123,17 @@ Frontend verification does not establish database, storage, or backend security.
 
 GitHub branch protection requires reviewed PRs and green checks. CI runs formatting/lint, TypeScript, unit tests, integration/RLS tests against isolated Supabase, production build, migration apply-from-empty, dependency/license/security audit, secret scan and (where configured) browser E2E. PR preview uses non-production env only. Do not run destructive production migrations automatically on feature branches.
 
-Migrations are ordered, reviewed, immutable after production, and applied by a restricted deployment identity. Test them against empty DB and staging copy. Use expand/backfill/contract for breaking schema changes: deploy additive schema; deploy compatible code; resumably backfill; validate; switch reads/writes; remove old schema in later release. Large data transforms run as resumable jobs, not blocking migrations. Apply RLS and grants in the same migration that creates private tables. Deployment readiness verifies schema version before enabling application behavior. Keep rollback path documented; prefer forward-fix for irreversible data changes, and use Vercel code rollback only when schema remains backward compatible.
+Migrations are ordered, reviewed, immutable after production, and applied by a restricted deployment identity. Test them against empty DB and staging copy. Use expand/backfill/contract for breaking schema changes: deploy additive schema; deploy compatible code; resumably backfill; validate; switch reads/writes; remove old schema in later release. Large data transforms run as resumable jobs, not blocking migrations. Apply RLS and grants in the same migration that creates private tables. Deployment readiness verifies schema version before enabling application behavior. Keep rollback path documented; roll back Worker and VM application artifacts independently only when schema remains backward compatible.
 
 ### Release and rollback
 
 1. CI validates build, migration and security/test gates.
-2. Deploy Vercel preview and run smoke/E2E tests against isolated services.
+2. Deploy an approved Cloudflare Worker preview and run smoke/E2E tests against the Worker, isolated VM API, and Supabase services.
 3. Apply backward-compatible migrations to staging; test auth, RLS, storage, jobs and provider adapters.
 4. Approve production migration plan and backup/PITR state; deploy additive migrations.
-5. Deploy app; enable new functionality via server-side feature flags/config only after smoke tests.
+5. Deploy the backend artifact and Worker artifact as independent releases; enable functionality only after both boundary smoke tests pass.
 6. Monitor error/latency/queue/cost indicators; disable feature or provider through config if unhealthy.
-7. Roll back application version only when schema compatibility is confirmed. Otherwise stop rollout and forward-fix; do not blindly restore DB or delete user writes.
+7. Roll back the Worker version/configuration and VM artifact independently only when schema compatibility is confirmed. Otherwise stop rollout and forward-fix; do not blindly restore DB or delete user writes.
 
 ## 7. Observability and incident operations
 

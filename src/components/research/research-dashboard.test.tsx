@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import { ResearchDashboard as Dashboard } from "./research-dashboard";
 
 function ResearchDashboard({ initialTaskId }: { initialTaskId?: string }) {
@@ -24,7 +25,7 @@ function historyResponse(data: unknown[], nextCursor: string | null = null) {
 
 function installFetch(implementation: (input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>) {
   const fetchMock = vi.fn(implementation);
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
   return fetchMock;
 }
 

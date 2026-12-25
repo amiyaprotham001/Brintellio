@@ -1,7 +1,7 @@
 # Production Runbook (Gated Proposal)
 
 **Status:** NOT APPROVED / NOT EXECUTED  
-**Target:** unresolved. Owner requirements currently say Azure App Service Basic B1; a different Linux VM was separately proposed.  
+**Target:** Cloudflare Workers + OpenNext full-stack frontend and Azure Linux VM backend, approved 2026-12-23. Local Worker proof exists; supported release validation and VM resource approvals remain pending.
 **Rule:** this is a safe operational sequence for a future approved release. It is not permission to deploy, create resources, set production secrets, change frontend routing, or apply migrations.
 
 ## 0. Hard Stop Conditions
@@ -11,7 +11,7 @@ Do not begin staging provisioning or production work until the accountable owner
 Current stop facts:
 
 - Acceptance result is FAIL (`67-independent-acceptance-audit.md`).
-- The App Service B1 vs VM target, region, price envelope, SLO, RPO/RTO and downtime are unresolved.
+- Supported Node 24/Linux Worker release validation and live integration checks are not complete. VM SKU, region, price envelope, SLO, RPO/RTO and downtime are unresolved.
 - No supported Node 24 run, selected-host capacity test, hosted migration/RLS check, production secrets, API DNS/TLS, deploy identity, backup restore rehearsal or live browser/backend journey exists.
 - The current Playwright command cannot start on Node 26; current browser test count is zero.
 - AI/providers, BYOK, background jobs/storage processing, Polar payments/refunds and Monetag must remain off.
@@ -31,8 +31,8 @@ Before an authorized change, record in the change ticket/release record:
 
 ## 2. Preconditions And Environment Separation
 
-1. Resolve App Service B1 versus VM explicitly. If B1 remains binding, retarget all deployment, cost, benchmark and monitoring plans to App Service; the B2ats_v2 VM estimate/runbook is not a substitute. Confirm runtime availability and exact startup/health contract for the selected App Service Linux region.
-2. Preserve frontend app location, host, DNS, OpenNext/Wrangler settings and workflow. Confirm actual active frontend host from its owner; checked-in Cloudflare config is not proof of a live host.
+1. Use the selected Azure Linux VM target. Approve and verify VM SKU, region, resource scope, cost and capacity before provisioning; historical SKU estimates are not approval or current capacity evidence.
+2. Use the approved Cloudflare Workers + OpenNext configuration. Build and preview-test the Worker on supported Node 24/Linux; local Windows proof is not release acceptance.
 3. Build and test root frontend and `/backend` independently. Use Node 24 satisfying `/backend/package.json` `>=24.0.0 <26.0.0`; use a root-supported version. Do not treat Node 26 test/build outputs as release proof.
 4. Use isolated non-production Supabase project and disposable accounts. No test command may use production credentials or create user-facing side effects. Keep Polar sandbox only if its product/catalog is expressly configured and approved; otherwise mock.
 5. Keep feature gates disabled: `BACKGROUND_JOBS_ENABLED=false`, `POLAR_BILLING_ENABLED=false`, `POLAR_REFUNDS_ENABLED=false`, `MONETAG_ENABLED=false`, and no AI/BYOK/provider credentials. No provider registration, model seeding, job handler or ad tag activation without separate signed feature approval.
@@ -77,9 +77,8 @@ No destructive schema rollback is assumed. Prefer forward-fix; restoring an olde
 
 ### Azure Target
 
-- Owner-approved App Service B1 is the current recorded target. Its Linux plan is documented as 1 vCPU, 1.75 GB RAM and 10 GB; no deployment slots. Region-specific price/availability and app fit are unknown.
-- If owner explicitly replaces it with a VM, that is a separate architecture approval and runbook. The current VM candidate is 2 vCPU/1 GiB/20% burst baseline; its desktop microbenchmark does not show capacity.
-- Configure only the exact selected host. Backend listens on `HOST`/`PORT` (defaults `0.0.0.0:3000`); approved ingress must prevent unintended direct exposure. App Service networking/startup differs from the VM systemd proposal and must be validated on the selected platform.
+- Azure Linux VM is the selected backend host. SKU/region/price/capacity are pending; the historical B2ats_v2 desktop microbenchmark is not capacity evidence.
+- Configure only the approved VM. Backend listens on `HOST`/`PORT`; production should bind loopback behind Nginx/TLS and must not expose port 3000.
 - No deployment workflow, OIDC trust, managed identity, Key Vault integration, App Service app or VM was verified. Do not assume any exists.
 
 ### Environment And Secret Names
@@ -91,13 +90,13 @@ Inventory is in `63-production-environment.md`. Names to review (values delibera
 - Private upload signing: `STORAGE_UPLOAD_SIGNING_SECRET`.
 - AI future gates: `AI_PROXY_BASE_URL`, `AI_PROXY_API_KEY`, `AI_BYOK_KEYRING_JSON` (currently do not configure/enable without approved model and secret/key lifecycle).
 - Billing/ad future gates: `POLAR_BILLING_ENABLED`, `POLAR_ENVIRONMENT`, `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, `POLAR_REFUNDS_ENABLED`, `BILLING_ADMIN_API_KEY`, `PUBLIC_APP_URL`, `MONETAG_ENABLED`.
-- Frontend BFF: server-side `BACKEND_API_ORIGIN` is required; the source/example workspace mode defaults to `bff`, and `legacy` is an explicit compatibility override. The checked-in loopback origin is local-only. Do not deploy until the approved production HTTPS origin and authenticated browser-to-backend path are verified.
+- Frontend BFF: production and preview require independent server-side HTTPS origins selected by `BRINTELLIO_DEPLOYMENT_ENV`; the local-only `BACKEND_API_ORIGIN` is not a deployment fallback. The source/example workspace mode defaults to BFF and production builds reject legacy mode. Do not deploy until each approved origin, matching Auth callback/CORS configuration and authenticated browser-to-backend session journey are verified.
 
 Use an owner-approved secret custody system with least-privileged access and rotation/audit. Application currently reads environment variables and does not implement Key Vault fetching. Configure neither a key vault nor production app setting without explicit authorization. Never echo secret values during checks.
 
 ### Domain And TLS
 
-Before DNS: owner identifies backend FQDN/zone, registrar/DNS operator, certificate issuer/renewal path, TLS termination, origin verification, allowed ingress, body/idle limits, HSTS/redirect policy and network owners. Preserve existing frontend DNS and host. Require valid TLS on the browser/frontend-to-BFF and BFF-to-backend hops. If the frontend host cannot reach the selected private/public backend origin, stop and return for architecture approval; do not silently change to direct browser calls or add a service.
+Before DNS: owner identifies backend FQDN/zone, registrar/DNS operator, certificate issuer/renewal path, TLS termination, origin verification, allowed ingress, body/idle limits, HSTS/redirect policy and network owners. Use approved Worker production/preview hostnames and the same-origin Next.js BFF. Require valid TLS to the VM origin. If the Worker cannot reach the approved backend origin, stop and return for architecture approval; do not silently expose the VM directly to browsers or add a service.
 
 ## 6. Deployment And Smoke-Test Sequence
 

@@ -26,6 +26,7 @@ function resourceHref(asset: AudioAsset) {
   if (asset.resource.type === "article") return `/app/articles/${id}`;
   if (asset.resource.type === "document") return `/app/documents/${id}`;
   if (asset.resource.type === "topic") return `/app/topics/${id}`;
+  if (asset.resource.type === "generated") return "/app/listen";
   return `/app/research?taskId=${id}`;
 }
 
@@ -201,7 +202,7 @@ export function ListenLibrary() {
   const resumePointsCurrent = !progressPending && librarySaveVersion === progressSaveVersion;
 
   return <div className="page-container py-8 sm:py-10 lg:py-12">
-    <PageHeader eyebrow="Knowledge · Audio" title="Listen" description="Play authorized audio returned for your account. Progress and resume points are available only when the audio service persists them." actions={<Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={status === "loading"}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <AudioLines aria-hidden="true" />}Refresh library</Button>} />
+    <PageHeader eyebrow="Knowledge · Audio" title="Listen" description="Play private audio saved for your account. Playback progress and resume points are persisted. Speech generation and transcription are unavailable until an approved provider is configured." actions={<Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={status === "loading"}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" /> : <AudioLines aria-hidden="true" />}Refresh library</Button>} />
 
     <form onSubmit={applySearch} aria-label="Search audio library" className="mt-6 flex flex-col gap-2 rounded-lg border border-border bg-card p-3 sm:flex-row sm:p-4"><label htmlFor="listen-search" className="sr-only">Search audio library</label><span className="relative min-w-0 flex-1"><Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input id="listen-search" type="search" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search audio and source titles" className="pl-9" /></span><Button type="submit" variant="outline" disabled={status === "loading"}><Search aria-hidden="true" />Search</Button></form>
 

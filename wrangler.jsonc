@@ -1,7 +1,9 @@
+// OpenNext Worker configuration for the full-stack Next.js application.
+// Azure Linux VM remains a separate backend; production deploys still require release approval.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "brintellio",
-  "compatibility_date": "2026-12-15",
+  "compatibility_date": "2026-12-22",
   "main": ".open-next/worker.js",
   "workers_dev": true,
   "preview_urls": false,
@@ -9,19 +11,32 @@
   "upload_source_maps": true,
   "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "APP_BASE_URL": "https://brintellio.me"
+    "APP_BASE_URL_PRODUCTION": "https://brintellio.me",
+    "BRINTELLIO_DEPLOYMENT_ENV": "production",
+  },
+  "env": {
+    "preview": {
+      "name": "brintellio-preview",
+      "workers_dev": true,
+      "routes": [],
+      "vars": {
+        // Keep the production callback origin out of the preview runtime.
+        "APP_BASE_URL_PRODUCTION": "",
+        "BRINTELLIO_DEPLOYMENT_ENV": "preview",
+      },
+    },
   },
   "routes": [
     {
       "pattern": "brintellio.me",
-      "custom_domain": true
-    }
+      "custom_domain": true,
+    },
   ],
   "observability": {
-    "enabled": true
+    "enabled": true,
   },
   "assets": {
     "directory": ".open-next/assets",
-    "binding": "ASSETS"
-  }
+    "binding": "ASSETS",
+  },
 }

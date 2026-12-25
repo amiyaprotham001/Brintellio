@@ -24,6 +24,10 @@ export class StorageService {
     private readonly deletionAvailable: boolean | (() => boolean) = processingAvailable,
   ) {}
 
+  canProcessDocuments(): boolean {
+    return this.enabledKinds.has("document") && this.isProcessingAvailable();
+  }
+
   async createUploadGrant(
     authorization: UploadAuthorization,
     input: { workspaceId: string; kind: AssetKind; filename: string; contentType: string; expectedBytes: number },
@@ -104,6 +108,13 @@ export class StorageService {
     }
   }
 
+  async finalizeUploadWithGrant(authorization: UploadAuthorization, assetId: string, token: string, signal?: AbortSignal): Promise<{ assetId: string; status: "queued" }> {
+    const claims = this.uploadSigningSecret ? verifyUploadGrant(token, this.uploadSigningSecret) : null;
+    if (!claims || claims.assetId !== assetId || claims.ownerId !== authorization.ownerId
+      || claims.workspaceId !== authorization.workspaceId) throw new StorageServiceError("UPLOAD_GRANT_INVALID");
+    return this.finalizeUpload(authorization, assetId, signal);
+  }
+
   async uploadWithGrant(assetId: string, token: string, bytes: Uint8Array, contentType: string, signal?: AbortSignal): Promise<void> {
     const { claims, access, asset } = await this.loadUploadGrant(assetId, token);
     if (bytes.byteLength > this.maxUploadBytes) throw new StorageServiceError("UPLOAD_GRANT_INVALID");
@@ -152,6 +163,28 @@ export class StorageService {
       return { assetId, download: { url: signed.url, expiresAt: signed.expiresAt } };
     } catch {
       throw new StorageServiceError("DOWNLOAD_GRANT_FAILED");
+    }
+  }
+
+  async downloadDocument(authorization: UploadAuthorization, assetId: string, signal?: AbortSignal): Promise<{ asset: StorageAsset; bytes: Uint8Array }> {
+    this.assertIdentity(authorization);
+    const asset = await this.repository.getOwnedAsset(authorization.ownerId, assetId, authorization.access);
+    if (!asset || asset.workspaceId !== authorization.workspaceId || asset.kind !== "document" || asset.privacy !== "private") {
+      throw new StorageServiceError("ASSET_NOT_FOUND");
+    }
+    if (asset.status !== "ready") throw new StorageServiceError("ASSET_NOT_READY");
+    const adapter = this.providers.get(asset.providerId);
+    if (!adapter) throw new StorageServiceError("PRIVATE_STORAGE_UNAVAILABLE");
+    try {
+      const bytes = await adapter.download(authorization.access, asset.bucket, asset.objectKey, this.maxUploadBytes, signal);
+      if (bytes.byteLength !== asset.actualBytes || bytes.byteLength > this.maxUploadBytes) {
+        throw new StorageServiceError("DOWNLOAD_SIZE_MISMATCH");
+      }
+      await this.repository.recordUsage(asset.ownerId, asset.id, bytes.byteLength, "download_grant", authorization.access);
+      return { asset, bytes };
+    } catch (error) {
+      if (error instanceof StorageServiceError) throw error;
+      throw new StorageServiceError("DOWNLOAD_FAILED");
     }
   }
 

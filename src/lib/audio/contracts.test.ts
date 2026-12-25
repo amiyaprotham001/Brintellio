@@ -46,6 +46,12 @@ describe("audio library contracts", () => {
     expect(parseAudioLibrary({ ...base, data: { ...base.data, items: [{ ...audio, resource: { type: "research", id: "a".repeat(201), title: "Research" } }] } })).toBeNull();
   });
 
+  it("parses generated audio without inventing a source navigation target", () => {
+    const generated = { ...audio, resource: { type: "generated", id: "job-1", title: "Generated audio" }, transcript: null, actions: { queue: false } };
+    const parsed = parseAudioLibrary({ data: { items: [generated], recentlyPlayed: [], continueListening: [], capabilities: { queue: false, playbackRates: [1] } }, page: { nextCursor: null } });
+    expect(parsed?.items[0]?.resource.type).toBe("generated");
+  });
+
   it("requires item playback rates to be a subset of global capabilities", () => {
     const base = { data: { items: [{ ...audio, playbackRates: [1, 1.5] }], recentlyPlayed: [], continueListening: [], capabilities: { queue: false, playbackRates: [1] } }, page: { nextCursor: null } };
     expect(parseAudioLibrary(base)).toBeNull();

@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import { ListenLibrary } from "./listen-library";
 
 const audio = {
@@ -51,7 +52,7 @@ function httpResponse(payload: unknown, status = 200) {
 
 function installFetch(handler: (input: RequestInfo | URL) => Promise<unknown>) {
   const fetchMock = vi.fn(handler);
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
   return fetchMock;
 }
 

@@ -24,6 +24,7 @@ function setup(options: { actualPolar?: boolean; event?: unknown; duplicate?: bo
   const repository = {
     applyPolarEvent: vi.fn(async () => [{ duplicate: options.duplicate ?? false, outcome: options.duplicate ? "duplicate" : "applied" }]),
     availablePaidPlans: vi.fn(async () => ["pro"]),
+    planProduct: vi.fn(async () => "40000000-0000-4000-8000-000000000004"),
   } as unknown as BillingRepository;
   const event = options.event ?? {
     type: "customer.state_changed",
@@ -32,7 +33,11 @@ function setup(options: { actualPolar?: boolean; event?: unknown; duplicate?: bo
   };
   const polar = options.actualPolar
     ? new PolarGateway(config())
-    : { verifyWebhook: vi.fn(async () => event) } as unknown as PolarGateway;
+    : {
+      verifyWebhook: vi.fn(async () => event),
+      createCheckout: vi.fn(async () => ({ id: "checkout-id", url: "https://checkout.polar.sh/session" })),
+      createCustomerPortal: vi.fn(async () => ({ customer_portal_url: "https://polar.sh/session" })),
+    } as unknown as PolarGateway;
   const app = createApp({
     config: config(),
     billingRepository: repository,
@@ -108,5 +113,23 @@ describe("Polar billing plans route", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ plans: [{ planId: "pro" }] });
     expect(repository.availablePaidPlans).toHaveBeenCalledWith("sandbox");
+  });
+
+  it("returns the checkout response DTO for an authenticated sandbox-configured request", async () => {
+    const { app, repository, polar } = setup();
+    const response = await app.request("/api/v1/billing/checkout", {
+      method: "POST",
+      headers: { authorization: "Bearer valid", "content-type": "application/json" },
+      body: JSON.stringify({ planId: "pro" }),
+    });
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ url: "https://checkout.polar.sh/session", checkoutId: "checkout-id" });
+    expect(repository.planProduct).toHaveBeenCalledWith("pro", "sandbox");
+    expect((polar as unknown as { createCheckout: ReturnType<typeof vi.fn> }).createCheckout).toHaveBeenCalledWith({
+      productId: "40000000-0000-4000-8000-000000000004",
+      externalCustomerId: ownerId,
+      successUrl: "https://brintellio.example/app/settings?checkout=complete&checkout_id={CHECKOUT_ID}",
+    });
   });
 });

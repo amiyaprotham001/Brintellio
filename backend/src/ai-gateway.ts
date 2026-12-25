@@ -88,11 +88,11 @@ export class AiGatewayError extends Error {
 const MAX_OUTPUT_TOKENS: Record<AiTask, number> = {
   classify: 512, extract: 2_000, summarize: 2_000, explain: 2_000,
   research_plan: 2_000, research_synthesis: 4_000, compare_sources: 4_000,
-  extract_claims: 4_000, verify_claims: 4_000, translate: 4_000,
-  assistant_reply: 2_000, document_qa: 2_000, generate_audio: 2_000, embeddings: 1,
+  extract_claims: 4_000, verify_claims: 4_000, verification_assessment: 4_000, translate: 4_000,
+  assistant_reply: 2_000, assistant_chat: 2_000, document_qa: 2_000, generate_audio: 2_000, embeddings: 1,
 };
 
-const citationTasks = new Set<AiTask>(["research_synthesis", "compare_sources", "extract_claims", "verify_claims", "assistant_reply", "document_qa"]);
+const citationTasks = new Set<AiTask>(["research_synthesis", "compare_sources", "extract_claims", "verify_claims", "verification_assessment", "assistant_reply", "document_qa"]);
 
 function expectedEmbeddingCount(input: unknown): number {
   if (typeof input !== "object" || input === null) return 0;
@@ -109,6 +109,16 @@ function citationsFor(task: AiTask, output: unknown): string[] {
   }
   const collection = task === "compare_sources" ? record.comparisons
     : task === "verify_claims" || task === "extract_claims" ? record.claims : null;
+  if (task === "verification_assessment") {
+    const claims = record.claims;
+    if (!Array.isArray(claims)) return [];
+    return claims.flatMap((item) => {
+      if (typeof item !== "object" || item === null) return [];
+      const claim = item as Record<string, unknown>;
+      return [claim.supportingSourceIds, claim.conflictingSourceIds, claim.contextSourceIds, claim.insufficientSourceIds]
+        .flatMap((sources) => Array.isArray(sources) ? sources.filter((id): id is string => typeof id === "string") : []);
+    });
+  }
   if (!Array.isArray(collection)) return [];
   if (task === "extract_claims") {
     return collection.flatMap((item) => typeof item === "object" && item !== null && typeof (item as Record<string, unknown>).sourceId === "string"
@@ -130,6 +140,18 @@ function citationsAreAuthorized(task: AiTask, output: unknown, allowedSourceIds:
   }
   if (task === "verify_claims" && typeof output === "object" && output !== null && Array.isArray((output as Record<string, unknown>).claims)) {
     return (output as { claims: Array<{ status: string; sources: string[] }> }).claims.every((claim) => claim.status === "uncertain" || claim.sources.length > 0);
+  }
+  if (task === "verification_assessment" && typeof output === "object" && output !== null && Array.isArray((output as Record<string, unknown>).claims)) {
+    return (output as { claims: Array<Record<string, unknown>> }).claims.every((claim) => {
+      const supporting = Array.isArray(claim.supportingSourceIds) ? claim.supportingSourceIds : [];
+      const conflicting = Array.isArray(claim.conflictingSourceIds) ? claim.conflictingSourceIds : [];
+      const cited = supporting.length + conflicting.length + (Array.isArray(claim.contextSourceIds) ? claim.contextSourceIds.length : 0)
+        + (Array.isArray(claim.insufficientSourceIds) ? claim.insufficientSourceIds.length : 0);
+      if (supporting.length > 0 && conflicting.length > 0 && claim.status !== "uncertain") return false;
+      if (claim.status === "supported") return supporting.length > 0 && conflicting.length === 0;
+      if (claim.status === "contradicted") return conflicting.length > 0 && supporting.length === 0;
+      return claim.status === "uncertain" && (cited > 0 || Array.isArray(claim.uncertainty) && claim.uncertainty.length > 0);
+    });
   }
   return true;
 }
@@ -157,6 +179,11 @@ export class AiGateway {
     this.now = dependencies.now ?? Date.now;
     this.timeoutMs = dependencies.timeoutMs ?? 30_000;
     if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1 || this.timeoutMs > 120_000) throw new Error("AI gateway timeout must be between 1 and 120000 milliseconds");
+  }
+
+  supportsTask(task: AiTask): boolean {
+    const capability = aiTaskContracts[task].capability;
+    return this.registry.models.some((model) => isModelRunnable(model, capability, this.now()));
   }
 
   private async finalizeStoredResult(ownerId: string, reservationId: string, result: AiStoredResult): Promise<void> {

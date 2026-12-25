@@ -66,6 +66,61 @@ function authenticatedRequest(path: string, token = "valid-token", init: Request
 }
 
 describe("health and API contract", () => {
+  it("registers every feature endpoint exposed by the frontend BFF contract", () => {
+    const registered = new Set(app.routes.map(({ method, path }) => `${method} ${path}`));
+    const frontendEndpoints = [
+      "GET /api/v1/documents",
+      "GET /api/v1/documents/capabilities",
+      "POST /api/v1/documents/upload",
+      "POST /api/v1/documents/:documentId/complete-upload",
+      "GET /api/v1/documents/:documentId/viewer",
+      "GET /api/v1/documents/:documentId/search",
+      "GET /api/v1/documents/:documentId/content",
+      "GET /api/v1/documents/:documentId/download",
+      "GET /api/v1/documents/:documentId/chat",
+      "POST /api/v1/documents/:documentId/chat",
+      "GET /api/v1/documents/:documentId/chat/tasks/:taskId",
+      "GET /api/v1/assistant/capabilities",
+      "GET /api/v1/assistant/conversations",
+      "POST /api/v1/assistant/conversations",
+      "GET /api/v1/assistant/conversations/:conversationId",
+      "POST /api/v1/assistant/conversations/:conversationId/messages",
+      "GET /api/v1/assistant/tasks/:taskId",
+      "POST /api/v1/assistant/tasks/:taskId/retry",
+      "POST /api/v1/assistant/tasks/:taskId/cancel",
+      "GET /api/v1/research",
+      "POST /api/v1/research",
+      "GET /api/v1/research/:taskId",
+      "GET /api/v1/verify",
+      "POST /api/v1/verify",
+      "GET /api/v1/verify/:taskId",
+      "POST /api/v1/translate",
+      "GET /api/v1/translate",
+      "GET /api/v1/translate/:taskId",
+      "POST /api/v1/translate/:taskId/cancel",
+      "GET /api/v1/sources",
+      "GET /api/v1/discover",
+      "GET /api/v1/digests",
+      "GET /api/v1/topics/:topicId",
+      "POST /api/v1/topics/:topicId/follow",
+      "DELETE /api/v1/topics/:topicId/follow",
+      "GET /api/v1/articles/:articleId",
+      "GET /api/v1/audio/library",
+      "PUT /api/v1/audio/history/:audioId",
+      "GET /api/v1/alerts",
+      "POST /api/v1/alerts",
+      "PATCH /api/v1/alerts/preferences",
+      "PATCH /api/v1/alerts/:alertId",
+      "DELETE /api/v1/alerts/:alertId",
+      "GET /api/v1/billing/state",
+      "GET /api/v1/billing/plans",
+      "POST /api/v1/billing/checkout",
+      "POST /api/v1/billing/portal",
+    ];
+
+    expect(frontendEndpoints.filter((endpoint) => !registered.has(endpoint))).toEqual([]);
+  });
+
   it.each([
     ["/health/live", { status: "ok" }],
     ["/health/ready", { status: "ok" }],

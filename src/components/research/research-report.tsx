@@ -405,13 +405,11 @@ export function ResearchReportView({
           </p>
         )}
 
-        {report.exports.length > 0 && (
-          <section
-            className="border-t border-border pt-5"
-          >
-            <h3 id={`${reportAnchorId(anchorScope, "export")}-title`} className="text-sm font-semibold">
-              Export report
-            </h3>
+        <section className="border-t border-border pt-5" aria-labelledby={`${reportAnchorId(anchorScope, "export")}-title`}>
+          <h3 id={`${reportAnchorId(anchorScope, "export")}-title`} className="text-sm font-semibold">
+            Export report
+          </h3>
+          {report.exports.length > 0 ? (
             <div className="mt-3 flex flex-wrap gap-2">
               {report.exports.map((item) => (
                 <Button
@@ -426,8 +424,12 @@ export function ResearchReportView({
                 </Button>
               ))}
             </div>
-          </section>
-        )}
+          ) : (
+            <p role="status" className="type-caption mt-3 text-muted-foreground">
+              Downloadable report exports are currently unavailable.
+            </p>
+          )}
+        </section>
 
         {report.unlinkedReferenceCount > 0 && report.sources.length === 0 && (
           <p

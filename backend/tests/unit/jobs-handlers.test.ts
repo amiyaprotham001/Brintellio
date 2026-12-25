@@ -36,7 +36,7 @@ describe("background job handler registry", () => {
     const reportProgress = vi.fn(async () => {});
     const handler = createJobHandlers({ billing: { reconcileCustomer } }).billing_reconciliation!;
 
-    await expect(handler({ job, signal: new AbortController().signal, reportProgress })).resolves.toEqual({
+    await expect(handler({ job, workerId: "60000000-0000-4000-8000-000000000006", signal: new AbortController().signal, reportProgress })).resolves.toEqual({
       outcome: "updated",
       orders: 2,
       refunds: 1,
@@ -49,7 +49,7 @@ describe("background job handler registry", () => {
   it("rejects cross-owner, malformed, and pre-cancelled reconciliation jobs", async () => {
     const reconcileCustomer = vi.fn(async () => ({ orders: 0, refunds: 0 }));
     const handler = createJobHandlers({ billing: { reconcileCustomer } }).billing_reconciliation!;
-    const context = { signal: new AbortController().signal, reportProgress: async () => {} };
+    const context = { workerId: "60000000-0000-4000-8000-000000000006", signal: new AbortController().signal, reportProgress: async () => {} };
 
     await expect(handler({ ...context, job: { ...job, inputRef: { ownerId: "10000000-0000-4000-8000-000000000002" } } }))
       .rejects.toMatchObject({ failure: { category: "unauthorized", retryable: false } });
@@ -64,7 +64,7 @@ describe("background job handler registry", () => {
     const reconcileCustomer = vi.fn(async () => { throw new Error("provider secret and response body"); });
     const handler = createJobHandlers({ billing: { reconcileCustomer } }).billing_reconciliation!;
 
-    await expect(handler({ job, signal: new AbortController().signal, reportProgress: async () => {} }))
+    await expect(handler({ job, workerId: "60000000-0000-4000-8000-000000000006", signal: new AbortController().signal, reportProgress: async () => {} }))
       .rejects.toMatchObject({ failure: { category: "transient_provider", retryable: true } });
   });
 });

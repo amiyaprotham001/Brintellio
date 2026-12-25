@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import { ResearchTaskProgress } from "./research-task-progress";
 
 afterEach(() => {
@@ -22,7 +23,7 @@ describe("research task progress", () => {
       if (attempts === 1) return httpResponse({}, 403);
       return httpResponse({ data: { id: "task-42", status: "completed", question: "Check this research" } });
     });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     render(<ResearchTaskProgress taskId="task-42" onFollowUp={vi.fn()} />);
 
     expect((await screen.findByRole("alert")).textContent).toContain("denied access");
@@ -36,7 +37,7 @@ describe("research task progress", () => {
 
   it.each([".", "..", "bad\nvalue", "\ud800"])("never requests an invalid task ID %j", async (taskId) => {
     const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     render(<ResearchTaskProgress taskId={taskId} onFollowUp={vi.fn()} />);
     expect((await screen.findByRole("alert")).textContent).toContain("not valid");
     expect(fetchMock).not.toHaveBeenCalled();
@@ -45,7 +46,7 @@ describe("research task progress", () => {
   it.each(["completed", "completed_with_limitations", "failed", "cancelled"])("does not poll terminal status %s", async (status) => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(async () => httpResponse({ data: { id: "task", status } }));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     await act(async () => { render(<ResearchTaskProgress taskId="task" onFollowUp={vi.fn()} />); });
     await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -58,7 +59,7 @@ describe("research task progress", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(httpResponse({ data: { id: "task", status: "running" } }))
       .mockResolvedValue(httpResponse({ data: { id: "task", status: "completed" } }));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     await act(async () => { render(<ResearchTaskProgress taskId="task" onFollowUp={vi.fn()} />); });
     await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -77,7 +78,7 @@ describe("research task progress", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(httpResponse({ data: { id: "task", status: "running", question: "Previously visible question", actions: { cancel: true } } }))
       .mockResolvedValueOnce(httpResponse({}, 403));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     await act(async () => { render(<ResearchTaskProgress taskId="task" onFollowUp={vi.fn()} />); });
     expect(screen.getByRole("button", { name: "Cancel research" })).toBeDefined();
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
@@ -94,7 +95,7 @@ describe("research task progress", () => {
       .mockResolvedValueOnce(httpResponse({ data: { id: "task", status: "running", actions: { cancel: true } } }))
       .mockReturnValueOnce(pendingPoll)
       .mockResolvedValueOnce(httpResponse({ data: { id: "task", status: "cancelled" } }, 202));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     await act(async () => { render(<ResearchTaskProgress taskId="task" onFollowUp={vi.fn()} />); });
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel research" })); });
@@ -112,7 +113,7 @@ describe("research task progress", () => {
       const id = String(input).endsWith("first") ? "first" : "second";
       return httpResponse({ data: { id, status: id === "first" ? "failed" : "completed", actions: { retry: id === "first" } } });
     });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const view = render(<ResearchTaskProgress taskId="first" onFollowUp={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "Retry research" }));
     view.rerender(<ResearchTaskProgress taskId="second" onFollowUp={vi.fn()} />);
@@ -132,7 +133,7 @@ describe("research task progress", () => {
       }
       return httpResponse({ data: { id: "task", status: "failed", actions: { retry: true } } });
     });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     render(<ResearchTaskProgress taskId="task" onFollowUp={vi.fn()} />);
     await user.click(await screen.findByRole("button", { name: "Retry research" }));
     expect(await screen.findByText("The research action could not be confirmed. Refresh status before trying again.")).toBeDefined();
@@ -151,7 +152,7 @@ describe("research task progress", () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(httpResponse({}, 500))
       .mockResolvedValueOnce(httpResponse({ data: { id: "task", status: "completed" } }));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     await act(async () => { render(<ResearchTaskProgress taskId="task" onFollowUp={vi.fn()} />); });
     expect(screen.getByText("Status unavailable")).toBeDefined();
     expect(screen.getByRole("alert").textContent).toContain("current state is unknown");
@@ -164,7 +165,7 @@ describe("research task progress", () => {
   it("bounds retries when the initial status remains unknown", async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(async () => httpResponse({}, 500));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     await act(async () => { render(<ResearchTaskProgress taskId="task" onFollowUp={vi.fn()} />); });
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
     expect(fetchMock).toHaveBeenCalledTimes(4);
@@ -174,7 +175,7 @@ describe("research task progress", () => {
   it.each([401, 403, 404])("does not retry a non-transient initial HTTP %s", async (status) => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(async () => httpResponse({}, status));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     await act(async () => { render(<ResearchTaskProgress taskId="task" onFollowUp={vi.fn()} />); });
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -185,7 +186,7 @@ describe("research task progress", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => String(input).endsWith("first")
       ? httpResponse({}, 500)
       : httpResponse({ data: { id: "second", status: "completed" } }));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     let view!: ReturnType<typeof render>;
     await act(async () => { view = render(<ResearchTaskProgress taskId="first" onFollowUp={vi.fn()} />); });
     await act(async () => { view.rerender(<ResearchTaskProgress taskId="second" onFollowUp={vi.fn()} />); });
@@ -200,7 +201,7 @@ describe("research task progress", () => {
       .mockResolvedValueOnce(httpResponse({ data: { id: "task", status: "failed", actions: { retry: true } } }))
       .mockResolvedValueOnce(httpResponse({}, 500))
       .mockResolvedValueOnce(httpResponse({}, 500));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     await act(async () => { render(<ResearchTaskProgress taskId="task" onFollowUp={vi.fn()} />); });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry research" })); });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Refresh status" })); });

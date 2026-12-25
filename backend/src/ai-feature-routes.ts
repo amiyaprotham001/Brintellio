@@ -24,10 +24,12 @@ const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const parsed = new Date(`${value}T00:00:00.000Z`);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 });
-const researchQuery = z.object({ q: z.string().max(200).optional(), status: z.enum(taskStatuses).optional(), from: calendarDate.optional(), to: calendarDate.optional(), cursor: cursor }).strict().refine((value) => !value.from || !value.to || value.from <= value.to);
+const historyStatuses = [...taskStatuses, "searching", "analyzing", "synthesizing"] as const;
+const researchQuery = z.object({ q: z.string().max(200).optional(), status: z.enum(historyStatuses).optional(), from: calendarDate.optional(), to: calendarDate.optional(), cursor: cursor }).strict().refine((value) => !value.from || !value.to || value.from <= value.to);
 const verificationQuery = z.object({ cursor }).strict();
 const assistantConversationsQuery = z.object({ q: z.string().max(200).optional(), cursor }).strict();
 const assistantTaskQuery = z.object({ conversationId: featureResourceId }).strict();
+const translationQuery = z.object({ q: z.string().max(200).optional(), cursor }).strict();
 
 const idempotencyHeader = z.string().uuid();
 export type VerifiedTranslationCapabilities = {
@@ -95,8 +97,10 @@ export type AiFeatureServices = {
   };
   translate?: {
     capabilities: VerifiedTranslationCapabilities;
+    list(ownerId: string, query: string, pageCursor?: string): Promise<unknown>;
     execute(ownerId: string, requestId: string, input: z.infer<typeof translationBody>): Promise<unknown>;
     get(ownerId: string, taskId: string): Promise<unknown | null>;
+    cancel(ownerId: string, taskId: string): Promise<unknown | null>;
   };
   assistant?: {
     capabilities: { enabled: true; streaming: false; contexts: { type: typeof contextTypes[number]; label: string }[] };
@@ -106,6 +110,7 @@ export type AiFeatureServices = {
     send(ownerId: string, conversationId: string, requestId: string, input: z.infer<typeof assistantMessageBody>): Promise<unknown>;
     task(ownerId: string, taskId: string, conversationId: string): Promise<unknown | null>;
     retry(ownerId: string, taskId: string, requestId: string, input: z.infer<typeof retryBody>): Promise<unknown | null>;
+    cancel(ownerId: string, taskId: string, conversationId: string): Promise<unknown | null>;
   };
 };
 
@@ -174,13 +179,15 @@ function parseQuery<T extends z.ZodType>(context: Context<AppEnv>, schema: T): z
 const researchHistoryItem = z.object({ id: researchTaskId, question: z.string().min(1).max(2_000), status: z.enum(taskStatuses), createdAt: z.string().datetime({ offset: true }), projectName: z.string().nullable().optional() }).strict();
 const verifyHistoryItem = z.object({ id: verificationTaskId, claim: z.string().min(1).max(2_000), status: z.enum(verificationStatuses), createdAt: z.string().datetime({ offset: true }) }).strict();
 const assistantSummary = z.object({ id: featureResourceId, title: z.string().min(1).max(300), updatedAt: z.string().datetime({ offset: true }) }).strict();
+const translationHistoryItem = z.object({ id: featureResourceId, status: z.enum(["queued", "running", "completed", "failed", "cancelled"]), text: z.string().max(180), mode: z.enum(["translate", "simplify"]), createdAt: z.string().datetime({ offset: true }) }).strict();
 const pageSchema = z.object({ data: z.array(researchHistoryItem), page: z.object({ nextCursor: z.string().nullable() }).strict() }).strict();
 const verifyPageSchema = z.object({ data: z.object({ items: z.array(verifyHistoryItem) }).strict(), page: z.object({ nextCursor: z.string().nullable() }).strict() }).strict();
 const assistantListSchema = z.object({ data: z.array(assistantSummary), page: z.object({ nextCursor: z.string().nullable() }).strict() }).strict();
 const researchAcceptedSchema = z.object({ data: z.object({ taskId: researchTaskId, status: z.literal("queued") }).strict() }).strict();
 const verifyAcceptedSchema = z.object({ data: z.object({ taskId: verificationTaskId, status: z.literal("queued") }).strict() }).strict();
 const translationResultSchema = z.object({ data: z.object({ mode: z.enum(["translate", "simplify"]), output: z.string().min(1), sourceLanguage: z.string().nullable(), targetLanguage: z.string().min(1), style: z.string().nullable().optional() }).strict() }).strict();
-const translationAcceptedSchema = z.object({ data: z.object({ id: featureResourceId, status: z.enum(["queued", "running", "completed", "failed"]), result: translationResultSchema.shape.data.nullable().optional() }).strict() }).strict().refine((value) => value.data.status !== "completed" || Boolean(value.data.result), "Completed translation tasks require a result.");
+const translationAcceptedSchema = z.object({ data: z.object({ id: featureResourceId, status: z.enum(["queued", "running", "completed", "failed", "cancelled"]), result: translationResultSchema.shape.data.nullable().optional(), actions: z.object({ retry: z.boolean(), cancel: z.boolean() }).strict().optional() }).strict() }).strict().refine((value) => value.data.status !== "completed" || Boolean(value.data.result), "Completed translation tasks require a result.");
+const translationHistorySchema = z.object({ data: z.array(translationHistoryItem), page: z.object({ nextCursor: z.string().nullable() }).strict() }).strict();
 const assistantCapabilitiesSchema = z.object({ data: z.object({ capabilities: z.object({ enabled: z.boolean(), streaming: z.boolean() }).strict(), contexts: z.array(z.object({ type: z.enum(contextTypes), label: z.string().min(1) }).strict()).min(1) }).strict() }).strict();
 const assistantTaskAcceptedSchema = z.object({ data: z.object({ taskId: featureResourceId, conversationId: featureResourceId, status: z.enum(["queued", "running"]) }).strict() }).strict();
 const assistantCitation = z.object({ resourceType: z.enum(resourceTypes), resourceId: z.string().min(1), title: z.string().min(1), excerpt: z.string().nullable().optional(), pageNumber: z.number().int().positive().nullable().optional(), pageReference: z.string().nullable().optional(), locator: z.string().nullable().optional() }).strict();
@@ -200,10 +207,11 @@ const researchTaskDetail = z.object({
 }).strict().refine((value) => Boolean(value.id || value.taskId));
 const verificationTaskDetail = z.object({
   id: verificationTaskId, claim: z.string().max(2_000).optional(), status: z.enum(verificationStatuses), assessment: z.enum(["supported", "disputed", "mixed", "insufficient_information"]).nullable().optional(),
+  confidence: z.enum(["moderate", "low", "not_assessed"]).nullable().optional(), confidenceMethod: z.string().max(1_000).nullable().optional(),
   summary: z.string().nullable().optional(), evidence: z.array(z.record(z.string(), z.unknown())).optional(), sources: z.array(z.record(z.string(), z.unknown())).optional(),
   uncertainty: z.array(z.string()).optional(), limitations: z.array(z.string()).optional(), result: z.record(z.string(), z.unknown()).optional(),
 }).strict();
-const assistantTaskDetail = z.object({ taskId: featureResourceId, conversationId: featureResourceId, status: z.enum(["queued", "running", "completed", "failed", "cancelled"]), assistantMessage: assistantMessage.optional(), actions: z.object({ retry: z.boolean() }).strict().optional() }).strict().refine((value) => value.status !== "completed" || Boolean(value.assistantMessage));
+const assistantTaskDetail = z.object({ taskId: featureResourceId, conversationId: featureResourceId, status: z.enum(["queued", "running", "completed", "failed", "cancelled"]), assistantMessage: assistantMessage.optional(), actions: z.object({ retry: z.boolean(), cancel: z.boolean() }).strict().optional() }).strict().refine((value) => value.status !== "completed" || Boolean(value.assistantMessage));
 
 function requiredKey(context: Context<AppEnv>) {
   const parsed = idempotencyHeader.safeParse(context.req.header("idempotency-key"));
@@ -244,7 +252,7 @@ export function registerAiFeatureRoutes(
     const query = parseQuery(context, researchQuery);
     if (!query) return err(context, 400, "INVALID_QUERY", "The research history query is invalid.");
     const filters: AiFeatureListQuery = {
-      ...(query.q ? { q: query.q.slice(0, 200) } : {}), ...(query.status ? { status: query.status } : {}),
+      ...(query.q ? { q: query.q.slice(0, 200) } : {}), ...(query.status ? { status: ({ searching: "retrieving_sources", analyzing: "analyzing_evidence", synthesizing: "preparing_report" } as Record<string, string>)[query.status] ?? query.status } : {}),
       ...(query.from ? { from: query.from } : {}), ...(query.to ? { to: query.to } : {}), ...(query.cursor ? { cursor: query.cursor } : {}),
     };
     if (!services?.research) return unavailable(context, "research");
@@ -306,40 +314,29 @@ export function registerAiFeatureRoutes(
   });
 
   app.get("/api/v1/translate/capabilities", (context) => {
-    const capabilities = services?.translate?.capabilities ?? (options.gateway && options.translateCapabilities ? options.translateCapabilities : { enabled: false as const, languages: [], autoDetect: false, simplificationStyles: [], maxInputCharacters: 100_000 });
+    const capabilities = services?.translate?.capabilities ?? { enabled: false as const, languages: [], autoDetect: false, simplificationStyles: [], maxInputCharacters: 7_000 };
     return output(context, z.object({ data: z.object({ enabled: z.boolean(), languages: z.array(z.object({ code: z.string(), label: z.string() }).strict()), autoDetect: z.boolean(), simplificationStyles: z.array(z.object({ code: z.string(), label: z.string() }).strict()), maxInputCharacters: z.number().int().positive() }).strict() }).strict(), { data: capabilities });
+  });
+  app.get("/api/v1/translate", async (context) => {
+    const query = parseQuery(context, translationQuery);
+    if (!query) return err(context, 400, "INVALID_QUERY", "The translation history query is invalid.");
+    if (!services?.translate) return unavailable(context, "translation");
+    const value = await guarded(context, () => services.translate!.list(context.get("actor").id, query.q ?? "", query.cursor), null);
+    return value === null ? serviceFailure(context) : output(context, translationHistorySchema, value);
   });
   app.post("/api/v1/translate", async (context) => {
     const key = requiredKey(context);
     if (!key) return err(context, 400, "INVALID_IDEMPOTENCY_KEY", "A UUID Idempotency-Key header is required.");
     const body = translationBody.safeParse(await context.req.json().catch(() => null));
     if (!body.success) return err(context, 400, "INVALID_REQUEST", "The translation request is invalid.");
-    const capabilities = services?.translate?.capabilities ?? (options.gateway ? options.translateCapabilities : undefined);
-    if (!capabilities || (!services?.translate && !options.gateway)) return unavailable(context, "translation");
+    const capabilities = services?.translate?.capabilities;
+    if (!capabilities || !services?.translate) return unavailable(context, "translation");
     const caps = capabilities;
     if (body.data.text.length > caps.maxInputCharacters || !caps.languages.some((item) => item.code === body.data.targetLanguage)
       || (body.data.sourceLanguage === "auto" ? !caps.autoDetect : !caps.languages.some((item) => item.code === body.data.sourceLanguage))
       || (body.data.mode === "translate" && body.data.sourceLanguage !== "auto" && body.data.sourceLanguage === body.data.targetLanguage)
       || (body.data.mode === "simplify" && !caps.simplificationStyles.some((item) => item.code === body.data.style))) return err(context, 400, "UNSUPPORTED_TRANSLATION_OPTIONS", "The requested languages or style are not supported.");
-    let value: unknown | null;
-    if (services?.translate) {
-      value = await guarded(context, () => services.translate!.execute(context.get("actor").id, key, body.data), null);
-    } else {
-      value = await guarded(context, async () => {
-        const result = await options.gateway!.run({
-          actorId: context.get("actor").id,
-          workspaceId: null,
-          requestId: key,
-          task: "translate",
-          input: { text: body.data.text, options: { sourceLanguage: body.data.sourceLanguage, targetLanguage: body.data.targetLanguage, mode: body.data.mode, ...(body.data.style ? { style: body.data.style } : {}) } },
-          keyMode: "platform",
-          signal: context.req.raw.signal,
-        });
-        const output = z.object({ translatedText: z.string().min(1).max(100_000), targetLanguage: z.string().min(1).max(100) }).strict().safeParse(result.output);
-        if (!output.success || output.data.targetLanguage.toLowerCase() !== body.data.targetLanguage.toLowerCase()) throw new Error("invalid_translation_output");
-        return { data: { mode: body.data.mode, output: output.data.translatedText, sourceLanguage: body.data.sourceLanguage === "auto" ? null : body.data.sourceLanguage, targetLanguage: body.data.targetLanguage, style: body.data.mode === "simplify" ? body.data.style ?? null : null } };
-      }, null);
-    }
+    const value = await guarded(context, () => services.translate!.execute(context.get("actor").id, key, body.data), null);
     if (value === null) return serviceFailure(context);
     const responseSchema = translationResultSchema.or(translationAcceptedSchema);
     const parsed = responseSchema.safeParse(value);
@@ -352,6 +349,15 @@ export function registerAiFeatureRoutes(
     if (!researchTaskId.safeParse(id).success) return err(context, 400, "INVALID_TASK_ID", "The task identifier is invalid.");
     if (!services?.translate) return unavailable(context, "translation");
     const value = await guarded(context, () => services.translate!.get(context.get("actor").id, id), null);
+    return value === null ? notFoundOrFailure(context, "TASK_NOT_FOUND", "The translation task was not found.") : output(context, translationAcceptedSchema, { data: value });
+  });
+  app.post("/api/v1/translate/:taskId/cancel", async (context) => {
+    const id = context.req.param("taskId");
+    if (!featureResourceId.safeParse(id).success) return err(context, 400, "INVALID_TASK_ID", "The task identifier is invalid.");
+    const body = z.object({ reason: z.literal("user_requested") }).strict().safeParse(await context.req.json().catch(() => null));
+    if (!body.success) return err(context, 400, "INVALID_REQUEST", "The translation cancellation request is invalid.");
+    if (!services?.translate) return unavailable(context, "translation");
+    const value = await guarded(context, () => services.translate!.cancel(context.get("actor").id, id), null);
     return value === null ? notFoundOrFailure(context, "TASK_NOT_FOUND", "The translation task was not found.") : output(context, translationAcceptedSchema, { data: value });
   });
 
@@ -414,6 +420,15 @@ export function registerAiFeatureRoutes(
     if (!services?.assistant) return unavailable(context, "assistant");
     const value = await guarded(context, () => services.assistant!.retry(context.get("actor").id, taskId, key, body.data), null);
     return value === null ? notFoundOrFailure(context, "TASK_NOT_FOUND", "The assistant task was not found.") : output(context, assistantTaskAcceptedSchema, value, 202);
+  });
+  app.post("/api/v1/assistant/tasks/:taskId/cancel", async (context) => {
+    const taskId = context.req.param("taskId");
+    if (!featureResourceId.safeParse(taskId).success) return err(context, 400, "INVALID_TASK_ID", "The assistant task identifier is invalid.");
+    const body = z.object({ reason: z.literal("user_requested"), conversationId: featureResourceId }).strict().safeParse(await context.req.json().catch(() => null));
+    if (!body.success) return err(context, 400, "INVALID_REQUEST", "The assistant cancellation request is invalid.");
+    if (!services?.assistant) return unavailable(context, "assistant");
+    const value = await guarded(context, () => services.assistant!.cancel(context.get("actor").id, taskId, body.data.conversationId), null);
+    return value === null ? notFoundOrFailure(context, "TASK_NOT_FOUND", "The assistant task was not found.") : output(context, z.object({ data: assistantTaskDetail }).strict(), { data: value });
   });
 
 }

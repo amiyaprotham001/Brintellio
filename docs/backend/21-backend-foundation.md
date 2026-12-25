@@ -1,10 +1,12 @@
 # Backend Foundation
 
+> **Host target updated (2026-12-23):** This service now targets the selected Azure Linux VM rather than App Service B1. Runtime and data invariants below remain applicable; VM deployment gates are in `docs/production/10-azure-linux-vm-backend-deployment.md`.
+
 ## Scope
 
 The backend is a standalone Node.js TypeScript application in `/backend`, using Hono, `@hono/node-server`, `@hono/zod-openapi`, Zod and Pino. The Next.js frontend and its root npm manifest, root lockfile, hosting configuration and scripts remain at the repository root. Backend dependencies and the backend npm lockfile are isolated under `/backend`; this repository does not use an npm workspace.
 
-The service is stateless and uses Supabase Auth plus user-scoped Supabase PostgREST for the repository's existing personal-workspace/project workflows. It introduces no schema or migration and starts no worker or recurring task. Database migrations are never run during startup. No queue, AI provider, storage, team-membership or admin integration exists. This keeps the API process bounded for the approved Azure App Service Basic B1 target.
+The service is stateless and uses Supabase Auth plus user-scoped Supabase PostgREST for the repository's existing personal-workspace/project workflows. It introduces no schema or migration and starts no worker or recurring task. Database migrations are never run during startup. No queue, AI provider, storage, team-membership or admin integration exists. Keep the API process bounded for the selected Azure Linux VM; actual SKU and capacity are pending approval and measurement.
 
 ## HTTP Contract
 
@@ -31,7 +33,7 @@ Errors use the bounded shape `{ "error": { "code", "message", "requestId" } }`. 
 - SIGINT/SIGTERM stop new connections, allow active HTTP requests to finish, and force-close remaining connections after `SHUTDOWN_TIMEOUT_MS`. The timeout is bounded to 1-30 seconds.
 - B1 is a constrained single-instance target. Do not add in-process CPU-intensive work, an unbounded queue, polling loop, or unbounded concurrency. Long-running/CPU-heavy work requires a separately approved architecture and resource budget; it is not implemented here.
 - Production startup requires `SUPABASE_URL` and `SUPABASE_ANON_KEY`. Auth is independently checked using Supabase Auth `getUser(accessToken)`; database calls use the same verified user token so existing PostgreSQL RLS applies. No service-role key is used.
-- The root Next.js same-origin BFF is the default workspace/project transport. It validates the existing SSR cookie session and forwards only its access token to a fixed `BACKEND_API_ORIGIN`; BFF requests fail closed with 503 when the origin is absent. The checked-in frontend example uses loopback for local development. No production backend origin was available or configured, so this code default does not prove the hosted frontend is connected.
+- The root Next.js same-origin BFF is the default workspace/project transport. It validates the existing SSR cookie session and forwards only its matching access token to a fixed server-side origin: production and preview use separate `BACKEND_API_ORIGIN_PRODUCTION` and `BACKEND_API_ORIGIN_PREVIEW` values selected by `BRINTELLIO_DEPLOYMENT_ENV`; local development alone uses loopback `BACKEND_API_ORIGIN`. Missing/invalid deployment configuration fails closed with 503. No production or preview backend origin was available or configured, so the code does not prove hosted connectivity.
 - No Azure resource, app setting, domain, identity, deployment pipeline or billing-generating operation was created as part of this foundation.
 
 ## Validation and Tests

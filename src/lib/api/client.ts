@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSupportedApplicationApiRoute, isSupportedBackendApiRoute } from "@/lib/api/backend-routes";
 
 const errorEnvelopeSchema = z.object({
   error: z.object({
@@ -38,8 +39,60 @@ export function createRequestId() {
 
 export type FetchApiOptions = { timeoutMs?: number };
 
+function apiTransport(input: RequestInfo | URL, method: string): { input: RequestInfo | URL } | { unavailable: Response } {
+  const isRequest = input instanceof Request;
+  const original = isRequest ? input.url : input instanceof URL ? input.href : input;
+  let url: URL;
+  try {
+    url = new URL(original, typeof location === "undefined" ? "http://localhost" : location.origin);
+  } catch {
+    return { input };
+  }
+  if ((isRequest || input instanceof URL || /^[a-z][a-z0-9+.-]*:/i.test(original))
+    && (typeof location === "undefined" || url.origin !== location.origin)) return { input };
+  const legacyPrefix = "/api/v1/";
+  const backendPrefix = "/api/backend/v1/";
+  const sourcePrefix = url.pathname.startsWith(legacyPrefix) ? legacyPrefix
+    : url.pathname.startsWith(backendPrefix) ? backendPrefix : null;
+  if (!sourcePrefix) {
+    return url.pathname === "/api/v1" || url.pathname === "/api/backend/v1"
+      ? { unavailable: unavailableResponse() }
+      : { input };
+  }
+
+  let path: string[];
+  try {
+    path = url.pathname.slice(sourcePrefix.length).split("/").map(decodeURIComponent);
+  } catch {
+    return { unavailable: unavailableResponse() };
+  }
+
+  if (sourcePrefix === legacyPrefix && isSupportedApplicationApiRoute(path, method)) return { input };
+  if (!isSupportedBackendApiRoute(path, method)) return { unavailable: unavailableResponse() };
+  if (sourcePrefix === backendPrefix) return { input };
+
+  url.pathname = `${backendPrefix}${path.map(encodeURIComponent).join("/")}`;
+  const emptyQuery = original.split("#", 1)[0]?.endsWith("?") ?? false;
+  if (emptyQuery) url.search = "?";
+  if (isRequest) return { input: new Request(url, input) };
+  if (input instanceof URL) return { input: url };
+  const search = url.search || (emptyQuery ? "?" : "");
+  return { input: original.startsWith("/") ? `${url.pathname}${search}${url.hash}` : url.href };
+}
+
+function unavailableResponse() {
+  const requestId = createRequestId();
+  return new Response(JSON.stringify({
+    error: { code: "API_ROUTE_UNAVAILABLE", message: "This API route is not available in the current application contract.", requestId },
+    meta: { requestId },
+  }), { status: 503, headers: { "content-type": "application/json", "cache-control": "no-store", "x-request-id": requestId } });
+}
+
 export async function fetchApi(input: RequestInfo | URL, init: RequestInit = {}, options: FetchApiOptions = {}) {
   const method = (init.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  const transport = apiTransport(input, method);
+  if ("unavailable" in transport) return transport.unavailable;
+  input = transport.input;
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
   new Headers(init.headers).forEach((value, key) => headers.set(key, value));
   const requestId = headers.get("x-request-id") ?? createRequestId();

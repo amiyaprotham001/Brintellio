@@ -32,8 +32,12 @@ export function safeDocumentResourceUrl(value: unknown, documentId: string, orig
     const url = new URL(value, origin);
     if (url.username || url.password || url.hash) return null;
     if (url.origin === origin) {
-      const prefix = `/api/v1/documents/${encodeURIComponent(documentId)}/`;
-      if (url.pathname.startsWith(prefix) && !/%(?:25|2f|5c|2e)/i.test(url.pathname.slice(prefix.length))) return url.toString();
+      const prefixes = [
+        `/api/v1/documents/${encodeURIComponent(documentId)}/`,
+        `/api/backend/v1/documents/${encodeURIComponent(documentId)}/`,
+      ];
+      const prefix = prefixes.find((candidate) => url.pathname.startsWith(candidate));
+      if (prefix && !/%(?:25|2f|5c|2e)/i.test(url.pathname.slice(prefix.length))) return url.toString();
       return null;
     }
     if (externalHttps && url.protocol === "https:" && isAllowedDocumentStorageOrigin(url.origin, origin)) return url.toString();

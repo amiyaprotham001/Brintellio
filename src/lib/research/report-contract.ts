@@ -87,23 +87,7 @@ export function parseResearchSources(value: unknown): ResearchSource[] {
 
 function parseReportExport(value: unknown): ReportExport | null {
   if (!isRecord(value) || (value.format !== "pdf" && value.format !== "markdown" && value.format !== "docx")) return null;
-  let url = safeHttpUrl(value.url);
-  if (!url && typeof value.url === "string" && value.url.startsWith("/api/v1/research/") && !value.url.includes("\\") && !/[\u0000-\u001f\u007f]/.test(value.url)) {
-    try {
-      const parsed = new URL(value.url, "https://research.invalid");
-      const safeSegments = parsed.pathname.split("/").every((segment) => {
-        let current = segment;
-        for (let index = 0; index < 4; index += 1) {
-          const decoded = decodeURIComponent(current);
-          if (decoded === "." || decoded === ".." || /[\\/\u0000-\u001f\u007f]/.test(decoded)) return false;
-          if (decoded === current) return true;
-          current = decoded;
-        }
-        return false;
-      });
-      if (parsed.origin === "https://research.invalid" && parsed.pathname.startsWith("/api/v1/research/") && safeSegments) url = value.url;
-    } catch { /* Invalid percent encoding is not a usable export path. */ }
-  }
+  const url = safeHttpUrl(value.url);
   if (!url) return null;
   const format = value.format;
   return { format, label: optionalText(value.label) ?? format.toUpperCase(), url };

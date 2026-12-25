@@ -1,23 +1,9 @@
 import "server-only";
 import { headers } from "next/headers";
+import { getBackendApiOrigin } from "@/lib/api/backend-origin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 type ProductTask = "research" | "verify";
-
-function backendOrigin() {
-  const configured = process.env.BACKEND_API_ORIGIN;
-  if (!configured) return null;
-  try {
-    const origin = new URL(configured);
-    const localHttp = process.env.NODE_ENV !== "production" && origin.protocol === "http:"
-      && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
-    if ((origin.protocol !== "https:" && !localHttp) || origin.username || origin.password
-      || origin.pathname !== "/" || origin.search || origin.hash) return null;
-    return origin.origin;
-  } catch {
-    return null;
-  }
-}
 
 export async function canSubmitProductTask(feature: ProductTask) {
   if (process.env.NODE_ENV === "development"
@@ -25,7 +11,7 @@ export async function canSubmitProductTask(feature: ProductTask) {
     && process.env.NEXT_PUBLIC_SUPABASE_URL === "http://127.0.0.1:3201"
     && (await headers()).get("x-brintellio-test-task-fixture") === "1") return true;
 
-  const origin = backendOrigin();
+  const origin = getBackendApiOrigin();
   if (!origin) return false;
 
   try {

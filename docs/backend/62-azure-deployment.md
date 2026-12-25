@@ -1,16 +1,18 @@
 # Azure VM Deployment Preparation
 
+> **Superseded proposal:** The VM target is now selected by the 2026-12-23 deployment decision. This older preparation document is retained as evidence only; use [`docs/production/10-azure-linux-vm-backend-deployment.md`](../production/10-azure-linux-vm-backend-deployment.md) and [`docs/production/07-deployment-authority-and-release-contract.md`](../production/07-deployment-authority-and-release-contract.md) as current. The App Service B1 conflict text below is historical. No VM provisioning or deployment is authorized by this decision.
+
 **Prepared:** 2026-12-17
 **Status:** PREPARATION ONLY - NO AZURE RESOURCE CREATED OR CHANGED
 **Target under review:** one Linux VM, `Standard_B2ats_v2`
 
-## Decision Boundary
+## Historical Decision Boundary
 
 This document prepares the existing `/backend` Node.js API for a possible VM deployment. It does not authorize provisioning, purchasing, deploying, changing DNS, configuring secrets, running hosted migrations, or changing the frontend host.
 
-There is an architecture decision conflict to resolve before implementation: `docs/backend/11-deployment-topology.md`, `14-queue-and-worker-decision.md`, and `08-missing-owner-inputs.md` record Azure App Service B1 as the previously selected backend target. This prompt asks to prepare a VM instead. Treat `Standard_B2ats_v2` as a new proposed backend target requiring an explicit owner decision; do not alter the existing topology records or frontend deployment on this basis alone.
+This document originally treated App Service B1 versus VM as unresolved. That host conflict is superseded by the 2026-12-23 decision selecting an Azure Linux VM. The specific VM SKU, region, cost, capacity, endpoint, and resource deployment still need explicit approval and current verification.
 
-The frontend remains on its current configured Cloudflare Workers/OpenNext path. The active production frontend deployment itself is not verified. Its existing API mode is `legacy`; `NEXT_PUBLIC_WORKSPACE_API_MODE=bff` and `BACKEND_API_ORIGIN` must not be changed until an approved backend origin is actually available and tested.
+The frontend target is Cloudflare Workers + OpenNext for the full-stack Next.js app. Local build/preview proof is documented in `docs/production/08-cloudflare-pages-deployment.md`; supported Node 24/Linux, isolated service, and production release gates remain in `docs/production/07-deployment-authority-and-release-contract.md`. Do not deploy Cloudflare or Azure resources without separate approval.
 
 ## Target Characteristics And Suitability
 

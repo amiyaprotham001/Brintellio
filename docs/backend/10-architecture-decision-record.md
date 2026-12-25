@@ -1,5 +1,7 @@
 # Architecture Decision Record
 
+> **Superseded deployment ADR (2026-12-23):** This 2026-12-15 ADR's App Service B1 and preserve-current-host choices are historical. The selected target is Cloudflare Workers + OpenNext and Azure Linux VM. Its Supabase identity/data constraints remain useful where compatible. Current release authority: `docs/production/07-deployment-authority-and-release-contract.md`.
+
 **ADR:** BRINTELLIO-ADR-001  
 **Date:** 2026-12-15  
 **Status:** COMPLETE AND VERIFIED  
@@ -8,7 +10,7 @@ The architecture comparison and decision record are complete; implementation and
 
 ## Context
 
-The actual repository is a Next.js frontend at the root with Supabase SSR/Auth and only workspace/project CRUD APIs. No `/backend` exists. Historical architecture documents conflict between a Vercel monolith, Cloudflare Worker, and Cloudflare Pages + Azure. Current owner decisions require a same-repo `/backend` deployed to Azure App Service Basic B1, keep the existing frontend hosting unchanged, and retain Supabase Auth/Postgres as canonical.
+At the time of this ADR the repository snapshot was described as a root Next.js frontend and a proposed `/backend`. Its recorded App Service B1/preserve-host choice is superseded. Current deployment authority selects Workers + OpenNext and Azure Linux VM; Supabase Auth/Postgres remain canonical.
 
 The live frontend hosting provider, frontend request domains, Supabase project region/signing key mode, API environment, and provider credentials are not verified. The selected topology must not claim those facts or force a frontend migration.
 

@@ -1,4 +1,4 @@
-import { isRecord } from "@/lib/discover/contracts";
+import { isRecord, validDate } from "@/lib/discover/contracts";
 
 export type TranslateOption = { code: string; label: string };
 export type TranslateMode = "translate" | "simplify";
@@ -21,10 +21,11 @@ export type TranslationResult = {
 
 export type TranslationTask = {
   id: string;
-  status: "queued" | "running" | "completed" | "failed";
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
   result: TranslationResult | null;
   failure: string | null;
 };
+export type TranslationHistoryItem = { id: string; status: TranslationTask["status"]; text: string; mode: TranslateMode; createdAt: string };
 
 function unwrapData(value: unknown): Record<string, unknown> | null {
   if (!isRecord(value)) return null;
@@ -75,9 +76,20 @@ export function parseTranslationTask(value: unknown): TranslationTask | null {
   const data = unwrapData(value);
   if (!data) return null;
   const id = typeof data.id === "string" ? data.id : data.taskId;
-  if (typeof id !== "string" || !id.trim() || !["queued", "running", "completed", "failed"].includes(String(data.status))) return null;
+  if (typeof id !== "string" || !id.trim() || !["queued", "running", "completed", "failed", "cancelled"].includes(String(data.status))) return null;
   const status = data.status as TranslationTask["status"];
   const result = status === "completed" ? parseTranslationResult(data.result) : null;
   if (status === "completed" && !result) return null;
   return { id, status, result, failure: status === "failed" ? "The translation service reported that this task failed." : null };
+}
+
+export function parseTranslationHistory(value: unknown) {
+  if (!isRecord(value) || !Array.isArray(value.data) || !isRecord(value.page) || (value.page.nextCursor !== null && typeof value.page.nextCursor !== "string")) return null;
+  const items = value.data.map((item): TranslationHistoryItem | null => {
+    if (!isRecord(item) || typeof item.id !== "string" || !item.id || typeof item.text !== "string" || !["translate", "simplify"].includes(String(item.mode))) return null;
+    if (!["queued", "running", "completed", "failed", "cancelled"].includes(String(item.status)) || !validDate(item.createdAt)) return null;
+    return { id: item.id, status: item.status as TranslationHistoryItem["status"], text: item.text, mode: item.mode as TranslateMode, createdAt: item.createdAt as string };
+  });
+  if (items.some((item) => item === null)) return null;
+  return { items: items as TranslationHistoryItem[], nextCursor: value.page.nextCursor as string | null };
 }

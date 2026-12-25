@@ -15,6 +15,7 @@ const environmentSchema = z.object({
   SUPABASE_URL: z.string().url().optional(),
   SUPABASE_ANON_KEY: z.string().min(1).optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
+  OPENALEX_API_KEY: z.string().min(16).max(8_192).regex(/^\S+$/).optional(),
   POLAR_BILLING_ENABLED: z.preprocess((value) => value === "true", z.boolean()).default(false),
   POLAR_ENVIRONMENT: z.enum(["sandbox", "production"]).default("sandbox"),
   POLAR_ACCESS_TOKEN: z.string().min(16).max(8_192).regex(/^\S+$/).optional(),
@@ -25,6 +26,7 @@ const environmentSchema = z.object({
   MONETAG_ENABLED: z.preprocess((value) => value === "true", z.boolean()).default(false),
   STORAGE_UPLOAD_SIGNING_SECRET: z.string().min(32).max(512).optional(),
   DOCUMENT_PROCESSING_ENABLED: z.preprocess((value) => value === "true", z.boolean()).default(false),
+  DISCOVER_INGESTION_ENABLED: z.preprocess((value) => value === "true", z.boolean()).default(false),
   DOCUMENT_CLAMAV_HOST: z.string().trim().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).optional(),
   DOCUMENT_CLAMAV_PORT: z.preprocess((value) => value === undefined ? 3310 : value, z.coerce.number().int().min(1).max(65_535)),
   DOCUMENT_OCR_URL: z.string().url().optional(),
@@ -66,6 +68,9 @@ const configSchema = environmentSchema.superRefine((config, context) => {
   }
   if (config.DOCUMENT_PROCESSING_ENABLED && (!config.SUPABASE_URL || !config.SUPABASE_ANON_KEY || !config.SUPABASE_SERVICE_ROLE_KEY || !config.STORAGE_UPLOAD_SIGNING_SECRET || !config.DOCUMENT_CLAMAV_HOST)) {
     context.addIssue({ code: "custom", path: ["DOCUMENT_PROCESSING_ENABLED"], message: "Document processing requires private storage credentials and a configured ClamAV scanner." });
+  }
+  if (config.DISCOVER_INGESTION_ENABLED && (!config.SUPABASE_URL || !config.SUPABASE_SERVICE_ROLE_KEY)) {
+    context.addIssue({ code: "custom", path: ["DISCOVER_INGESTION_ENABLED"], message: "Discover ingestion requires server-side Supabase access." });
   }
   if (config.DOCUMENT_PROCESSING_ENABLED && (!config.DOCUMENT_OCR_URL || !config.DOCUMENT_OCR_API_KEY)) {
     context.addIssue({ code: "custom", path: ["DOCUMENT_OCR_URL"], message: "Document processing requires a configured OCR service for scanned PDFs." });

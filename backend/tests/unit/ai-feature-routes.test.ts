@@ -34,8 +34,9 @@ class FeatureFake {
   services(): AiFeatureServices {
     return {
       authorize: async (ownerId, workspaceId) => { this.calls.push(["authorize", ownerId, workspaceId]); return workspaceId === null; },
+      submissionReadiness: { research: true, verify: false },
       research: {
-        list: async () => ({ data: [], page: { nextCursor: null } }),
+        list: async (ownerId, query) => { this.calls.push(["research-list", ownerId, query]); return { data: [], page: { nextCursor: null } }; },
         get: async (_ownerId, taskId) => taskId === " task/one " ? { id: taskId, status: "running" } : null,
         submit: async (_ownerId, requestId) => ({ data: { taskId: requestId, status: "queued" } }),
         action: async () => null,
@@ -47,6 +48,7 @@ class FeatureFake {
       },
       translate: {
         capabilities: { enabled: true, languages: [{ code: "en", label: "English" }, { code: "fr", label: "French" }], autoDetect: true, simplificationStyles: [{ code: "plain", label: "Plain language" }], maxInputCharacters: 1000 },
+        list: async () => ({ data: [], page: { nextCursor: null } }),
         execute: async (ownerId, requestId, input) => {
           const hash = JSON.stringify(input);
           const scopedKey = `${ownerId}:${requestId}`;
@@ -59,6 +61,7 @@ class FeatureFake {
           return response;
         },
         get: async () => null,
+        cancel: async () => null,
       },
     };
   }
@@ -115,6 +118,20 @@ describe("independent AI feature routes", () => {
     expect(await response.json()).toMatchObject({ data: { id, status: "running" } });
   });
 
+  it("enables submission only for a ready durable service and normalizes legacy history status filters", async () => {
+    const fake = new FeatureFake();
+    const services = fake.services();
+    services.submissionReadiness!.verify = true;
+    const app = setup(services);
+    const capabilities = await app.request(request("/api/v1/research/capabilities", "a"));
+    expect(await capabilities.json()).toEqual({ data: { enabled: true } });
+    const verificationCapabilities = await app.request(request("/api/v1/verify/capabilities", "a"));
+    expect(await verificationCapabilities.json()).toEqual({ data: { enabled: true } });
+    const history = await app.request(request("/api/v1/research?status=searching", "a"));
+    expect(history.status).toBe(200);
+    expect(fake.calls).toContainEqual(["research-list", ownerA, { status: "retrieving_sources" }]);
+  });
+
   it("replays an idempotent translation and does not invent unsupported languages", async () => {
     const fake = new FeatureFake();
     const app = setup(fake.services());
@@ -153,6 +170,65 @@ describe("independent AI feature routes", () => {
     expect(invalidWrite.status).toBe(400);
   });
 
+  it("routes general assistant conversations, durable messages, task reads, retries, and cancellation through the owner-scoped service", async () => {
+    const fake = new FeatureFake();
+    const services = fake.services();
+    const conversation = {
+      id: "50000000-0000-4000-8000-000000000005", title: "A private conversation", updatedAt: "2026-12-17T12:00:00Z",
+      contextType: "general", contextRefs: [], messages: [],
+    };
+    services.assistant = {
+      capabilities: { enabled: true, streaming: false, contexts: [{ type: "general", label: "General" }, { type: "documents", label: "Documents" }] },
+      list: async (ownerId) => ({ data: ownerId === ownerA ? [{ id: conversation.id, title: conversation.title, updatedAt: conversation.updatedAt }] : [], page: { nextCursor: null } }),
+      get: async (ownerId, id) => ownerId === ownerA && id === conversation.id ? conversation : null,
+      create: async (_ownerId, requestId) => ({ ...conversation, id: requestId }),
+      send: async (ownerId, conversationId) => ownerId === ownerA && conversationId === conversation.id
+        ? { data: { taskId: "60000000-0000-4000-8000-000000000006", conversationId, status: "queued" } }
+        : null,
+      task: async (ownerId, taskId, conversationId) => ownerId === ownerA && taskId === "60000000-0000-4000-8000-000000000006" && conversationId === conversation.id
+        ? { taskId, conversationId, status: "running", actions: { retry: false, cancel: true } }
+        : null,
+      retry: async () => ({ data: { taskId: "60000000-0000-4000-8000-000000000006", conversationId: conversation.id, status: "queued" } }),
+      cancel: async (ownerId, taskId, conversationId) => ownerId === ownerA && taskId === "60000000-0000-4000-8000-000000000006" && conversationId === conversation.id
+        ? { taskId, conversationId, status: "cancelled", actions: { retry: false, cancel: false } }
+        : null,
+    };
+    const app = setup(services);
+    const history = await app.request(request("/api/v1/assistant/conversations", "a"));
+    expect(history.status).toBe(200);
+    expect(await history.json()).toMatchObject({ data: [{ id: conversation.id, title: conversation.title }] });
+    const created = await app.request(request("/api/v1/assistant/conversations", "a", {
+      method: "POST", headers: { "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify({ contextType: "general", contextRefs: [] }),
+    }));
+    expect(created.status).toBe(201);
+    const sent = await app.request(request(`/api/v1/assistant/conversations/${conversation.id}/messages`, "a", {
+      method: "POST", headers: { "content-type": "application/json", "idempotency-key": key },
+      body: JSON.stringify({ content: "Explain this concept.", contextType: "general", contextRefs: [], clientRequestId: key }),
+    }));
+    expect(sent.status).toBe(202);
+    const taskId = "60000000-0000-4000-8000-000000000006";
+    const task = await app.request(request(`/api/v1/assistant/tasks/${taskId}?conversationId=${conversation.id}`, "a"));
+    expect(task.status).toBe(200);
+    expect(await task.json()).toMatchObject({ data: { status: "running", actions: { cancel: true } } });
+    const cancelled = await app.request(request(`/api/v1/assistant/tasks/${taskId}/cancel`, "a", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: "user_requested", conversationId: conversation.id }),
+    }));
+    expect(cancelled.status).toBe(200);
+    expect(await cancelled.json()).toMatchObject({ data: { status: "cancelled" } });
+    const foreignTask = await app.request(request(`/api/v1/assistant/tasks/${taskId}?conversationId=${conversation.id}`, "b"));
+    expect(foreignTask.status).toBe(404);
+  });
+
+  it("serves persisted translation task history only from a configured translation service", async () => {
+    const fake = new FeatureFake();
+    const app = setup(fake.services());
+    const history = await app.request(request("/api/v1/translate", "a"));
+    expect(history.status).toBe(200);
+    expect(await history.json()).toEqual({ data: [], page: { nextCursor: null } });
+    const filtered = await app.request(request("/api/v1/translate?status=queued", "a"));
+    expect(filtered.status).toBe(400);
+  });
+
   it("registers every AI feature request path and never returns a false accepted response", async () => {
     const app = setup();
     const conversationId = "50000000-0000-4000-8000-000000000005";
@@ -176,6 +252,7 @@ describe("independent AI feature routes", () => {
       { method: "POST", path: `/api/v1/assistant/conversations/${conversationId}/messages`, key, body: { content: "Summarize this.", contextType: "general", contextRefs: [], clientRequestId: key }, expected: 503 },
       { method: "GET", path: `/api/v1/assistant/tasks/${taskId}?conversationId=${conversationId}`, expected: 503 },
       { method: "POST", path: `/api/v1/assistant/tasks/${taskId}/retry`, key, body: { clientRequestId: key }, expected: 503 },
+      { method: "POST", path: `/api/v1/assistant/tasks/${taskId}/cancel`, body: { reason: "user_requested", conversationId }, expected: 503 },
     ];
     for (const item of cases) {
       const response = await app.request(request(item.path, "a", {

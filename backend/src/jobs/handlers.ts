@@ -4,6 +4,10 @@ import type { PolarBillingService } from "../billing/service.js";
 
 export type JobHandlerServices = {
   billing?: Pick<PolarBillingService, "reconcileCustomer">;
+  research?: JobHandler;
+  verification?: JobHandler;
+  assistant?: JobHandler;
+  translation?: JobHandler;
 };
 
 const ownerInput = z.object({ ownerId: z.string().uuid() }).strict();
@@ -43,6 +47,11 @@ export function createJobHandlers(services: JobHandlerServices = {}): Partial<Re
       };
     };
   }
+
+  if (services.research) handlers.research = services.research;
+  if (services.verification) handlers.verification = services.verification;
+  if (services.assistant) handlers.assistant = services.assistant;
+  if (services.translation) handlers.translation = services.translation;
 
   return handlers;
 }

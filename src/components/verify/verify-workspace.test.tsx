@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import { VerifyWorkspace as Workspace } from "./verify-workspace";
 
 function VerifyWorkspace() { return <Workspace submissionAvailable />; }
@@ -18,7 +19,7 @@ function httpResponse(body: unknown, status = 200) {
 
 function installFetch(implementation: (input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>) {
   const fetchMock = vi.fn(implementation);
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
   return fetchMock;
 }
 
@@ -165,6 +166,8 @@ describe("Verify workspace", () => {
         status: "completed_with_limitations",
         result: {
           assessment: "mixed",
+          confidence: "low",
+          confidenceMethod: "Based on one independent evidence source; not a probability.",
           summary: "The returned evidence is mixed.",
           evidence: [
             { kind: "supporting", statement: "A source provides partial support.", quality: "Primary material", sourceIds: ["source-1"] },
@@ -191,6 +194,8 @@ describe("Verify workspace", () => {
     expect(within(result).getByText("Service-provided summary")).toBeDefined();
     expect(within(result).getByText(/not an absolute truth verdict/)).toBeDefined();
     expect(within(result).getByText(/No confidence score is inferred/)).toBeDefined();
+    expect(within(result).getByText("Low evidence coverage")).toBeDefined();
+    expect(within(result).getByText(/Based on one independent evidence source/)).toBeDefined();
     expect(within(result).getByRole("region", { name: "Supporting evidence" }).textContent).toContain("A source provides partial support.");
     expect(within(result).getByRole("region", { name: "Conflicting evidence" }).textContent).toContain("Another source challenges the claim.");
     expect(within(result).getByRole("region", { name: "Insufficient information" }).textContent).toContain("does not cover the full period");

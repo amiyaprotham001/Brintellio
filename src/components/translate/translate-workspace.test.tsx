@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import { TranslateWorkspace } from "./translate-workspace";
 
 afterEach(() => {
@@ -12,9 +13,14 @@ function httpResponse(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => body };
 }
 
-function installFetch(implementation: (input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>) {
-  const fetchMock = vi.fn(implementation);
-  vi.stubGlobal("fetch", fetchMock);
+function installFetch(implementation: (input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>, historyBody: unknown = { data: [], page: { nextCursor: null } }) {
+  const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === "/api/v1/translate" && (!init?.method || init.method === "GET")) {
+      return Promise.resolve(httpResponse(historyBody));
+    }
+    return implementation(input, init);
+  });
+  vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
   return fetchMock;
 }
 
@@ -346,6 +352,15 @@ describe("Translate workspace", () => {
     expect(await screen.findByText("Bonjour encore.")).toBeDefined();
     expect(fetchMock.mock.calls.filter(([input, init]) => String(input) === "/api/v1/translate" && init?.method === "POST")).toHaveLength(1);
     expect(statusAttempts).toBe(2);
+  });
+
+  it("shows owner-scoped recent translation history from the API", async () => {
+    installFetch(async (input) => String(input) === "/api/v1/translate/capabilities" ? httpResponse(capabilities) : httpResponse({}),
+      { data: [{ id: "history-task", status: "completed", text: "Saved source text", mode: "translate", createdAt: "2026-12-25T12:00:00Z" }], page: { nextCursor: null } });
+    render(<TranslateWorkspace />);
+    expect(await screen.findByRole("heading", { name: "Recent translations" })).toBeDefined();
+    expect(await screen.findByText("Saved source text")).toBeDefined();
+    expect(screen.getByText("completed", { selector: "span" })).toBeDefined();
   });
 
   it("clears content and resets selections", async () => {

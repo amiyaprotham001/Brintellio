@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import { TopicDetails } from "./topic-details";
 
 afterEach(() => {
@@ -35,7 +36,7 @@ function topicResponse(overrides: Record<string, unknown> = {}) {
 
 function installFetch(implementation: (input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>) {
   const fetchMock = vi.fn(implementation);
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
   return fetchMock;
 }
 
@@ -307,6 +308,7 @@ describe("topic details", () => {
     });
     const view = render(<TopicDetails topicId="topic-1" />);
     await user.click(await screen.findByRole("button", { name: "Follow topic" }));
+    expect(screen.getAllByRole("link", { name: topicStory.title })).toHaveLength(1);
     view.rerender(<TopicDetails topicId="topic-2" />);
     expect(screen.queryByRole("heading", { name: "Clean transport" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^(Unfollow|Follow) topic$/ })).toBeNull();

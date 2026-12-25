@@ -86,7 +86,7 @@ Free uses platform credentials under a strict Free budget and cannot submit BYOK
 
 ## B1 Resource Guardrails
 
-The approved topology places API and initial low-volume worker on App Service B1. Apply finite request sizes, deadlines, model/context/output caps, provider concurrency, worker concurrency, DB response page sizes and cancellation boundaries. A worker is not a CPU/memory sandbox. The performance-specific budget and test thresholds are in `20-performance-budget.md`.
+The selected topology places the API on an Azure Linux VM. Any initial worker remains disabled until a registered handler and measured VM capacity are accepted. Apply finite request sizes, deadlines, model/context/output caps, provider concurrency, worker concurrency, DB response page sizes and cancellation boundaries. A worker is not a CPU/memory sandbox. The performance-specific budget and test thresholds are in `20-performance-budget.md`.
 
 ## Acceptance Benchmark Summary
 

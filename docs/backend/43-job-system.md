@@ -1,11 +1,13 @@
 # Background Job System
 
-**Status:** IMPLEMENTED BUT NOT VERIFIED AGAINST A LIVE SUPABASE PROJECT OR B1 APP SERVICE  
+> **Host selection superseded (2026-12-23):** App Service B1 references in this implementation note are historical; the selected backend target is Azure Linux VM. Worker handlers remain disabled until separately approved and measured.
+
+**Status:** IMPLEMENTED BUT NOT VERIFIED AGAINST A LIVE SUPABASE PROJECT OR AZURE VM
 **Migration:** `supabase/migrations/20261216130000_background_jobs_and_schedules.sql`
 
 ## Decision and Platform Findings
 
-The durable queue is a bounded job ledger in canonical Supabase PostgreSQL. The `/backend` Node process may consume it on the already-selected Azure App Service B1, one job at a time. This uses no separate queue product or paid worker. `pgmq` and `pg_cron` were reviewed, but neither is required by this implementation and neither was enabled.
+The durable queue is a bounded job ledger in canonical Supabase PostgreSQL. The `/backend` Node process may consume it on the selected Azure Linux VM, one job at a time, only after handlers and capacity are approved. This uses no separate queue product or paid worker. `pgmq` and `pg_cron` were reviewed, but neither is required by this implementation and neither was enabled.
 
 Official Supabase Queues documentation describes `pgmq` as Postgres-native, recommends Postgres 15.6.1.143 or later for the documented extension, and provides logged Basic queues or unlogged queues. The docs describe message delivery within a visibility window; this does not make a consumer's external side effects exactly once. Project-level Postgres version, extension availability, plan entitlements, quotas and queue configuration are unknown.
 

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import { AudioProvider, useAudioPlayer, useAudioPlayerActions, type AudioItem } from "./audio-provider";
 
 const notifications = vi.hoisted(() => ({ notifyError: vi.fn() }));
@@ -79,7 +80,7 @@ describe("global audio provider", () => {
     const user = userEvent.setup();
     installMediaMethods();
     const fetchMock = vi.fn(async () => ({ ok: true, status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><><Harness /><StableActionsConsumer /></></AudioProvider>);
 
     await user.click(screen.getByRole("button", { name: "Load first" }));
@@ -181,7 +182,7 @@ describe("global audio provider", () => {
     const user = userEvent.setup();
     installMediaMethods();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load second" }));
     await user.click(screen.getByRole("button", { name: "Close" }));
@@ -193,7 +194,7 @@ describe("global audio provider", () => {
     installMediaMethods();
     const pending = deferred<{ ok: boolean; status: number }>();
     const fetchMock = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -212,7 +213,7 @@ describe("global audio provider", () => {
     const user = userEvent.setup();
     installMediaMethods();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Queue unsafe id" }));
     expect(screen.getByTestId("queue-count").textContent).toBe("0");
@@ -266,7 +267,7 @@ describe("global audio provider", () => {
     installMediaMethods();
     const pending = deferred<{ ok: boolean; status: number }>();
     const fetchMock = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -300,7 +301,7 @@ describe("global audio provider", () => {
     installMediaMethods();
     const pending = deferred<{ ok: boolean; status: number }>();
     const fetchMock = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     await user.click(screen.getByRole("button", { name: "Queue second" }));
@@ -325,7 +326,7 @@ describe("global audio provider", () => {
     installMediaMethods();
     const pending = deferred<{ ok: boolean; status: number }>();
     const fetchMock = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -346,7 +347,7 @@ describe("global audio provider", () => {
     const user = userEvent.setup();
     installMediaMethods();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -359,7 +360,7 @@ describe("global audio provider", () => {
     const user = userEvent.setup();
     installMediaMethods();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -376,7 +377,7 @@ describe("global audio provider", () => {
     installMediaMethods();
     const pending = deferred<{ ok: boolean; status: number }>();
     const fetchMock = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -399,7 +400,7 @@ describe("global audio provider", () => {
     installMediaMethods();
     const pending = deferred<{ ok: boolean; status: number }>();
     const fetchMock = vi.fn().mockReturnValueOnce(pending.promise);
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -431,7 +432,7 @@ describe("global audio provider", () => {
     installMediaMethods();
     const pending = deferred<{ ok: boolean; status: number }>();
     const fetchMock = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ok: succeeds, status: succeeds ? 200 : 500 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     await user.click(screen.getByRole("button", { name: "Queue second" }));
@@ -452,7 +453,7 @@ describe("global audio provider", () => {
     installMediaMethods();
     const pending = deferred<{ ok: boolean; status: number }>();
     const fetchMock = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -477,7 +478,7 @@ describe("global audio provider", () => {
     const user = userEvent.setup();
     installMediaMethods();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -498,7 +499,7 @@ describe("global audio provider", () => {
     installMediaMethods();
     const pending = deferred<{ ok: boolean; status: number }>();
     const fetchMock = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -521,7 +522,7 @@ describe("global audio provider", () => {
     const user = userEvent.setup();
     installMediaMethods();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -541,7 +542,7 @@ describe("global audio provider", () => {
     installMediaMethods();
     const pending = deferred<{ ok: boolean; status: number }>();
     const fetchMock = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -563,7 +564,7 @@ describe("global audio provider", () => {
     const user = userEvent.setup();
     installMediaMethods();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;
@@ -585,7 +586,7 @@ describe("global audio provider", () => {
     installMediaMethods();
     const pending = deferred<{ ok: boolean; status: number }>();
     const fetchMock = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue({ ok: true, status: 200 });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     const { container } = render(<AudioProvider><Harness /></AudioProvider>);
     await user.click(screen.getByRole("button", { name: "Load first" }));
     const audio = container.querySelector("audio") as HTMLAudioElement;

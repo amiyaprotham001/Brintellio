@@ -9,6 +9,12 @@ const actorId = "10000000-0000-4000-8000-000000000001";
 const workspaceId = "30000000-0000-4000-8000-000000000003";
 const requestId = "70000000-0000-4000-8000-000000000007";
 
+function useProductionBackend(origin = "https://api.brintellio.example") {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("BRINTELLIO_DEPLOYMENT_ENV", "production");
+  vi.stubEnv("BACKEND_API_ORIGIN_PRODUCTION", origin);
+}
+
 function authenticatedClient(sessionUserId = actorId) {
   mocks.getUser.mockResolvedValue({ data: { user: { id: actorId } }, error: null });
   mocks.getSession.mockResolvedValue({
@@ -26,8 +32,7 @@ afterEach(() => {
 
 describe("same-origin backend session BFF", () => {
   it("verifies the SSR user, forwards only its access token over HTTPS, and disables caching", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    useProductionBackend();
     mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
     const backendFetch = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ data: { project: { id: "p1" } } }), {
       status: 201,
@@ -58,9 +63,22 @@ describe("same-origin backend session BFF", () => {
     expect(init?.redirect).toBe("manual");
   });
 
+  it("keeps encoded opaque identifiers inside one backend route segment", async () => {
+    useProductionBackend();
+    mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
+    const backendFetch = vi.fn<typeof fetch>(async () => Response.json({ data: { id: "opaque/task" } }));
+    vi.stubGlobal("fetch", backendFetch);
+
+    const path = ["research", "opaque/task"];
+    const request = new NextRequest("https://brintellio.example/api/backend/v1/research/opaque%2Ftask");
+    const response = await proxyBackendRequest(request, path);
+
+    expect(response.status).toBe(200);
+    expect(String(backendFetch.mock.calls[0]?.[0])).toBe("https://api.brintellio.example/api/v1/research/opaque%2Ftask");
+  });
+
   it("rejects missing and mismatched verified sessions without forwarding", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    useProductionBackend();
     const backendFetch = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", backendFetch);
     mocks.createSupabaseServerClient.mockResolvedValue({ auth: {
@@ -77,8 +95,7 @@ describe("same-origin backend session BFF", () => {
   });
 
   it("blocks cross-origin mutations, unapproved paths, oversized bodies, and insecure backend origins", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    useProductionBackend();
     mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
     const backendFetch = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", backendFetch);
@@ -86,6 +103,8 @@ describe("same-origin backend session BFF", () => {
     const url = `https://brintellio.example/api/backend/v1/workspaces/${workspaceId}/projects`;
     const foreignOrigin = new NextRequest(url, { method: "POST", headers: { origin: "https://evil.example", "content-type": "application/json" }, body: "{}" });
     expect((await proxyBackendRequest(foreignOrigin, ["workspaces", workspaceId, "projects"])).status).toBe(403);
+    const nonOriginHeader = new NextRequest(url, { method: "POST", headers: { origin: "https://brintellio.example/path", "content-type": "application/json" }, body: "{}" });
+    expect((await proxyBackendRequest(nonOriginHeader, ["workspaces", workspaceId, "projects"])).status).toBe(403);
     expect((await proxyBackendRequest(new NextRequest("https://brintellio.example/api/backend/v1/admin"), ["admin"])).status).toBe(404);
 
     const tooLarge = new NextRequest(url, {
@@ -96,16 +115,48 @@ describe("same-origin backend session BFF", () => {
     expect((await proxyBackendRequest(tooLarge, ["workspaces", workspaceId, "projects"])).status).toBe(413);
     expect(backendFetch).not.toHaveBeenCalled();
 
-    vi.stubEnv("BACKEND_API_ORIGIN", "http://api.brintellio.example");
+    vi.stubEnv("BACKEND_API_ORIGIN_PRODUCTION", "http://api.brintellio.example");
     const unconfigured = await proxyBackendRequest(new NextRequest("https://brintellio.example/api/backend/v1/workspaces/personal"), ["workspaces", "personal"]);
     expect(unconfigured.status).toBe(503);
     expect(unconfigured.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/i);
     expect(await unconfigured.json()).toMatchObject({ error: { requestId: unconfigured.headers.get("x-request-id") } });
   });
 
-  it("forwards approved billing query strings and private binary uploads", async () => {
+  it("routes preview traffic only to its separately configured backend", async () => {
     vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    vi.stubEnv("BRINTELLIO_DEPLOYMENT_ENV", "preview");
+    vi.stubEnv("BACKEND_API_ORIGIN_PRODUCTION", "https://api.brintellio.example");
+    vi.stubEnv("BACKEND_API_ORIGIN_PREVIEW", "https://api-preview.brintellio.example");
+    mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
+    const backendFetch = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ data: {} }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
+    vi.stubGlobal("fetch", backendFetch);
+
+    const request = new NextRequest("https://preview.brintellio.example/api/backend/v1/workspaces/personal");
+    expect((await proxyBackendRequest(request, ["workspaces", "personal"])).status).toBe(200);
+    expect(String(backendFetch.mock.calls[0]?.[0]))
+      .toBe("https://api-preview.brintellio.example/api/v1/workspaces/personal");
+  });
+
+  it("maps backend timeout and network failures to a non-sensitive 503", async () => {
+    useProductionBackend();
+    mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => {
+      throw new DOMException("socket timed out", "TimeoutError");
+    }));
+
+    const response = await proxyBackendRequest(
+      new NextRequest("https://brintellio.example/api/backend/v1/workspaces/personal"),
+      ["workspaces", "personal"],
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: "BACKEND_UNAVAILABLE" } });
+  });
+
+  it("forwards approved billing query strings and private binary uploads", async () => {
+    useProductionBackend();
     mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
     const backendFetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", backendFetch);
@@ -127,12 +178,51 @@ describe("same-origin backend session BFF", () => {
     const [, init] = backendFetch.mock.calls[1] ?? [];
     expect(init?.method).toBe("PUT");
     expect(new Headers(init?.headers).get("content-type")).toBe("text/plain");
+    expect(init?.body).toBeInstanceOf(ArrayBuffer);
+    expect((init?.body as ArrayBuffer).byteLength).toBe(new TextEncoder().encode("private upload bytes").byteLength);
     expect(new Headers(init?.headers).get("x-storage-upload-grant")).toBe("signed-upload-grant");
   });
 
+  it("preserves authenticated document content and download responses above the JSON limit", async () => {
+    useProductionBackend();
+    mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
+    const bytes = new Uint8Array(1024 * 1024 + 1).fill(37);
+    const backendFetch = vi.fn<typeof fetch>(async () => new Response(bytes, {
+      status: 200,
+      headers: { "content-type": "application/pdf", "content-disposition": "attachment; filename=report.pdf" },
+    }));
+    vi.stubGlobal("fetch", backendFetch);
+
+    for (const resource of ["content", "download"]) {
+      const id = "50000000-0000-4000-8000-000000000005";
+      const path = ["documents", id, resource];
+      const request = new NextRequest(`https://brintellio.example/api/backend/v1/${path.join("/")}`);
+      const response = await proxyBackendRequest(request, path);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toBe("application/pdf");
+      expect(response.headers.get("content-disposition")).toBe("attachment; filename=report.pdf");
+      expect((await response.arrayBuffer()).byteLength).toBe(bytes.byteLength);
+    }
+    expect(backendFetch).toHaveBeenCalledTimes(2);
+  }, 15_000);
+
+  it("allows bounded extracted page text above the generic JSON response limit", async () => {
+    useProductionBackend();
+    mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
+    const pageText = "x".repeat(1_100_000);
+    const backendFetch = vi.fn<typeof fetch>(async () => Response.json({ data: { viewer: { text: pageText } } }));
+    vi.stubGlobal("fetch", backendFetch);
+    const id = "50000000-0000-4000-8000-000000000005";
+    const path = ["documents", id, "viewer"];
+    const response = await proxyBackendRequest(
+      new NextRequest(`https://brintellio.example/api/backend/v1/${path.join("/")}?page=1`), path,
+    );
+    expect(response.status).toBe(200);
+    expect((await response.json()).data.viewer.text).toHaveLength(pageText.length);
+  }, 15_000);
+
   it("allows only the authenticated feature-contract routes through the same-origin BFF", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    useProductionBackend();
     mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
     const backendFetch = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ data: {} }), {
       status: 200,
@@ -177,9 +267,12 @@ describe("same-origin backend session BFF", () => {
       { method: "POST", path: ["assistant", "conversations", conversationId, "messages"], body: JSON.stringify({ content: "Summarize this." }) },
       { method: "GET", path: ["assistant", "tasks", id], query: `?conversationId=${conversationId}` },
       { method: "POST", path: ["assistant", "tasks", id, "retry"], body: JSON.stringify({ clientRequestId: id }) },
+      { method: "POST", path: ["assistant", "tasks", id, "cancel"], body: JSON.stringify({ reason: "user_requested", conversationId }) },
       { method: "GET", path: ["translate", "capabilities"] },
+      { method: "GET", path: ["translate"] },
       { method: "POST", path: ["translate"], body: JSON.stringify({ text: "Hello", sourceLanguage: "en", targetLanguage: "fr", mode: "translate" }) },
       { method: "GET", path: ["translate", id] },
+      { method: "POST", path: ["translate", id, "cancel"], body: JSON.stringify({ reason: "user_requested" }) },
       { method: "GET", path: ["audio", "library"] },
       { method: "PUT", path: ["audio", "history", id], body: JSON.stringify({ positionSeconds: 10, durationSeconds: 100, completed: false }) },
       { method: "GET", path: ["alerts"] },
@@ -221,8 +314,7 @@ describe("same-origin backend session BFF", () => {
   });
 
   it("passes private document content as a bounded PDF response", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    useProductionBackend();
     mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
     vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response(new Uint8Array([37, 80, 68, 70]), {
       status: 200,
@@ -258,8 +350,7 @@ describe("same-origin backend SSE transport", () => {
   }
 
   it("passes SSE chunks through without buffering and cancels upstream when the client stops reading", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    useProductionBackend();
     mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
     let cancelled = false;
     const backendFetch = vi.fn<typeof fetch>(async () => new Response(new ReadableStream<Uint8Array>({
@@ -290,8 +381,7 @@ describe("same-origin backend SSE transport", () => {
   });
 
   it("rejects unapproved paths and non-SSE backend responses", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    useProductionBackend();
     mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
     const backendFetch = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ data: {} }), {
       status: 200,
@@ -307,8 +397,7 @@ describe("same-origin backend SSE transport", () => {
   });
 
   it("enforces the stream byte cap even when the upstream omits content-length", async () => {
-    vi.stubEnv("NODE_ENV", "production");
-    vi.stubEnv("BACKEND_API_ORIGIN", "https://api.brintellio.example");
+    useProductionBackend();
     mocks.createSupabaseServerClient.mockResolvedValue(authenticatedClient());
     let cancelled = false;
     vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response(new ReadableStream<Uint8Array>({

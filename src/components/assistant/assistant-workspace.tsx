@@ -165,12 +165,14 @@ export function AssistantWorkspace() {
   const [streamFollowUps, setStreamFollowUps] = useState<string[]>([]);
   const [taskStatusText, setTaskStatusText] = useState("");
   const [activeTask, setActiveTask] = useState<ActiveTask | null>(null);
+  const [taskCancelable, setTaskCancelable] = useState(false);
   const [taskStatusError, setTaskStatusError] = useState("");
   const [taskStatusRefresh, setTaskStatusRefresh] = useState(0);
   const [retryTask, setRetryTask] = useState<ActiveTask | null>(null);
   const [chatError, setChatError] = useState("");
   const [retryRequest, setRetryRequest] = useState<PendingMessage | null>(null);
   const [newConversationBusy, setNewConversationBusy] = useState(false);
+  const [cancellingTask, setCancellingTask] = useState(false);
   const [newConversationError, setNewConversationError] = useState("");
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [attachmentOpen, setAttachmentOpen] = useState(false);
@@ -278,11 +280,13 @@ export function AssistantWorkspace() {
         if (!task) throw new Error("response");
         if (stopped) return;
         if (task.status === "queued" || task.status === "running") {
+          setTaskCancelable(task.cancel);
           setTaskStatusError("");
           setSendStatus(task.status);
           setTaskStatusText(task.status === "queued" ? "The assistant service queued this response." : "The assistant service is preparing this response.");
           timer = setTimeout(() => void poll(), 2000);
         } else if (task.status === "completed" && task.message) {
+          setTaskCancelable(false);
           setMessages((current) => [...current, task.message as AssistantMessage]);
           setActiveTask(null);
           setTaskStatusError("");
@@ -293,6 +297,7 @@ export function AssistantWorkspace() {
           setRetryRequest(null);
           setListRefreshKey((value) => value + 1);
         } else {
+          setTaskCancelable(false);
           setActiveTask(null);
           setTaskStatusError("");
           setSendStatus("idle");
@@ -431,6 +436,7 @@ export function AssistantWorkspace() {
           const task = parseAssistantTask(payload, request.conversationId, taskId);
           if (!task || (task.status !== "queued" && task.status !== "running")) throw new Error("response");
           setTaskStatusError("");
+          setTaskCancelable(false);
           setActiveTask({ task, request });
           setSendStatus(task.status);
           setTaskStatusText(task.status === "queued" ? "The assistant service queued this response." : "The assistant service is preparing this response.");
@@ -473,6 +479,27 @@ export function AssistantWorkspace() {
     setTaskStatusRefresh((value) => value + 1);
   }
 
+  async function cancelActiveTask() {
+    if (!activeTask || !taskCancelable || cancellingTask) return;
+    setCancellingTask(true);
+    setTaskStatusError("");
+    try {
+      const response = await fetch(`/api/v1/assistant/tasks/${encodeURIComponent(activeTask.task.taskId)}/cancel`, {
+        method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "user_requested", conversationId: activeTask.task.conversationId }),
+      });
+      if (!response.ok) throw new Error(statusReason(response.status));
+      const task = parseAssistantTask(await response.json(), activeTask.task.conversationId, activeTask.task.taskId);
+      if (!task) throw new Error("response");
+      setTaskCancelable(task.cancel);
+      setActiveTask({ task, request: activeTask.request });
+    } catch (error) {
+      setTaskStatusError(assistantTaskStatusError(errorCode(error)));
+    } finally {
+      setCancellingTask(false);
+    }
+  }
+
   function updateMessageDraft(value: string) {
     setDraftPromptError("");
     setMessageDraft(value);
@@ -507,6 +534,7 @@ export function AssistantWorkspace() {
       const taskId = isRecord(raw) && isRecord(raw.data) && typeof raw.data.taskId === "string" ? raw.data.taskId : "";
       const task = parseAssistantTask(raw, retryTask.request.conversationId, taskId);
       if (!task || (task.status !== "queued" && task.status !== "running")) throw new Error("response");
+      setTaskCancelable(false);
       setActiveTask({ task, request: retryTask.request });
       setSendStatus(task.status);
       setTaskStatusText(task.status === "queued" ? "The assistant service queued this response." : "The assistant service is preparing this response.");
@@ -595,7 +623,7 @@ export function AssistantWorkspace() {
             {sendStatus === "streaming" && <article aria-label="Streaming assistant response" className="mr-auto w-fit max-w-[96%] rounded-xl border border-border bg-card p-3 shadow-sm sm:max-w-[82%] sm:p-4"><p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.1em] text-primary">Assistant response · streaming</p>{streamDraft && <p className="whitespace-pre-wrap break-words text-sm leading-7 [overflow-wrap:anywhere]">{streamDraft}</p>}{!streamDraft && <p role="status" className="text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="mr-2 inline size-4 animate-spin" />Waiting for the assistant service...</p>}{streamCitations.length > 0 && <p className="mt-2 text-xs text-muted-foreground">{streamCitations.length} source reference(s) received</p>}{streamFollowUps.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Follow-up suggestions will be available when the response completes.</p>}</article>}
           </div>}
 
-          {taskStatusText && <p role="status" className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{taskStatusText}</p>}
+          {taskStatusText && <div className="mt-3 flex flex-wrap items-center gap-3"><p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle aria-hidden="true" className="size-4 animate-spin" />{taskStatusText}</p>{taskCancelable && <Button type="button" variant="outline" size="sm" disabled={cancellingTask} onClick={() => void cancelActiveTask()}>{cancellingTask ? "Cancelling..." : "Cancel response"}</Button>}</div>}
           {chatError && <div role="alert" className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><p>{chatError}</p>{retryRequest && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={busy} onClick={() => void sendRequest(retryRequest)}><RotateCcw aria-hidden="true" />Retry message</Button>}{retryTask && <Button type="button" variant="outline" size="sm" className="mt-2" disabled={busy} onClick={() => void retryFailedTask()}><RotateCcw aria-hidden="true" />Retry answer</Button>}</div>}
           {taskStatusError && <div role="alert" className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"><p>{taskStatusError}</p><Button type="button" variant="outline" size="sm" className="mt-2" disabled={sendStatus !== "idle"} onClick={retryTaskStatus}><RotateCcw aria-hidden="true" />Retry status check</Button></div>}
           {copyStatus === "error" && <p role="status" className="mt-2 text-xs text-muted-foreground">Clipboard access is unavailable. Select the response text to copy it.</p>}

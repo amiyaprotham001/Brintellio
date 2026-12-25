@@ -1,5 +1,6 @@
 "use client";
 
+import { fetchApi as fetch } from "@/lib/api/client";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTheme } from "next-themes";
 import { Monitor, Moon, Sun } from "lucide-react";
@@ -12,6 +13,7 @@ import { PageHeader } from "@/components/shell/page-header";
 import { useShellAccountProfile, useUpdateShellAccountName } from "@/components/shell/application-shell";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { passwordUpdateSchema, profileUpdateSchema } from "@/lib/auth/schemas";
+import { billingCheckoutResponseSchema, billingPlansSchema, billingPortalResponseSchema, billingStateSchema } from "@/lib/api/billing-contract";
 import { fetchApi } from "@/lib/api/client";
 
 export type AccountProfile = { email: string | null; emailVerified: boolean; fullName: string };
@@ -22,17 +24,6 @@ const unavailableSections = [
   ["Connected AI providers", "Provider connection and credential controls are not available."],
   ["Data export", "A downloadable account export is not available."],
 ] as const;
-
-const billingStateSchema = z.object({
-  planId: z.string().nullable(),
-  status: z.string(),
-  currentPeriodEnd: z.string().nullable(),
-  cancelAtPeriodEnd: z.boolean(),
-  byokEligible: z.boolean(),
-}).strict();
-const billingPlansSchema = z.object({
-  plans: z.array(z.object({ planId: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/) }).strict()),
-}).strict();
 
 function settingsId(title: string) {
   return `settings-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
@@ -67,14 +58,14 @@ function BillingStatusSection() {
     setOffers({ kind: "loading" });
     void (async () => {
       try {
-        const response = await fetchApi("/api/v1/billing/state");
+        const response = await fetchApi("/api/backend/v1/billing/state");
         if (!response.ok) throw new Error("BILLING_STATE_UNAVAILABLE");
         const parsed = billingStateSchema.safeParse(await response.json());
         if (!parsed.success) throw new Error("BILLING_STATE_INVALID");
         if (active) setState({ kind: "ready", value: parsed.data });
         if (parsed.data.status === "free") {
           try {
-            const plansResponse = await fetchApi("/api/v1/billing/plans");
+            const plansResponse = await fetchApi("/api/backend/v1/billing/plans");
             const available = plansResponse.ok ? billingPlansSchema.safeParse(await plansResponse.json()) : null;
             if (active) setOffers({ kind: "ready", plans: available?.success ? available.data.plans.map((plan) => plan.planId) : [] });
           } catch {
@@ -93,9 +84,9 @@ function BillingStatusSection() {
     if (portalState === "opening") return;
     setPortalState("opening");
     try {
-      const response = await fetchApi("/api/v1/billing/portal", { method: "POST" });
+      const response = await fetchApi("/api/backend/v1/billing/portal", { method: "POST" });
       if (!response.ok) throw new Error("PORTAL_UNAVAILABLE");
-      const payload = z.object({ url: z.string().url() }).strict().parse(await response.json());
+      const payload = billingPortalResponseSchema.parse(await response.json());
       const url = new URL(payload.url);
       if (url.protocol !== "https:" || !(url.hostname === "polar.sh" || url.hostname.endsWith(".polar.sh"))
         || url.username || url.password) throw new Error("PORTAL_URL_INVALID");
@@ -112,12 +103,12 @@ function BillingStatusSection() {
     setCheckoutPlan(planId);
     setCheckoutError(false);
     try {
-      const response = await fetchApi("/api/v1/billing/checkout", {
+      const response = await fetchApi("/api/backend/v1/billing/checkout", {
         method: "POST",
         body: JSON.stringify({ planId }),
       });
       if (!response.ok) throw new Error("CHECKOUT_UNAVAILABLE");
-      const payload = z.object({ url: z.string().url() }).strict().parse(await response.json());
+      const payload = billingCheckoutResponseSchema.parse(await response.json());
       const url = new URL(payload.url);
       if (url.protocol !== "https:" || !(url.hostname === "polar.sh" || url.hostname.endsWith(".polar.sh"))
         || url.username || url.password) throw new Error("CHECKOUT_URL_INVALID");

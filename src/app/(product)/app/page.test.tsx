@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import OverviewPage from "./page";
 
 const workspace = { data: { workspace: { id: "workspace-1", name: "Personal workspace", description: null, type: "personal", actions: { createProject: true } }, projects: [] } };
@@ -21,7 +22,7 @@ function installFetch(responses: Record<string, unknown> = emptyResponses) {
       ? { ok: false, status: 404, json: async () => ({}) }
       : { ok: true, status: 200, json: async () => payload });
   });
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
   return fetchMock;
 }
 

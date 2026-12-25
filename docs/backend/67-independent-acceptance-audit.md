@@ -1,5 +1,7 @@
 # Independent Brintellio Final Acceptance Audit
 
+> **Historical acceptance snapshot (2026-12-17):** This audit's App Service B1 versus VM and active-host findings are superseded by the 2026-12-23 owner decision. Use `docs/production/13-remediation-and-acceptance-report.md` for current source-verified release acceptance and `docs/production/07-deployment-authority-and-release-contract.md` for current targets.
+
 **Audit date:** 2026-12-17  
 **Disposition: FAIL**  
 **Scope:** current working tree, owner requirements, implementation, migrations, configuration, selected tests and current-run browser attempt. This audit does not rely on prior completion summaries as proof. No production or hosted service was contacted; no secret values were read; no resources were provisioned.

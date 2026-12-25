@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import { SettingsWorkspace } from "./settings-workspace";
 
 const mocks = vi.hoisted(() => ({ setTheme: vi.fn(), updateAccountProfile: vi.fn(), updateAccountPassword: vi.fn(), signOut: vi.fn() }));
@@ -13,7 +14,7 @@ beforeEach(() => {
   mocks.updateAccountProfile.mockResolvedValue({ success: "Your profile was updated." });
   mocks.updateAccountPassword.mockResolvedValue({ success: "Your password was changed." });
   mocks.signOut.mockResolvedValue({});
-  vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => new Response("{}", { status: 503 })));
+  vi.stubGlobal("fetch", logicalApiPathFetch(vi.fn<typeof fetch>(async () => new Response("{}", { status: 503 }))));
 });
 
 const profile = { email: "person@example.test", emailVerified: true, fullName: "Avery Example" };
@@ -75,7 +76,7 @@ describe("Settings workspace", () => {
     expect(within(billing).getByText("active")).toBeDefined();
     expect(within(billing).getByRole("button", { name: "Manage subscription" })).toBeDefined();
     expect(within(billing).queryByRole("button", { name: /checkout|subscribe/i })).toBeNull();
-    expect(fetchMock).toHaveBeenCalledWith("/api/v1/billing/state", expect.objectContaining({ cache: "no-store" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/backend/v1/billing/state", expect.objectContaining({ cache: "no-store" }));
   });
 
   it("shows checkout only for plans returned by the authenticated billing service", async () => {
@@ -87,13 +88,54 @@ describe("Settings workspace", () => {
 
     const billing = screen.getByRole("region", { name: "Usage and subscription" });
     expect(await within(billing).findByRole("button", { name: "Choose pro" })).toBeDefined();
-    expect(fetchMock).toHaveBeenCalledWith("/api/v1/billing/plans", expect.objectContaining({ cache: "no-store" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/backend/v1/billing/plans", expect.objectContaining({ cache: "no-store" }));
+  });
+
+  it("submits checkout to the billing BFF route with the selected server-approved plan", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      if (String(input) === "/api/backend/v1/billing/plans") return Response.json({ plans: [{ planId: "pro" }] });
+      if (String(input) === "/api/backend/v1/billing/state") {
+        return Response.json({ planId: "free", status: "free", currentPeriodEnd: null, cancelAtPeriodEnd: false, byokEligible: false });
+      }
+      return new Response(null, { status: 503 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SettingsWorkspace initialProfile={profile} />);
+
+    const billing = screen.getByRole("region", { name: "Usage and subscription" });
+    await user.click(await within(billing).findByRole("button", { name: "Choose pro" }));
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/backend/v1/billing/checkout", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ planId: "pro" }),
+    }));
+    expect((await within(billing).findByRole("alert")).textContent).toContain("could not be started");
+  });
+
+  it("opens the customer portal through the authenticated billing BFF route", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({
+      planId: "pro",
+      status: "active",
+      currentPeriodEnd: null,
+      cancelAtPeriodEnd: false,
+      byokEligible: true,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SettingsWorkspace initialProfile={profile} />);
+
+    const billing = screen.getByRole("region", { name: "Usage and subscription" });
+    await user.click(await within(billing).findByRole("button", { name: "Manage subscription" }));
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/backend/v1/billing/portal", expect.objectContaining({ method: "POST" }));
+    expect((await within(billing).findByRole("alert")).textContent).toContain("customer portal is unavailable");
   });
 
   it("requires exact confirmation, queues deletion, and signs out", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
-    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
     render(<SettingsWorkspace initialProfile={profile} />);
 
     await user.click(screen.getByRole("button", { name: "Delete account" }));
@@ -104,7 +146,7 @@ describe("Settings workspace", () => {
     expect(confirm.disabled).toBe(false);
     await user.click(confirm);
 
-    expect(fetchMock).toHaveBeenCalledWith("/api/backend/v1/account/deletion", expect.objectContaining({
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/account/deletion", expect.objectContaining({
       method: "POST",
       body: JSON.stringify({ confirmation: "DELETE MY ACCOUNT" }),
     }));
@@ -114,7 +156,7 @@ describe("Settings workspace", () => {
 
   it("does not sign out when deletion request could not be queued", async () => {
     const user = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+    vi.stubGlobal("fetch", logicalApiPathFetch(vi.fn().mockResolvedValue({ ok: false })));
     render(<SettingsWorkspace initialProfile={profile} />);
     await user.click(screen.getByRole("button", { name: "Delete account" }));
     await user.type(screen.getByRole("textbox", { name: "Deletion confirmation" }), "DELETE MY ACCOUNT");

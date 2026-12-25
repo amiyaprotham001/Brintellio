@@ -40,7 +40,7 @@ describe("clean ordered Supabase migration chain", () => {
 
     const migrationDirectory = new URL("../../../supabase/migrations/", import.meta.url);
     const migrationFiles = (await readdir(migrationDirectory)).filter((file) => file.endsWith(".sql")).sort();
-    expect(migrationFiles).toHaveLength(14);
+    expect(migrationFiles).toHaveLength(19);
     for (const migrationFile of migrationFiles) {
       await database.exec(await readFile(new URL(migrationFile, migrationDirectory), "utf8"));
     }
@@ -121,8 +121,10 @@ describe("clean ordered Supabase migration chain", () => {
     for (const tableName of [
       "personal_workspaces", "projects", "ai_usage_events", "storage_assets", "personal_collections",
       "personal_annotations", "background_jobs", "billing_plan_catalog", "ai_usage_reservations",
-      "ai_feature_workflows", "ai_assistant_conversations", "ai_assistant_messages",
+      "ai_feature_workflows", "ai_feature_workflow_retries", "ai_assistant_conversations", "ai_assistant_messages",
+      "background_job_type_policies",
       "audio_playback_progress", "content_alerts", "content_alert_history",
+      "content_sources", "content_articles", "content_topics", "content_article_topics", "content_topic_follows", "content_digest_entries",
     ]) {
       expect(tables.rows.map(({ table_name }) => table_name)).toContain(tableName);
     }
@@ -133,18 +135,220 @@ describe("clean ordered Supabase migration chain", () => {
 
     const securedTables = await database.query<{ table_name: string; relrowsecurity: boolean }>(`
       select tables.table_name, classes.relrowsecurity
-      from (values ('projects'), ('storage_assets')) as tables(table_name)
+      from (values ('projects'), ('storage_assets'), ('content_sources'), ('content_articles'), ('content_topics'), ('content_article_topics'), ('content_topic_follows'), ('content_digest_entries')) as tables(table_name)
       join pg_class classes on classes.oid = format('public.%I', tables.table_name)::regclass
     `);
-    expect(securedTables.rows).toEqual([
-      { table_name: "projects", relrowsecurity: true },
-      { table_name: "storage_assets", relrowsecurity: true },
-    ]);
+    expect(securedTables.rows).toHaveLength(8);
+    expect(securedTables.rows.every(({ relrowsecurity }) => relrowsecurity)).toBe(true);
     const grants = await database.query<{ anon_can_read: boolean; authenticated_can_read: boolean }>(`
       select has_table_privilege('anon', 'public.projects', 'select') as anon_can_read,
         has_table_privilege('authenticated', 'public.projects', 'select') as authenticated_can_read
     `);
     expect(grants.rows).toEqual([{ anon_can_read: false, authenticated_can_read: true }]);
+  });
+
+  it("keeps Discover source metadata private and scopes follows and persisted digests by workspace owner", async () => {
+    const sourceId = "91000000-0000-4000-8000-000000000001";
+    const articleId = "91000000-0000-4000-8000-000000000002";
+    const topicId = "91000000-0000-4000-8000-000000000003";
+    await database.query(`insert into public.content_sources (
+      id, provider_id, name, source_type, website_url, feed_url, license_review_status, license_id,
+      attribution, rights_verified_at, enabled
+    ) values ($1, 'rss', 'Approved Publisher', 'publisher', 'https://publisher.example', 'https://publisher.example/feed.xml',
+      'approved', 'publisher-terms-v1', 'Publisher-provided attribution', now(), true)`, [sourceId]);
+    await database.query("insert into public.content_topics (id, slug, name) values ($1, 'public-health', 'Public health')", [topicId]);
+    await database.query(`insert into public.content_articles (
+      id, source_id, provider_record_id, canonical_url, title, retrieved_at, expires_at, canonical_record
+    ) values ($1, $2, 'entry-1', 'https://publisher.example/story', 'A sourced story', now(), now() + interval '30 days', '{}'::jsonb)`, [articleId, sourceId]);
+    await database.query("insert into public.content_article_topics (article_id, topic_id) values ($1, $2)", [articleId, topicId]);
+    await database.query("insert into public.content_topic_follows (owner_id, workspace_id, topic_id) values ($1, $2, $3)", [actorA, workspaceA, topicId]);
+    await database.query(`insert into public.content_digest_entries (owner_id, workspace_id, article_id, summary_text, expires_at)
+      values ($1, $2, $3, 'Publisher-provided excerpt', now() + interval '30 days')`, [actorA, workspaceA, articleId]);
+
+    const sourceAccess = await database.query<{ can_read: boolean }>("select has_table_privilege('authenticated', 'public.content_sources', 'select') as can_read");
+    expect(sourceAccess.rows).toEqual([{ can_read: false }]);
+    const ownData = await asActor(actorA, async () => database.query<{ follows: number; digests: number }>(`
+      select (select count(*)::integer from public.content_topic_follows) as follows,
+        (select count(*)::integer from public.content_digest_entries) as digests
+    `));
+    expect(ownData.rows).toEqual([{ follows: 1, digests: 1 }]);
+    const foreignData = await asActor(actorB, async () => database.query<{ follows: number; digests: number }>(`
+      select (select count(*)::integer from public.content_topic_follows) as follows,
+        (select count(*)::integer from public.content_digest_entries) as digests
+    `));
+    expect(foreignData.rows).toEqual([{ follows: 0, digests: 0 }]);
+  });
+
+  it("atomically persists Research tasks, enqueues reference-only jobs, and scopes retries and cancellation", async () => {
+    const requestId = "80000000-0000-4000-8000-000000000008";
+    const retryId = "80000000-0000-4000-8000-000000000009";
+    const hash = "a".repeat(64);
+    await database.exec("set role service_role");
+    const accepted = await database.query<{ workflow_id: string; job_id: string; status: string }>(
+      "select * from public.enqueue_research_workflow($1, $2, $3, $4::jsonb)",
+      [actorA, requestId, hash, JSON.stringify({ question: "What does the evidence say about this topic?", depth: "standard" })],
+    );
+    const workflowId = accepted.rows[0]?.workflow_id;
+    const jobId = accepted.rows[0]?.job_id;
+    expect(accepted.rows[0]).toMatchObject({ status: "queued" });
+    const job = await database.query<{ input_ref: Record<string, unknown>; status: string }>(
+      "select input_ref, status from public.background_jobs where id = $1", [jobId],
+    );
+    expect(job.rows[0]).toEqual({ input_ref: { workflowId }, status: "queued" });
+
+    const repeated = await database.query<{ job_id: string }>(
+      "select * from public.enqueue_research_workflow($1, $2, $3, $4::jsonb)",
+      [actorA, requestId, hash, JSON.stringify({ question: "What does the evidence say about this topic?", depth: "standard" })],
+    );
+    expect(repeated.rows[0]?.job_id).toBe(jobId);
+    await expect(database.query(
+      "select * from public.enqueue_research_workflow($1, $2, $3, $4::jsonb)",
+      [actorA, requestId, "b".repeat(64), JSON.stringify({ question: "different" })],
+    )).rejects.toThrow();
+
+    await database.query("update public.ai_feature_workflows set status = 'failed' where id = $1", [workflowId]);
+    const retry = await database.query<{ request_research_retry: string }>(
+      "select public.request_research_retry($1, $2, $3)", [actorA, workflowId, retryId],
+    );
+    expect(retry.rows[0]?.request_research_retry).toBe(workflowId);
+    const retried = await database.query<{ status: string }>("select status from public.ai_feature_workflows where id = $1", [workflowId]);
+    expect(retried.rows[0]?.status).toBe("queued");
+    const foreignCancel = await database.query<{ cancel_research_workflow: string | null }>(
+      "select public.cancel_research_workflow($1, $2)", [actorB, workflowId],
+    );
+    expect(foreignCancel.rows[0]?.cancel_research_workflow).toBeNull();
+    const cancelled = await database.query<{ cancel_research_workflow: string }>(
+      "select public.cancel_research_workflow($1, $2)", [actorA, workflowId],
+    );
+    expect(cancelled.rows[0]?.cancel_research_workflow).toBe(workflowId);
+    const finalState = await database.query<{ status: string }>("select status from public.ai_feature_workflows where id = $1", [workflowId]);
+    expect(finalState.rows[0]?.status).toBe("cancelled");
+    await database.exec("reset role");
+  });
+
+  it("atomically persists Verify tasks and only accepts verdict writes from their active leased job", async () => {
+    const requestId = "81000000-0000-4000-8000-000000000008";
+    const hash = "d".repeat(64);
+    const workerId = "82000000-0000-4000-8000-000000000008";
+    await database.exec("set role service_role");
+    const accepted = await database.query<{ workflow_id: string; job_id: string; status: string }>(
+      "select * from public.enqueue_verification_workflow($1, $2, $3, $4::jsonb)",
+      [actorA, requestId, hash, JSON.stringify({ claim: "A claim with enough content to verify." })],
+    );
+    const workflowId = accepted.rows[0]?.workflow_id;
+    const jobId = accepted.rows[0]?.job_id;
+    expect(accepted.rows[0]).toMatchObject({ status: "queued" });
+    const job = await database.query<{ job_type: string; input_ref: Record<string, unknown> }>(
+      "select job_type, input_ref from public.background_jobs where id = $1", [jobId],
+    );
+    expect(job.rows[0]).toEqual({ job_type: "verification", input_ref: { workflowId } });
+    const executeGrants = await database.query<{ authenticated_can_enqueue: boolean; authenticated_can_set_state: boolean }>(`
+      select has_function_privilege('authenticated', 'public.enqueue_verification_workflow(uuid, uuid, text, jsonb)', 'execute') as authenticated_can_enqueue,
+        has_function_privilege('authenticated', 'public.set_verification_workflow_state(uuid, uuid, uuid, text, jsonb, text)', 'execute') as authenticated_can_set_state
+    `);
+    expect(executeGrants.rows).toEqual([{ authenticated_can_enqueue: false, authenticated_can_set_state: false }]);
+    const replay = await database.query<{ workflow_id: string; job_id: string }>(
+      "select * from public.enqueue_verification_workflow($1, $2, $3, $4::jsonb)",
+      [actorA, requestId, hash, JSON.stringify({ claim: "A claim with enough content to verify." })],
+    );
+    expect(replay.rows[0]).toMatchObject({ workflow_id: workflowId, job_id: jobId });
+    await expect(database.query(
+      "select * from public.enqueue_verification_workflow($1, $2, $3, $4::jsonb)",
+      [actorA, requestId, "e".repeat(64), JSON.stringify({ claim: "A different claim with enough content." })],
+    )).rejects.toThrow();
+
+    await database.query(`update public.background_jobs set status = 'running', lease_owner = $2,
+      lease_expires_at = now() + interval '5 minutes', started_at = now(), attempts = 1 where id = $1`, [jobId, workerId]);
+    const persisted = await database.query<{ set_verification_workflow_state: boolean }>(
+      "select public.set_verification_workflow_state($1, $2, $3, 'completed_with_limitations', $4::jsonb, null)",
+      [workflowId, jobId, workerId, JSON.stringify({ assessment: "mixed", confidence: "low", sources: [], evidence: [] })],
+    );
+    expect(persisted.rows[0]?.set_verification_workflow_state).toBe(true);
+    const terminal = await database.query<{ status: string; result: Record<string, unknown> }>(
+      "select status, result from public.ai_feature_workflows where id = $1", [workflowId],
+    );
+    expect(terminal.rows[0]).toMatchObject({ status: "completed_with_limitations", result: { assessment: "mixed", confidence: "low" } });
+    const lateWrite = await database.query<{ set_verification_workflow_state: boolean }>(
+      "select public.set_verification_workflow_state($1, $2, $3, 'completed', $4::jsonb, null)",
+      [workflowId, jobId, workerId, JSON.stringify({ assessment: "supported" })],
+    );
+    expect(lateWrite.rows[0]?.set_verification_workflow_state).toBe(false);
+    await database.query("update public.background_jobs set status = 'succeeded', lease_owner = null, lease_expires_at = null, finished_at = now() where id = $1", [jobId]);
+    await database.exec("reset role");
+  });
+
+  it("atomically persists assistant messages and translation history under leased feature jobs", async () => {
+    const conversationKey = "83000000-0000-4000-8000-000000000008";
+    const assistantRequestId = "84000000-0000-4000-8000-000000000008";
+    const assistantMessageId = "85000000-0000-4000-8000-000000000008";
+    const translationRequestId = "86000000-0000-4000-8000-000000000008";
+    const workerId = "87000000-0000-4000-8000-000000000008";
+    await database.exec("set role service_role");
+
+    const created = await database.query<{ create_ai_assistant_conversation: string }>(
+      "select public.create_ai_assistant_conversation($1, $2, $3, 'general', '[]'::jsonb)",
+      [actorA, conversationKey, "a".repeat(64)],
+    );
+    const conversationId = created.rows[0]?.create_ai_assistant_conversation;
+    expect(conversationId).toBeTruthy();
+    const assistantInput = { content: "Explain this concept.", contextType: "general", contextRefs: [] };
+    const assistant = await database.query<{ workflow_id: string; job_id: string; status: string }>(
+      "select * from public.enqueue_assistant_workflow($1, $2, $3, $4, $5::jsonb)",
+      [actorA, conversationId, assistantRequestId, "b".repeat(64), JSON.stringify(assistantInput)],
+    );
+    const assistantWorkflowId = assistant.rows[0]?.workflow_id;
+    const assistantJobId = assistant.rows[0]?.job_id;
+    expect(assistant.rows[0]).toMatchObject({ status: "queued" });
+    const assistantMessages = await database.query<{ role: string; content: string }>(
+      "select role, content from public.ai_assistant_messages where conversation_id = $1 order by created_at", [conversationId],
+    );
+    expect(assistantMessages.rows).toEqual([{ role: "user", content: "Explain this concept." }]);
+    const replay = await database.query<{ workflow_id: string }>(
+      "select * from public.enqueue_assistant_workflow($1, $2, $3, $4, $5::jsonb)",
+      [actorA, conversationId, assistantRequestId, "b".repeat(64), JSON.stringify(assistantInput)],
+    );
+    expect(replay.rows[0]?.workflow_id).toBe(assistantWorkflowId);
+    const denied = await database.query<{ cancel_ai_feature_workflow: string | null }>(
+      "select public.cancel_ai_feature_workflow($1, $2, 'assistant', 'assistant')", [actorB, assistantWorkflowId],
+    );
+    expect(denied.rows[0]?.cancel_ai_feature_workflow).toBeNull();
+
+    await database.query(`update public.background_jobs set status = 'running', lease_owner = $2,
+      lease_expires_at = now() + interval '5 minutes', started_at = now(), attempts = 1 where id = $1`, [assistantJobId, workerId]);
+    const assistantSaved = await database.query<{ set_assistant_workflow_state: boolean }>(
+      "select public.set_assistant_workflow_state($1, $2, $3, 'completed', $4::jsonb, null, $5)",
+      [assistantWorkflowId, assistantJobId, workerId, JSON.stringify({ assistantMessage: { id: assistantMessageId, role: "assistant", content: "A grounded explanation.", citations: [], followUpPrompts: [] } }), assistantMessageId],
+    );
+    expect(assistantSaved.rows[0]?.set_assistant_workflow_state).toBe(true);
+    const savedAssistantMessages = await database.query<{ role: string; content: string }>(
+      "select role, content from public.ai_assistant_messages where conversation_id = $1 order by created_at, id", [conversationId],
+    );
+    expect(savedAssistantMessages.rows.map(({ role }) => role)).toEqual(["user", "assistant"]);
+
+    const translation = await database.query<{ workflow_id: string; job_id: string; status: string }>(
+      "select * from public.enqueue_translation_workflow($1, $2, $3, $4::jsonb)",
+      [actorA, translationRequestId, "c".repeat(64), JSON.stringify({ text: "Hello", sourceLanguage: "en", targetLanguage: "fr", mode: "translate" })],
+    );
+    expect(translation.rows[0]).toMatchObject({ status: "queued" });
+    const translationWorkflowId = translation.rows[0]?.workflow_id;
+    const translationJobId = translation.rows[0]?.job_id;
+    await database.query(`update public.background_jobs set status = 'running', lease_owner = $2,
+      lease_expires_at = now() + interval '5 minutes', started_at = now(), attempts = 1 where id = $1`, [translationJobId, workerId]);
+    const translationSaved = await database.query<{ set_translation_workflow_state: boolean }>(
+      "select public.set_translation_workflow_state($1, $2, $3, 'completed', $4::jsonb)",
+      [translationWorkflowId, translationJobId, workerId, JSON.stringify({ result: { mode: "translate", output: "Bonjour", sourceLanguage: "en", targetLanguage: "fr", style: null } })],
+    );
+    expect(translationSaved.rows[0]?.set_translation_workflow_state).toBe(true);
+    const translationHistory = await database.query<{ status: string; result: Record<string, unknown> }>(
+      "select status, result from public.ai_feature_workflows where id = $1 and owner_id = $2 and feature = 'translate'", [translationWorkflowId, actorA],
+    );
+    expect(translationHistory.rows[0]).toMatchObject({ status: "completed", result: { result: { output: "Bonjour" } } });
+
+    const serviceOnlyFunctions = await database.query<{ authenticated_can_execute: boolean }>(`
+      select has_function_privilege('authenticated', 'public.enqueue_translation_workflow(uuid, uuid, text, jsonb)', 'execute') as authenticated_can_execute
+    `);
+    expect(serviceOnlyFunctions.rows[0]?.authenticated_can_execute).toBe(false);
+    await database.exec("reset role");
   });
 
   it("prevents one authenticated user from reading, updating, or deleting another user's project", async () => {
@@ -375,6 +579,56 @@ describe("clean ordered Supabase migration chain", () => {
       .toEqual([{ status: "queued", attempts: 0, lease_owner: null }]);
     expect((await database.query("select status from public.storage_assets where id = $1", [releaseDocumentId])).rows)
       .toEqual([{ status: "queued" }]);
+  });
+
+  it("retries only the authenticated owner's failed document with a verified stored object", async () => {
+    const retryAssetId = "cc000000-0000-4000-8000-00000000000c";
+    const retryJobId = "cd000000-0000-4000-8000-00000000000d";
+    const filename = "retry.txt";
+    const objectKey = `${actorA}/${workspaceA}/${retryAssetId}/${filename}`;
+    await database.query(
+      `insert into public.storage_quota_limits (owner_id, workspace_id, max_bytes)
+       values ($1, $2, 1000) on conflict (owner_id, workspace_id) do nothing`,
+      [actorA, workspaceA],
+    );
+    await database.query(
+      `insert into public.storage_assets (
+         id, owner_id, workspace_id, provider_id, bucket, object_key, kind, privacy,
+         original_filename, declared_mime_type, expected_bytes, status
+       ) values ($1, $2, $3, 'supabase-storage', 'brintellio-private-assets', $4, 'document', 'private', $5, 'text/plain', 16, 'pending_upload')`,
+      [retryAssetId, actorA, workspaceA, objectKey, filename],
+    );
+    await database.query(
+      `insert into public.storage_quota_reservations (asset_id, owner_id, workspace_id, reserved_bytes, expires_at)
+       values ($1, $2, $3, 16, now() + interval '5 minutes')`,
+      [retryAssetId, actorA, workspaceA],
+    );
+    await database.query("update public.storage_quota_limits set reserved_bytes = reserved_bytes + 16 where owner_id = $1 and workspace_id = $2", [actorA, workspaceA]);
+    await database.query(
+      "insert into storage.objects (bucket_id, name, metadata) values ('brintellio-private-assets', $1, '{\"size\":16,\"mimetype\":\"text/plain\"}')",
+      [objectKey],
+    );
+    await database.query("update public.storage_assets set status = 'failed', failure_code = 'DOCUMENT_PROCESSING_FAILED', processing_version = 'document-v1:clamav-v1:utf8-v1' where id = $1", [retryAssetId]);
+    await database.query(
+      `insert into public.storage_processing_jobs (id, owner_id, workspace_id, asset_id, job_type, processing_version, status, attempts, max_attempts, error_code)
+       values ($1, $2, $3, $4, 'document_process', 'document-v1', 'failed', 3, 3, 'DOCUMENT_PROCESSING_FAILED')`,
+      [retryJobId, actorA, workspaceA, retryAssetId],
+    );
+
+    const foreign = await asActor(actorB, () => database.query("select id from public.retry_failed_document_processing($1)", [retryAssetId]));
+    expect(foreign.rows).toEqual([]);
+    const retried = await asActor(actorA, () => database.query<{ id: string; status: string }>(
+      "select id, status from public.retry_failed_document_processing($1)", [retryAssetId],
+    ));
+    expect(retried.rows).toEqual([{ id: retryAssetId, status: "queued" }]);
+    expect((await database.query("select status, attempts, max_attempts from public.storage_processing_jobs where id = $1", [retryJobId])).rows)
+      .toEqual([{ status: "queued", attempts: 3, max_attempts: 4 }]);
+    expect((await database.query("select status, failure_code from public.storage_assets where id = $1", [retryAssetId])).rows)
+      .toEqual([{ status: "queued", failure_code: null }]);
+    await database.query("update public.storage_processing_jobs set attempts = 5, max_attempts = 5, status = 'failed' where id = $1", [retryJobId]);
+    await database.query("update public.storage_assets set status = 'failed' where id = $1", [retryAssetId]);
+    const exhausted = await asActor(actorA, () => database.query("select id from public.retry_failed_document_processing($1)", [retryAssetId]));
+    expect(exhausted.rows).toEqual([]);
   });
 
   it("rejects credit idempotency keys reused with different amounts", async () => {

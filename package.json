@@ -15,8 +15,10 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "test:e2e:production": "node scripts/test-production-e2e.mjs",
+    "build:cloudflare": "opennextjs-cloudflare build",
     "preview:cloudflare": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
-    "deploy:cloudflare": "opennextjs-cloudflare build && opennextjs-cloudflare deploy"
+    "deploy:cloudflare": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env \"\"",
+    "deploy:cloudflare:preview": "opennextjs-cloudflare build && opennextjs-cloudflare deploy --env preview"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.13",

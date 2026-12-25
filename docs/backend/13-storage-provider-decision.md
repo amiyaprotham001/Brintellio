@@ -1,5 +1,7 @@
 # Storage, Data, Search and Cache Decision
 
+> **Host selection superseded (2026-12-23):** Azure Linux VM is the selected backend host instead of App Service B1. Supabase PostgreSQL/Storage decisions below remain current subject to their validation gates.
+
 **Date:** 2026-12-15  
 **Status:** COMPLETE AND VERIFIED  
 Provider roles are decided for the design; integrations and current terms remain gated. Implementation status: NOT STARTED. No storage service or cache was configured.
@@ -10,7 +12,7 @@ Provider roles are decided for the design; integrations and current terms remain
 - **Business data and schema:** Supabase PostgreSQL.
 - **Object metadata:** PostgreSQL row records owner/workspace, resource relation, provider, bucket/container, opaque object key, checksum, validated media type, byte count, lifecycle, and permissions. Do not store documents/audio binary in Postgres rows.
 - **Migrations:** only reviewed SQL in existing `supabase/migrations/`. Neither frontend nor `/backend` owns a competing Prisma/Drizzle migration directory. Application startup never applies migrations.
-- **Workload:** Azure App Service B1 is stateless API and bounded worker compute, not another database/object store.
+- **Workload:** Azure Linux VM is stateless API and bounded worker compute, not another database/object store. VM size and workload fit are not yet approved or measured.
 
 ## Storage Provider Roles
 

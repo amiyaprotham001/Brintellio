@@ -1,5 +1,7 @@
 # Maintenance And Upgrade Plan
 
+> **Host target updated (2026-12-23):** References to App Service B1 below are historical. Azure Linux VM is the selected backend target; verify the approved VM OS/runtime/region when planning runtime upgrades.
+
 **Prepared:** 2026-12-17  
 **Status:** PROPOSED - NO PRODUCTION SYSTEM OR MAINTENANCE WINDOW VERIFIED  
 **Cadence note:** schedules below are recommendations for owner approval, not existing operations or an SLA.

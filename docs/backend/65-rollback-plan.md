@@ -2,13 +2,13 @@
 
 **Prepared:** 2026-12-17
 **Status:** RUNBOOK PROPOSAL - NOT EXECUTED
-**Target under review:** one Linux `Standard_B2ats_v2` backend VM
+**Selected backend target:** Azure Linux VM; SKU/region remain pending approval
 
 No VM, Key Vault, database, backup vault, DNS record, identity, certificate, monitoring resource, or deployment has been created or changed. This runbook requires owner/platform/security approval and an isolated rehearsal first.
 
 ## Preconditions
 
-- Owner resolves the existing App Service B1 target vs this newly requested VM target; explicitly approves SKU, region, OS image, budget, expected downtime and owner/on-call.
+- The 2026-12-23 owner decision selects Azure Linux VM and supersedes App Service B1. Explicitly approve VM SKU, region, OS image, budget, expected downtime and owner/on-call before provisioning.
 - `docs/backend/66-deployment-approval-checklist.md` gates are signed. Current security audit status is still NOT PASS: High finding SEC-01 and release/test blockers in `docs/backend/61-release-defects.md` remain open. Resolve or explicitly accept only through the appropriate security/privacy authority before production.
 - A supported Node 24 x64 build has passed required checks. Node 26 local results in `docs/backend/62-azure-deployment.md` are exploratory only.
 - Production Supabase project/region/plan, installed schema/migration ledger, RLS and storage are verified from authoritative account evidence. A tested backup exists with an agreed RPO/RTO and restore owner.
@@ -42,7 +42,7 @@ If a migration is destructive or cannot be rolled back safely, stop release. Pre
 5. Point the service to the candidate release using the approved deployment switch. With a single VM and in-place listener, expect a restart/downtime window; do not claim zero downtime or slot swap. A same-host preflight on a private port may be considered only after memory/network use is measured and approval obtained.
 6. Restart systemd once. Confirm bounded startup, listener on loopback, service logs free of secrets, `/health/live` 200, `/health/ready` 200, external TLS probe, and authenticated staging/approved synthetic backend route. A static health response alone is insufficient.
 7. Observe memory, available system memory, CPU/credit metric, event-loop/API latency, outbound failures, DB/Auth availability, service restarts, disk and logs through the full owner-approved observation window. Stop or roll back on safety threshold breach.
-8. Only after backend validation and a separate frontend release approval, configure the fixed BFF `BACKEND_API_ORIGIN` and set `NEXT_PUBLIC_WORKSPACE_API_MODE=bff`. Preserve the current frontend host/workflow and record its independent build/deploy approval. This plan itself makes no frontend change.
+8. Only after backend validation and separate frontend release approval, configure the OpenNext Worker's server-side backend origin and verify the same-origin Next.js BFF. Release the Worker independently using its verified OpenNext artifact.
 9. Mark release active only after owner acceptance and monitoring confirmation. Retain previous package and audit trail for the approved rollback window.
 
 ## Trigger To Abort Or Roll Back

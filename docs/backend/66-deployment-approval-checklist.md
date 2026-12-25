@@ -8,7 +8,9 @@ This checklist is for explicit owner/platform/security approval after evidence i
 
 ## A. Target And Architecture Approval
 
-- [ ] Resolve the conflict with the previously selected App Service B1 backend topology. Approve a VM as the new backend target in writing, or retain the existing target.
+- [x] Backend target: Azure Linux VM selected by owner instruction dated 2026-12-23; this supersedes App Service B1. This records target selection only and is not resource/deployment approval.
+- [ ] Run supported Node 24/Linux OpenNext build and preview; verify Next SSR, middleware, Server Actions, callback, dynamic handlers, authenticated API/BFF, and private caching against isolated services.
+- [ ] Classify the existing untagged public VM before any access/deployment. It is not an approved staging target; NSG currently allows SSH 22 and TCP 2202 from any source. Use a dedicated isolated staging VM or obtain explicit owner approval and a network-hardening change before reusing it.
 - [ ] Approve VM SKU `Standard_B2ats_v2` with clear acceptance that it is 2 vCPU, 1 GiB RAM and 20% burstable CPU baseline; attach representative Linux measurements demonstrating the whole host/application stack fits. Current evidence is only a Windows/Node 26 local health-route test and is not sufficient.
 - [ ] Select region, subscription, resource group, OS distribution/version, architecture, availability/restore requirements, instance count and capacity/quota; verify live availability and price with the resource owner.
 - [ ] Approve complete monthly cost envelope, alerts/budgets, billing owner and maximum spend. The `$6.86/month` figure is VM compute-only in East US and is not a total.
@@ -43,8 +45,8 @@ This checklist is for explicit owner/platform/security approval after evidence i
 - [ ] Configure NSG/host firewall so only approved public TLS ingress reaches the reverse proxy and administrative SSH is restricted to approved management sources; do not expose port 3000 or database ports.
 - [ ] Select and test Linux TLS termination/reverse proxy, origin certificates, HTTPS redirect/HSTS, origin verification, request/body/idle limits, rate controls and renewal monitoring.
 - [ ] Verify health check paths and alerting externally; acknowledge `/health/ready` is currently static and does not verify dependencies.
-- [ ] Keep current frontend hosting, Cloudflare Worker settings, DNS and workflows unchanged. The production frontend host itself is not verified by this preparation.
-- [ ] The source/example now defaults workspace/project calls to BFF and uses loopback only for local development. Before a production frontend release, set the server-only `BACKEND_API_ORIGIN` to the approved HTTPS backend and prove login, token forwarding, origin/error handling and relevant upload flows. Keep an explicit `legacy` override only if a coordinated compatibility rollback is required.
+- [ ] Use active OpenNext/Wrangler settings for Worker preview/deployment; production rollout remains separately approval-gated.
+- [ ] Configure the Worker's server-side backend origin and prove login, token forwarding, origin/error handling and relevant upload flows against an isolated VM target. Keep the VM origin out of browser-visible variables.
 - [ ] Confirm certificate covers browser/frontend-to-edge and edge/BFF-to-backend hops, and that secret/API origin is never exposed to browser bundles.
 
 ## E. Release, Migration, Backup, And Rollback
@@ -72,7 +74,7 @@ Complete by the authorized owner/platform/security approvers after all evidence 
 
 | Decision | Owner entry |
 |---|---|
-| Backend target selected (VM or retain App Service B1) | PENDING |
+| Backend target | Azure Linux VM selected; VM provisioning/deploy NOT approved |
 | Subscription / region / OS / SKU / instance count | PENDING |
 | Monthly maximum spend and alert owner | PENDING |
 | Downtime, SLO, RPO, RTO and traffic profile | PENDING |
@@ -80,9 +82,9 @@ Complete by the authorized owner/platform/security approvers after all evidence 
 | Database migration and backup/restore approver | PENDING |
 | Secret custody / managed identity / rotation owner | PENDING |
 | DNS/TLS/network owner | PENDING |
-| Frontend host remains unchanged? | YES unless separately approved |
+| Frontend target | Cloudflare Workers + OpenNext selected; production deployment NOT approved |
 | Deployment approval and date | **NOT GRANTED BY THIS DOCUMENT** |
 
 ## Final Status
 
-**STOP - do not provision, purchase, deploy, change production resources, change frontend hosting, apply hosted migrations, or switch the frontend API mode.** Current evidence supports preparation only. The requested VM has not been benchmarked on Linux or under a representative workload, full-system costs are unknown, previous topology selected App Service B1, and release/security gates remain open.
+**STOP - do not provision, purchase, deploy, change production resources/DNS, apply hosted migrations, or cut over frontend traffic.** Target selection and local Worker proof are complete, but supported-runtime/integration validation, VM SKU/capacity/cost, release/security gates, and deployment approvals remain open.

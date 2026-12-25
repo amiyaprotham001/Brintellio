@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import { DiscoverFeed } from "./discover-feed";
 
 afterEach(() => {
@@ -33,7 +34,7 @@ function httpResponse(body: unknown, status = 200) {
 
 function installFetch(implementation: (input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>) {
   const fetchMock = vi.fn(implementation);
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
   return fetchMock;
 }
 

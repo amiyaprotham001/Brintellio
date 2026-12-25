@@ -1,5 +1,7 @@
 # Deployment Topology
 
+> **Superseded (2026-12-23):** This document records the former App Service B1 + preserved-host topology. The current target is Cloudflare Workers + OpenNext and Azure Linux VM. Use `docs/production/07-deployment-authority-and-release-contract.md`; this document is retained as historical rationale only.
+
 **Date:** 2026-12-15  
 **Status:** COMPLETE AND VERIFIED  
 The deployment design is complete; no resource exists or was provisioned in this phase.

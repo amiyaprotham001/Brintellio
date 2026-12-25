@@ -53,6 +53,40 @@ describe("Supabase content feature persistence", () => {
     expect(new Headers(init?.headers).get("prefer")).toBe("resolution=merge-duplicates,return=minimal");
   });
 
+  it("lists only ready private generated audio, signed playback URLs, transcripts, and durable resume points", async () => {
+    const sourceId = "50000000-0000-4000-8000-000000000005";
+    const jobId = "60000000-0000-4000-8000-000000000006";
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json([{ id: workspaceId }]))
+      .mockResolvedValueOnce(Response.json([{
+        id: jobId, task: "text_to_speech", source_asset_ids: [sourceId], result_asset_id: assetId, duration_ms: 90_000,
+        transcript_id: null, title: "Budget briefing", resource_type: null, resource_id: null, resource_title: null, created_at: "2026-12-20T12:00:00.000Z",
+      }]))
+      .mockResolvedValueOnce(Response.json([{
+        id: assetId, workspace_id: workspaceId, bucket: "brintellio-private-assets", object_key: `${ownerId}/${workspaceId}/${assetId}/audio.mp3`,
+        original_filename: "audio.mp3", kind: "audio", privacy: "private", status: "ready",
+      }]))
+      .mockResolvedValueOnce(Response.json([{ id: sourceId, workspace_id: workspaceId, original_filename: "Budget.docx", kind: "document", status: "ready" }]))
+      .mockResolvedValueOnce(Response.json([{ asset_id: assetId, position_seconds: 30, duration_seconds: 90, completed: false, last_played_at: "2026-12-21T12:00:00.000Z" }]))
+      .mockResolvedValueOnce(Response.json({ signedURL: `/object/sign/brintellio-private-assets/${ownerId}/${workspaceId}/${assetId}/audio.mp3?token=short` }));
+    const persistence = new SupabaseContentFeaturePersistence(config, fetcher);
+
+    const result = await persistence.listAudioLibrary(ownerId, "user-token", {}) as { data: { items: Array<Record<string, unknown>>; recentlyPlayed: Array<Record<string, unknown>>; continueListening: Array<Record<string, unknown>>; capabilities: Record<string, unknown> }; page: { nextCursor: string | null } };
+
+    expect(result.data.items).toEqual([expect.objectContaining({
+      id: assetId, status: "ready", title: "Budget briefing", audioUrl: `https://project.supabase.co/storage/v1/object/sign/brintellio-private-assets/${ownerId}/${workspaceId}/${assetId}/audio.mp3?token=short`,
+      resource: { type: "document", id: sourceId, title: "Budget.docx" }, durationSeconds: 90, positionSeconds: 30,
+    })]);
+    expect(result.data.recentlyPlayed).toHaveLength(1);
+    expect(result.data.continueListening).toHaveLength(1);
+    expect(result.data.capabilities).toEqual({ queue: false, playbackRates: [1] });
+    expect(result.page.nextCursor).toBeNull();
+    for (const [url, init] of fetcher.mock.calls) {
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer user-token");
+      if (String(url).includes("storage/v1/object/sign")) expect(init?.method).toBe("POST");
+    }
+  });
+
   it("returns persisted alerts without advertising absent scheduling or delivery", async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json([{ id: workspaceId }]))

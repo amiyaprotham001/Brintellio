@@ -1,7 +1,7 @@
 import { isRecord, optionalText, safeHttpUrl, validDate } from "@/lib/discover/contracts";
 import { isNavigableResearchTaskId } from "@/lib/research-task-id";
 
-export type AudioResourceType = "article" | "document" | "research" | "topic";
+export type AudioResourceType = "article" | "document" | "research" | "topic" | "generated";
 export type AudioResource = { type: AudioResourceType; id: string; title: string };
 export type AudioAsset = {
   id: string;
@@ -24,7 +24,7 @@ export type AudioLibrary = {
   nextCursor: string | null;
 };
 
-const resourceTypes: AudioResourceType[] = ["article", "document", "research", "topic"];
+const resourceTypes: AudioResourceType[] = ["article", "document", "research", "topic", "generated"];
 const allowedPlaybackRates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
 export function isSafeAudioId(value: unknown): value is string {

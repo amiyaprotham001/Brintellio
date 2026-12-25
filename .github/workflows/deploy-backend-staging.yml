@@ -1,0 +1,308 @@
+name: Backend VM Staging Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful Backend Linux Release run ID from main
+        required: true
+        type: string
+      source_sha:
+        description: Full 40-character commit SHA from that run
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  attestations: read
+  contents: read
+  deployments: write
+
+concurrency:
+  group: brintellio-backend-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment:
+      name: brintellio-staging
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+      deployments: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      STAGING_DEPLOYMENT_ENABLED: ${{ vars.STAGING_DEPLOYMENT_ENABLED }}
+      STAGING_APPROVALS_CONFIGURED: ${{ vars.STAGING_APPROVALS_CONFIGURED }}
+      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_VM_NAME: ${{ vars.AZURE_VM_NAME }}
+      AZURE_STORAGE_RESOURCE_GROUP: ${{ vars.AZURE_STORAGE_RESOURCE_GROUP }}
+      AZURE_STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT }}
+      AZURE_STORAGE_CONTAINER: ${{ vars.AZURE_STORAGE_CONTAINER }}
+      STAGING_BACKEND_FQDN: ${{ vars.STAGING_BACKEND_FQDN }}
+      STAGING_FRONTEND_ORIGIN: ${{ vars.STAGING_FRONTEND_ORIGIN }}
+      STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
+      STAGING_SUPABASE_PUBLISHABLE_KEY: ${{ vars.STAGING_SUPABASE_PUBLISHABLE_KEY }}
+      STAGING_SMOKE_USER_EMAIL: ${{ secrets.STAGING_SMOKE_USER_EMAIL }}
+      STAGING_SMOKE_USER_PASSWORD: ${{ secrets.STAGING_SMOKE_USER_PASSWORD }}
+    steps:
+      - name: Validate manual release selection
+        run: |
+          set -Eeuo pipefail
+          [[ "${BUILD_RUN_ID}" =~ ^[0-9]+$ ]] || { echo "build_run_id must be numeric." >&2; exit 1; }
+          [[ "${SOURCE_SHA}" =~ ^[0-9a-f]{40}$ ]] || { echo "source_sha must be a full lowercase commit SHA." >&2; exit 1; }
+          run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${BUILD_RUN_ID}")"
+          if ! jq -e --arg sha "${SOURCE_SHA}" '
+            .event == "push" and
+            .head_branch == "main" and
+            .head_sha == $sha and
+            .status == "completed" and
+            .conclusion == "success" and
+            (.path | startswith(".github/workflows/backend-linux.yml@"))
+          ' <<<"${run_json}" >/dev/null; then
+            echo "Selected run is not a successful Backend Linux Release push from main at source_sha." >&2
+            exit 1
+          fi
+
+      - name: Check out the exact attested source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+
+      - name: Download release archives from the selected build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: brintellio-backend-${{ inputs.source_sha }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/backend-release
+
+      - name: Verify checksums and signed build attestations
+        id: artifact
+        run: |
+          set -Eeuo pipefail
+          artifact_dir="${RUNNER_TEMP}/backend-release"
+          backend_archive="$(find "${artifact_dir}" -maxdepth 1 -type f -name 'brintellio-backend-*.tar.gz' ! -name 'brintellio-backend-ops-*.tar.gz' -print)"
+          ops_archive="$(find "${artifact_dir}" -maxdepth 1 -type f -name 'brintellio-backend-ops-*.tar.gz' -print)"
+          [[ -f "${backend_archive}" && -f "${ops_archive}" ]] || { echo "Expected backend and operations archives are missing." >&2; exit 1; }
+          (cd "${artifact_dir}" && sha256sum --check "$(basename "${backend_archive}").sha256" "$(basename "${ops_archive}").sha256")
+          gh attestation verify "${backend_archive}" --repo "${GITHUB_REPOSITORY}" --signer-workflow .github/workflows/backend-linux.yml
+          gh attestation verify "${ops_archive}" --repo "${GITHUB_REPOSITORY}" --signer-workflow .github/workflows/backend-linux.yml
+          release_id="$(tar -xOzf "${backend_archive}" ./.release-manifest | sed -n 's/^release=//p')"
+          [[ "${release_id}" == "${SOURCE_SHA:0:12}-"* ]] || { echo "Release manifest is not bound to the selected source SHA." >&2; exit 1; }
+          echo "release_id=${release_id}" >> "${GITHUB_OUTPUT}"
+          echo "Verified signed backend and operations archives for ${release_id}."
+
+      - name: Fail closed until owner staging setup is complete
+        run: |
+          set -Eeuo pipefail
+          [[ "${STAGING_DEPLOYMENT_ENABLED}" == "true" ]] || { echo "STAGING_DEPLOYMENT_ENABLED is not true." >&2; exit 1; }
+          [[ "${STAGING_APPROVALS_CONFIGURED}" == "true" ]] || { echo "Required reviewers must be configured on brintellio-staging before enabling deployment." >&2; exit 1; }
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_VM_NAME AZURE_STORAGE_RESOURCE_GROUP AZURE_STORAGE_ACCOUNT AZURE_STORAGE_CONTAINER STAGING_BACKEND_FQDN STAGING_FRONTEND_ORIGIN STAGING_SUPABASE_URL STAGING_SUPABASE_PUBLISHABLE_KEY STAGING_SMOKE_USER_EMAIL STAGING_SMOKE_USER_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "Required protected staging setting is missing: ${name}." >&2
+              exit 1
+            fi
+          done
+          [[ "${STAGING_FRONTEND_ORIGIN}" == https://* ]] || { echo "Staging frontend origin must use HTTPS." >&2; exit 1; }
+          [[ "${STAGING_SUPABASE_URL}" == https://* ]] || { echo "Staging Supabase URL must use HTTPS." >&2; exit 1; }
+
+      - name: Authenticate to Azure with federated workload identity
+        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Confirm the approved Azure subscription
+        run: |
+          set -Eeuo pipefail
+          actual_subscription="$(az account show --query id --output tsv)"
+          [[ "${actual_subscription,,}" == "${AZURE_SUBSCRIPTION_ID,,}" ]] || { echo "Azure OIDC selected an unexpected subscription." >&2; exit 1; }
+
+      - name: Enforce staging VM, DNS, NSG, identity, and private storage guards
+        run: bash backend/deploy/assert-staging-target.sh
+
+      - name: Publish immutable artifacts to the private staging container
+        id: publish
+        run: |
+          set -Eeuo pipefail
+          artifact_dir="${RUNNER_TEMP}/backend-release"
+          blob_prefix="build-${BUILD_RUN_ID}/deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          for file in "brintellio-backend-${{ steps.artifact.outputs.release_id }}.tar.gz" "brintellio-backend-${{ steps.artifact.outputs.release_id }}.tar.gz.sha256" "brintellio-backend-ops-${{ steps.artifact.outputs.release_id }}.tar.gz" "brintellio-backend-ops-${{ steps.artifact.outputs.release_id }}.tar.gz.sha256"; do
+            az storage blob upload \
+              --account-name "${AZURE_STORAGE_ACCOUNT}" \
+              --container-name "${AZURE_STORAGE_CONTAINER}" \
+              --name "${blob_prefix}/${file}" \
+              --file "${artifact_dir}/${file}" \
+              --auth-mode login \
+              --only-show-errors \
+              --output none
+          done
+          echo "blob_prefix=${blob_prefix}" >> "${GITHUB_OUTPUT}"
+
+      - name: Activate the attested release using VM managed identity
+        id: activate
+        env:
+          RELEASE_ID: ${{ steps.artifact.outputs.release_id }}
+          BLOB_PREFIX: ${{ steps.publish.outputs.blob_prefix }}
+        run: |
+          set -Eeuo pipefail
+          remote_script="${RUNNER_TEMP}/run-release-from-blob.sh"
+          result_file="${RUNNER_TEMP}/run-command-result.json"
+          {
+            printf 'export STAGING_STORAGE_ACCOUNT=%q\n' "${AZURE_STORAGE_ACCOUNT}"
+            printf 'export STAGING_STORAGE_CONTAINER=%q\n' "${AZURE_STORAGE_CONTAINER}"
+            printf 'export STAGING_BLOB_PREFIX=%q\n' "${BLOB_PREFIX}"
+            printf 'export STAGING_RELEASE_ID=%q\n' "${RELEASE_ID}"
+            printf 'export STAGING_SUPABASE_URL=%q\n' "${STAGING_SUPABASE_URL}"
+            printf 'export STAGING_FRONTEND_ORIGIN=%q\n' "${STAGING_FRONTEND_ORIGIN}"
+            cat backend/deploy/run-release-from-blob.sh
+          } > "${remote_script}"
+          if az vm run-command invoke \
+            --resource-group "${AZURE_RESOURCE_GROUP}" \
+            --name "${AZURE_VM_NAME}" \
+            --command-id RunShellScript \
+            --scripts "$(cat "${remote_script}")" \
+            --only-show-errors \
+            --output json > "${result_file}"; then
+            command_status=0
+          else
+            command_status=$?
+          fi
+          if jq -e --arg marker "BRINTELLIO_DEPLOY_OK:${RELEASE_ID}" '[.value[]?.message] | any(contains($marker))' "${result_file}" >/dev/null; then
+            echo "activated=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "Azure Run Command did not confirm activation (CLI exit ${command_status}); post-failure guard will check/restore the active release." >&2
+          exit 1
+
+      - name: Smoke test HTTPS, CORS, auth, and Supabase-backed API
+        id: smoke
+        env:
+          RELEASE_ID: ${{ steps.artifact.outputs.release_id }}
+        run: |
+          set -Eeuo pipefail
+          backend_url="https://${STAGING_BACKEND_FQDN}"
+          smoke_dir="$(mktemp -d -m 0700)"
+          access_token=""
+          cleanup() {
+            if [[ -n "${access_token}" ]]; then
+              curl --silent --show-error --max-time 10 \
+                --config "${smoke_dir}/auth-curl.conf" \
+                --header "apikey: ${STAGING_SUPABASE_PUBLISHABLE_KEY}" \
+                --output /dev/null \
+                --request POST \
+                "${STAGING_SUPABASE_URL}/auth/v1/logout?scope=local" || true
+            fi
+            rm -rf -- "${smoke_dir}"
+          }
+          trap cleanup EXIT
+
+          ready_json="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 15 --max-redirs 0 --proto '=https' --tlsv1.2 "${backend_url}/health/ready")"
+          jq -e '.status == "ok"' <<<"${ready_json}" >/dev/null
+          unauth_status="$(curl --silent --show-error --connect-timeout 5 --max-time 15 --output /dev/null --write-out '%{http_code}' "${backend_url}/api/v1/workspaces/personal")"
+          [[ "${unauth_status}" == "401" ]] || { echo "Unauthenticated protected API did not return 401." >&2; exit 1; }
+
+          cors_headers="$(curl --silent --show-error --connect-timeout 5 --max-time 15 --max-redirs 0 --dump-header - --output /dev/null \
+            --request OPTIONS "${backend_url}/api/v1/workspaces/personal" \
+            --header "Origin: ${STAGING_FRONTEND_ORIGIN}" \
+            --header 'Access-Control-Request-Method: GET' \
+            --header 'Access-Control-Request-Headers: authorization')"
+          allowed_origin="$(printf '%s\n' "${cors_headers}" | awk 'BEGIN{IGNORECASE=1} /^access-control-allow-origin:/ {sub(/^[^:]*:[[:space:]]*/, ""); gsub("\r", ""); print; exit}')"
+          [[ "${allowed_origin,,}" == "${STAGING_FRONTEND_ORIGIN,,}" ]] || { echo "CORS preflight did not allow exactly the staging frontend origin." >&2; exit 1; }
+
+          jq -n --arg email "${STAGING_SMOKE_USER_EMAIL}" --arg password "${STAGING_SMOKE_USER_PASSWORD}" '{email:$email,password:$password}' > "${smoke_dir}/login.json"
+          chmod 0600 "${smoke_dir}/login.json"
+          curl --fail --silent --show-error --connect-timeout 5 --max-time 20 \
+            --header "apikey: ${STAGING_SUPABASE_PUBLISHABLE_KEY}" \
+            --header 'Content-Type: application/json' \
+            --data-binary "@${smoke_dir}/login.json" \
+            "${STAGING_SUPABASE_URL}/auth/v1/token?grant_type=password" > "${smoke_dir}/session.json"
+          access_token="$(jq -er '.access_token | strings | select(length > 0)' "${smoke_dir}/session.json")"
+          printf 'header = "Authorization: Bearer %s"\n' "${access_token}" > "${smoke_dir}/auth-curl.conf"
+          chmod 0600 "${smoke_dir}/auth-curl.conf"
+          unset STAGING_SMOKE_USER_PASSWORD
+          personal_workspace="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 20 \
+            --config "${smoke_dir}/auth-curl.conf" \
+            --header "apikey: ${STAGING_SUPABASE_PUBLISHABLE_KEY}" \
+            "${backend_url}/api/v1/workspaces/personal")"
+          jq -e '.data.workspace.type == "personal" and (.data.projects | type == "array")' <<<"${personal_workspace}" >/dev/null
+          echo "HTTPS, ready, 401 guard, exact-origin CORS, staging login, and read-only personal workspace API passed for ${RELEASE_ID}."
+
+      - name: Roll back only if the failed release is active
+        id: rollback
+        if: failure() && steps.activate.outcome != 'skipped'
+        env:
+          RELEASE_ID: ${{ steps.artifact.outputs.release_id }}
+        run: |
+          set -Eeuo pipefail
+          rollback_script="${RUNNER_TEMP}/rollback-staging-release.sh"
+          result_file="${RUNNER_TEMP}/rollback-command-result.json"
+          {
+            printf 'export STAGING_RELEASE_ID=%q\n' "${RELEASE_ID}"
+            cat backend/deploy/rollback-staging-release.sh
+          } > "${rollback_script}"
+          if az vm run-command invoke \
+            --resource-group "${AZURE_RESOURCE_GROUP}" \
+            --name "${AZURE_VM_NAME}" \
+            --command-id RunShellScript \
+            --scripts "$(cat "${rollback_script}")" \
+            --only-show-errors \
+            --output json > "${result_file}"; then
+            command_status=0
+          else
+            command_status=$?
+          fi
+          if jq -e --arg marker "BRINTELLIO_ROLLBACK_OK:${RELEASE_ID}" '[.value[]?.message] | any(contains($marker))' "${result_file}" >/dev/null; then
+            echo "status=rolled-back" >> "${GITHUB_OUTPUT}"
+          elif jq -e --arg marker "BRINTELLIO_ROLLBACK_STOPPED:${RELEASE_ID}" '[.value[]?.message] | any(contains($marker))' "${result_file}" >/dev/null; then
+            echo "status=stopped-no-prior-release" >> "${GITHUB_OUTPUT}"
+          elif jq -e --arg marker "BRINTELLIO_ROLLBACK_NOT_NEEDED:${RELEASE_ID}:" '[.value[]?.message] | any(contains($marker))' "${result_file}" >/dev/null; then
+            echo "status=already-restored-or-not-activated" >> "${GITHUB_OUTPUT}"
+          else
+            echo "Automatic rollback was not confirmed (Azure CLI exit ${command_status})." >&2
+            exit 1
+          fi
+
+      - name: Verify readiness after rollback
+        if: always() && steps.rollback.outcome == 'success' && steps.rollback.outputs.status != 'stopped-no-prior-release'
+        run: |
+          set -Eeuo pipefail
+          curl --fail --silent --show-error --connect-timeout 5 --max-time 15 --max-redirs 0 --proto '=https' --tlsv1.2 \
+            "https://${STAGING_BACKEND_FQDN}/health/ready" | jq -e '.status == "ok"' >/dev/null
+
+      - name: Record deployment audit summary
+        if: always()
+        env:
+          RELEASE_ID: ${{ steps.artifact.outputs.release_id }}
+          ACTIVATE_RESULT: ${{ steps.activate.outcome }}
+          SMOKE_RESULT: ${{ steps.smoke.outcome }}
+          ROLLBACK_RESULT: ${{ steps.rollback.outputs.status || steps.rollback.outcome }}
+        run: |
+          {
+            echo '### Brintellio backend staging deployment'
+            echo
+            echo "- Source SHA: \`${SOURCE_SHA}\`"
+            echo "- Build run: \`${BUILD_RUN_ID}\`"
+            echo "- Release: \`${RELEASE_ID:-not-verified}\`"
+            echo "- Target: \`${AZURE_RESOURCE_GROUP:-unset}/${AZURE_VM_NAME:-unset}\`"
+            echo "- Staging FQDN: \`${STAGING_BACKEND_FQDN:-unset}\`"
+            echo "- Activation: \`${ACTIVATE_RESULT:-not-run}\`"
+            echo "- Smoke: \`${SMOKE_RESULT:-not-run}\`"
+            echo "- Rollback: \`${ROLLBACK_RESULT:-not-run}\`"
+            echo
+            echo 'GitHub Environment deployment history and this workflow run are the audit records. No database migration is run by this workflow.'
+          } >> "${GITHUB_STEP_SUMMARY}"

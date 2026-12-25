@@ -5,6 +5,17 @@
       "type": "remote",
       "url": "https://mcp.polar.sh/mcp/polar-mcp",
       "enabled": true
+    },
+    "supabase": {
+      "type": "remote",
+      "url": "https://mcp.supabase.com/mcp?project_ref=mtwlzshwwmoiwdpkufra&features=docs%2Caccount%2Cdatabase%2Cdebugging%2Cdevelopment%2Cfunctions%2Cbranching%2Cfeedback%2Cnotebooks%2Cstorage",
+      "enabled": true
     }
+  },
+  "permission": {
+    "supabase_*": "ask"
+  },
+  "skills": {
+    "paths": ["./.agents/skills"]
   }
 }

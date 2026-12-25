@@ -2,6 +2,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDocument } from "pdfjs-dist/build/pdf.min.mjs";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import { DocumentViewer } from "./document-viewer";
 import { parseDocumentSearch, parseDocumentViewer, safeDocumentResourceUrl } from "@/lib/documents/viewer-contract";
 
@@ -35,7 +36,7 @@ function httpResponse(payload: unknown, status = 200) {
 
 function installFetch(handler: (input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>) {
   const fetchMock = vi.fn(handler);
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
   return fetchMock;
 }
 

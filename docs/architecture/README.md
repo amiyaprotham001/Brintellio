@@ -1,5 +1,7 @@
 # Brintellio — System Architecture Blueprint
 
+> **Historical deployment proposal, superseded (2026-12-23):** Vercel hosting and its deployment diagrams below are not current. The selected topology is Cloudflare Workers + OpenNext for the full-stack Next.js app and Azure Linux VM Hono API. See `docs/production/07-deployment-authority-and-release-contract.md`. Product/domain guidance remains subject to the current release gates.
+
 **Status:** Platform architecture proposed; partial frontend implementation is present  
 **Product:** Brintellio — *Think Smart. Know More.*  
 **Architecture style:** Next.js modular monolith; PostgreSQL-centered; asynchronous workflows for long-running work  

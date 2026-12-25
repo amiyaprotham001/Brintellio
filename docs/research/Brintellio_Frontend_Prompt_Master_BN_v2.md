@@ -1,5 +1,7 @@
 # Brintellio — Frontend Redesign Prompt Master
 
+> **Historical prompt; deployment target superseded (2026-12-23):** Vercel, Cloudflare Worker-backend and R2 instructions below are not current. The selected deployment is Cloudflare Workers + OpenNext for the Next.js app and Azure Linux VM for Hono. Preserve compatible product/UX requirements only; current release authority is `docs/production/07-deployment-authority-and-release-contract.md`.
+
 **Version:** 2.0 — Competitive Quality-Gated Edition  
 **Prepared:** 13 December 2026  
 **Repository:** `https://github.com/amiyaprotham001/Brintellio`  

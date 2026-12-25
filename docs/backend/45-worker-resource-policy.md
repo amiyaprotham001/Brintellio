@@ -1,11 +1,13 @@
 # Worker Resource Policy
 
-**Status:** IMPLEMENTED BUT NOT MEASURED ON A DEPLOYED B1 INSTANCE  
+> **Host selection superseded (2026-12-23):** This document's B1 sizing and limits are not the selected host contract. Azure Linux VM is selected; determine its SKU, capacity and resource policy from approved workload evidence before enabling jobs.
+
+**Status:** IMPLEMENTED BUT NOT MEASURED ON A DEPLOYED VM
 **Provisioning:** None. No Azure or Supabase resource was created or changed.
 
 ## Approved Placement
 
-The selected initial worker runs in the existing `/backend` Node process on the already-selected Azure App Service Basic B1 plan, sharing resources with the API. The current Microsoft Linux plan reference lists 1 vCPU, 1.75 GB RAM and 10 GB storage. There is no verified Brintellio B1 app, workload profile, live provider, Supabase region/plan, or baseline resource measurement in this workspace. These published plan values are capacity context, not measured application headroom or an availability promise.
+The initial worker, if approved, would run in the existing `/backend` Node process on the selected Azure Linux VM, sharing resources with the API. VM SKU and capacity are not approved. No verified Brintellio VM, workload profile, live provider, Supabase region/plan, or representative resource measurement exists. Do not infer application headroom or availability from a proposed SKU.
 
 The worker is opt-in (`BACKGROUND_JOBS_ENABLED=false` by default), requires a registered task handler, and starts with one active job per process. A singleton Postgres claim lock additionally serializes claims across app instances sharing the database. Each type remains disabled in SQL until its handler, timeout, retry, cost and resource requirements are approved. The database caps job timeout at 10 minutes, active submissions at 5 per owner/workspace, schedules at 20 active per workspace, and retry count at 5. These are initial guardrails; owner-approved load and entitlement policy remains a release gate.
 

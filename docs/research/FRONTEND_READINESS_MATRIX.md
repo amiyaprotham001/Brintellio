@@ -1,5 +1,7 @@
 # Brintellio Frontend Readiness Matrix
 
+> **Deployment target note (2026-12-23):** Any legacy Worker-base-URL or Next route transition references below are historical. Current target is Cloudflare Workers + OpenNext and Azure Linux VM; runtime and release gates are in `docs/production/07-deployment-authority-and-release-contract.md`.
+
 **Status:** current-state baseline and action policy, updated 2026-12-16 for PROMPT 09. This is not deployment certification. A route, component, mock, proposal or schema does not prove a service works. For design intent see [the UX specification](FRONTEND_UX_SPEC.md); navigation is in [the map](PRODUCT_NAVIGATION_MAP.md).
 
 ## Readiness Vocabulary And CTA Policy

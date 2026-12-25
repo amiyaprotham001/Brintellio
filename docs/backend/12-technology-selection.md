@@ -1,12 +1,14 @@
 # Backend Technology Selection
 
+> **Host selection superseded (2026-12-23):** Hono/Node remains the backend framework/runtime choice, but this document's Azure App Service B1 host references are historical. The selected host is an Azure Linux VM; use `docs/production/07-deployment-authority-and-release-contract.md` and `docs/production/10-azure-linux-vm-backend-deployment.md` for current deployment guidance.
+
 **Date:** 2026-12-15  
 **Status:** COMPLETE AND VERIFIED  
 The framework comparison and selection are documented. No package was installed; implementation status is NOT STARTED.
 
 ## Selection
 
-Use **Hono + `@hono/node-server` + `@hono/zod-openapi`** in `/backend`, compiled TypeScript running as a single Node LTS application on Azure App Service B1. Use Zod route schemas to validate query/path/header/body inputs and declare response schemas in versioned OpenAPI 3.1; assert response DTOs in tests (the OpenAPI middleware's response schema is documentation, not automatic runtime output validation). Keep one framework only. Do not add Express/Fastify/NestJS beside it.
+Use **Hono + `@hono/node-server` + `@hono/zod-openapi`** in `/backend`, compiled TypeScript running as a single Node 24.x application on the selected Azure Linux VM. Use Zod route schemas to validate query/path/header/body inputs and declare response schemas in versioned OpenAPI 3.1; assert response DTOs in tests (the OpenAPI middleware's response schema is documentation, not automatic runtime output validation). Keep one framework only. Do not add Express/Fastify/NestJS beside it. VM SKU and capacity require separate approval and measurement.
 
 The former `ARCHITECTURE.md` Hono proposal is preserved as a framework candidate, not as a Cloudflare hosting decision. Hono's Node adapter is the selected deployment adapter; do not export this API as a Cloudflare Worker.
 

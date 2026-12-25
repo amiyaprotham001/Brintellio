@@ -1,5 +1,7 @@
 # Final Feature Completion Matrix
 
+> **Historical release matrix (2026-12-17):** Deployment-target conflict items below are superseded by the 2026-12-23 Workers + OpenNext and Azure VM selection. Supported Worker release and VM gates remain open; current authority is `docs/production/07-deployment-authority-and-release-contract.md`.
+
 **Audit date:** 2026-12-17  
 **Overall result:** FAIL  
 Status means evidence in the current checkout and this audit, not intended design or prior agent report. “COMPLETE AND VERIFIED” requires the relevant acceptance evidence; a passing isolated test alone does not verify hosted behavior.

@@ -9,7 +9,7 @@ import { useShellAccountProfile } from "@/components/shell/application-shell";
 import { GlobalSearchShortcutButton } from "@/components/shell/global-search";
 import { Button } from "@/components/ui/button";
 import { parseAlertWorkspace, type AlertItem } from "@/lib/alerts/contracts";
-import { parseAudioLibrary, type AudioLibrary } from "@/lib/audio/contracts";
+import { parseAudioLibrary, type AudioLibrary, type AudioResourceType } from "@/lib/audio/contracts";
 import { formatDiscoverDate, isRecord, parseDiscoverStory, validDate, type DiscoverStory } from "@/lib/discover/contracts";
 import { documentStatusLabel, parseDocumentList, type DocumentItem } from "@/lib/documents/contracts";
 import { parsePersonalLibrary, type LibrarySavedItem } from "@/lib/library/contracts";
@@ -98,11 +98,12 @@ async function requestData<T>(url: string, signal: AbortSignal, parse: (value: u
   return parsed;
 }
 
-function resourceHref(type: LibrarySavedItem["resourceType"], resourceId: string) {
+function resourceHref(type: LibrarySavedItem["resourceType"] | AudioResourceType, resourceId: string) {
   const id = encodeURIComponent(resourceId);
   if (type === "article") return `/app/articles/${id}`;
   if (type === "document") return `/app/documents/${id}`;
   if (type === "topic") return `/app/topics/${id}`;
+  if (type === "generated") return "/app/listen";
   return `/app/research?taskId=${id}`;
 }
 
@@ -193,7 +194,7 @@ export function OverviewInteractions() {
     {listening.length > 0 && <section aria-labelledby="continue-title" className="mt-7 rounded-lg border border-primary/20 bg-primary/5 p-5 sm:p-6">
       <p className="type-metadata text-primary">Pick up where you left off</p><h2 id="continue-title" className="mt-1 font-editorial text-2xl tracking-tight">Continue listening</h2>
       <ul className="mt-3 divide-y divide-border">{listening.slice(0, 3).map((item) => {
-        const validResource = item.resource.type === "research" ? isNavigableResearchTaskId(item.resource.id) : navigableId(item.resource.id);
+        const validResource = item.resource.type === "generated" || (item.resource.type === "research" ? isNavigableResearchTaskId(item.resource.id) : navigableId(item.resource.id));
         return <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-4"><div className="min-w-0"><p className="break-words text-sm font-semibold [overflow-wrap:anywhere]"><AudioLines aria-hidden="true" className="mr-2 inline size-4 text-primary" />{item.title}</p><p className="mt-1 break-words text-xs text-muted-foreground">{validResource ? <Link href={resourceHref(item.resource.type, item.resource.id)} className="underline underline-offset-2">{item.resource.title}</Link> : item.resource.title} · Saved at overview load: {formatAudioTime(item.positionSeconds)}{item.durationSeconds ? ` of ${formatAudioTime(item.durationSeconds)}` : ""}</p></div><Link href="/app/listen" aria-label={`Open Listen for ${item.title}`} className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline underline-offset-4">Open Listen</Link></li>;
       })}</ul>
     </section>}

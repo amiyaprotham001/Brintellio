@@ -11,6 +11,15 @@ const audioAssetRow = z.object({
   status: z.string(),
 }).passthrough();
 const audioJobRow = z.object({ duration_ms: z.number().int().nonnegative().nullable() }).strict();
+const audioLibraryJobRow = z.object({
+  id: uuid, task: z.enum(["text_to_speech", "speech_to_text", "audio_briefing", "audio_summary", "podcast_generation"]),
+  source_asset_ids: z.array(uuid), result_asset_id: uuid, duration_ms: z.number().int().nonnegative().nullable(),
+  transcript_id: uuid.nullable(), title: z.string().nullable(), resource_type: z.enum(["article", "document", "research", "topic"]).nullable(),
+  resource_id: uuid.nullable(), resource_title: z.string().nullable(), created_at: z.string(),
+}).strict();
+const libraryAssetRow = z.object({ id: uuid, workspace_id: uuid, bucket: z.string(), object_key: z.string(), original_filename: z.string(), kind: z.string(), privacy: z.string(), status: z.string() }).strict();
+const progressRow = z.object({ asset_id: uuid, position_seconds: z.number(), duration_seconds: z.number().nullable(), completed: z.boolean(), last_played_at: z.string() }).strict();
+const transcriptTextRow = z.object({ id: uuid, transcript_text: z.string() }).strict();
 const workspaceRow = z.object({ id: uuid }).strict();
 const alertRow = z.object({
   id: uuid,
@@ -96,6 +105,93 @@ export class SupabaseContentFeaturePersistence implements ContentFeaturePersiste
       },
     });
     if (!response.ok) throw new Error("AUDIO_PROGRESS_SAVE_FAILED");
+  }
+
+  async listAudioLibrary(actorId: string, accessToken: string, query: Record<string, string>): Promise<unknown> {
+    if (!uuid.safeParse(actorId).success || !accessToken) throw new Error("AUDIO_LIBRARY_FORBIDDEN");
+    const workspaceId = await this.workspaceId(actorId, accessToken);
+    const jobRows = await this.table("audio_processing_jobs", accessToken, {
+      select: "id,task,source_asset_ids,result_asset_id,duration_ms,transcript_id,title,resource_type,resource_id,resource_title,created_at",
+      owner_id: `eq.${actorId}`, workspace_id: `eq.${workspaceId}`, status: "eq.succeeded", result_asset_id: "not.is.null",
+      order: "created_at.desc,id.desc", limit: "500",
+    });
+    const parsedJobs = z.array(audioLibraryJobRow).safeParse(jobRows);
+    if (!parsedJobs.success) throw new Error("AUDIO_LIBRARY_JOBS_INVALID");
+    const resultIds = [...new Set(parsedJobs.data.map(({ result_asset_id }) => result_asset_id))];
+    const assetRows = resultIds.length ? await this.table("storage_assets", accessToken, {
+      select: "id,workspace_id,bucket,object_key,original_filename,kind,privacy,status", owner_id: `eq.${actorId}`,
+      workspace_id: `eq.${workspaceId}`, id: `in.(${resultIds.join(",")})`, limit: String(resultIds.length),
+    }) : [];
+    const parsedAssets = z.array(libraryAssetRow).safeParse(assetRows);
+    if (!parsedAssets.success) throw new Error("AUDIO_LIBRARY_ASSETS_INVALID");
+    const assets = new Map(parsedAssets.data.filter((asset) => asset.kind === "audio" && asset.privacy === "private" && asset.status === "ready").map((asset) => [asset.id, asset]));
+    const sourceIds = [...new Set(parsedJobs.data.flatMap(({ source_asset_ids }) => source_asset_ids))];
+    const sourceRows = sourceIds.length ? await this.table("storage_assets", accessToken, {
+      select: "id,workspace_id,original_filename,kind,status", owner_id: `eq.${actorId}`, workspace_id: `eq.${workspaceId}`,
+      id: `in.(${sourceIds.join(",")})`, limit: String(sourceIds.length),
+    }) : [];
+    const sourceAssets = z.array(z.object({ id: uuid, workspace_id: uuid, original_filename: z.string(), kind: z.string(), status: z.string() }).strict()).safeParse(sourceRows);
+    if (!sourceAssets.success) throw new Error("AUDIO_LIBRARY_SOURCES_INVALID");
+    const sources = new Map(sourceAssets.data.filter((asset) => asset.status === "ready").map((asset) => [asset.id, asset]));
+    const progressRows = resultIds.length ? await this.table("audio_playback_progress", accessToken, {
+      select: "asset_id,position_seconds,duration_seconds,completed,last_played_at", owner_id: `eq.${actorId}`, workspace_id: `eq.${workspaceId}`,
+      asset_id: `in.(${resultIds.join(",")})`, limit: String(resultIds.length),
+    }) : [];
+    const parsedProgress = z.array(progressRow).safeParse(progressRows);
+    if (!parsedProgress.success) throw new Error("AUDIO_LIBRARY_PROGRESS_INVALID");
+    const progress = new Map(parsedProgress.data.map((item) => [item.asset_id, item]));
+    const transcriptIds = [...new Set(parsedJobs.data.flatMap(({ transcript_id }) => transcript_id ? [transcript_id] : []))];
+    const transcriptRows = transcriptIds.length ? await this.table("audio_transcripts", accessToken, {
+      select: "id,transcript_text", owner_id: `eq.${actorId}`, workspace_id: `eq.${workspaceId}`,
+      id: `in.(${transcriptIds.join(",")})`, limit: String(transcriptIds.length),
+    }) : [];
+    const parsedTranscripts = z.array(transcriptTextRow).safeParse(transcriptRows);
+    if (!parsedTranscripts.success) throw new Error("AUDIO_LIBRARY_TRANSCRIPTS_INVALID");
+    const transcripts = new Map(parsedTranscripts.data.map(({ id, transcript_text }) => [id, transcript_text]));
+    let items = parsedJobs.data.flatMap((job) => {
+      const asset = assets.get(job.result_asset_id);
+      if (!asset) return [];
+      const sourceId = job.source_asset_ids.find((id) => sources.has(id));
+      const source = sourceId ? sources.get(sourceId) : undefined;
+      const resourceType = job.resource_type ?? (source?.kind === "document" ? "document" : "generated");
+      const resourceId = job.resource_id ?? source?.id ?? job.id;
+      const resourceTitle = job.resource_title ?? source?.original_filename ?? "Generated audio";
+      const playback = progress.get(asset.id);
+      return [{ job, asset, source, resourceType, resourceId, resourceTitle, playback }];
+    });
+    if (query.q) {
+      const needle = query.q.toLocaleLowerCase();
+      items = items.filter(({ job, asset, resourceTitle }) => `${job.title ?? asset.original_filename} ${resourceTitle} ${job.task}`.toLocaleLowerCase().includes(needle));
+    }
+    const offset = parseLibraryCursor(query.cursor);
+    const pageItems = items.slice(offset, offset + 20);
+    const mapped = await Promise.all(pageItems.map(async ({ job, asset, source, resourceType, resourceId, resourceTitle, playback }) => ({
+      id: asset.id, status: "ready", title: job.title ?? `${job.task.replaceAll("_", " ")} · ${source?.original_filename ?? "Audio"}`,
+      audioUrl: await this.createSignedAudioUrl(accessToken, asset.bucket, asset.object_key),
+      resource: { type: resourceType, id: resourceId, title: resourceTitle },
+      durationSeconds: job.duration_ms === null ? null : job.duration_ms / 1000,
+      positionSeconds: playback && !playback.completed ? playback.position_seconds : 0,
+      lastPlayedAt: playback?.last_played_at ?? null,
+      transcript: job.transcript_id ? transcripts.get(job.transcript_id) ?? null : null,
+      playbackRates: [1], actions: { queue: false },
+    })));
+    const recent = items.filter(({ playback }) => playback).sort((left, right) => Date.parse(right.playback!.last_played_at) - Date.parse(left.playback!.last_played_at)).slice(0, 20);
+    const continuation = recent.filter(({ playback }) => playback && !playback.completed && playback.position_seconds > 0
+      && (playback.duration_seconds === null || playback.position_seconds < playback.duration_seconds));
+    const mappedById = new Map(mapped.map((item) => [item.id, item]));
+    const mapHistory = async (entries: typeof continuation) => Promise.all(entries.map(async ({ job, asset, source, resourceType, resourceId, resourceTitle, playback }) => {
+      const listed = mappedById.get(asset.id);
+      if (listed) return { ...listed, positionSeconds: playback!.position_seconds, lastPlayedAt: playback!.last_played_at };
+      return {
+        id: asset.id, status: "ready", title: job.title ?? `${job.task.replaceAll("_", " ")} · ${source?.original_filename ?? "Audio"}`,
+        audioUrl: await this.createSignedAudioUrl(accessToken, asset.bucket, asset.object_key), resource: { type: resourceType, id: resourceId, title: resourceTitle },
+        durationSeconds: job.duration_ms === null ? null : job.duration_ms / 1000, positionSeconds: playback!.position_seconds,
+        lastPlayedAt: playback!.last_played_at, transcript: job.transcript_id ? transcripts.get(job.transcript_id) ?? null : null,
+        playbackRates: [1], actions: { queue: false },
+      };
+    }));
+    return { data: { items: mapped, recentlyPlayed: await mapHistory(recent), continueListening: await mapHistory(continuation),
+      capabilities: { queue: false, playbackRates: [1] } }, page: { nextCursor: items.length > offset + pageItems.length ? makeLibraryCursor(offset + pageItems.length) : null } };
   }
 
   async listAlerts(actorId: string, accessToken: string): Promise<unknown> {
@@ -232,7 +328,7 @@ export class SupabaseContentFeaturePersistence implements ContentFeaturePersiste
     return result.data[0];
   }
 
-  private async table(name: "storage_assets" | "audio_processing_jobs" | "personal_workspaces" | "content_alerts" | "content_alert_history", token: string, query: Record<string, string>): Promise<unknown> {
+  private async table(name: "storage_assets" | "audio_processing_jobs" | "audio_playback_progress" | "audio_transcripts" | "personal_workspaces" | "content_alerts" | "content_alert_history", token: string, query: Record<string, string>): Promise<unknown> {
     const response = await this.request(name, token, { method: "GET", query });
     if (!response.ok) throw new Error("CONTENT_FEATURE_READ_FAILED");
     return response.json() as Promise<unknown>;
@@ -256,4 +352,29 @@ export class SupabaseContentFeaturePersistence implements ContentFeaturePersiste
       signal: AbortSignal.timeout(this.config.SUPABASE_REST_TIMEOUT_MS),
     });
   }
+
+  private async createSignedAudioUrl(token: string, bucket: string, key: string) {
+    if (bucket !== "brintellio-private-assets" || key.split("/").length !== 4 || key.split("/").some((part) => !part || part === "." || part === "..")) throw new Error("AUDIO_STORAGE_REFERENCE_INVALID");
+    const url = new URL(`/storage/v1/object/sign/${encodeURIComponent(bucket)}/${key.split("/").map(encodeURIComponent).join("/")}`, this.config.SUPABASE_URL);
+    const response = await this.fetcher(url, { method: "POST", headers: { apikey: this.config.SUPABASE_ANON_KEY!, authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ expiresIn: 3_600 }), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(this.config.SUPABASE_REST_TIMEOUT_MS) });
+    if (!response.ok) throw new Error("AUDIO_SIGNED_URL_FAILED");
+    const parsed = z.object({ signedURL: z.string().min(1) }).passthrough().safeParse(await response.json());
+    if (!parsed.success) throw new Error("AUDIO_SIGNED_URL_INVALID");
+    const signedPath = parsed.data.signedURL.startsWith("/object/sign/")
+      ? `/storage/v1${parsed.data.signedURL}`
+      : parsed.data.signedURL;
+    const signed = new URL(signedPath, this.config.SUPABASE_URL);
+    if (signed.origin !== new URL(this.config.SUPABASE_URL!).origin || !signed.pathname.startsWith("/storage/v1/object/sign/")) throw new Error("AUDIO_SIGNED_URL_INVALID");
+    return signed.toString();
+  }
 }
+
+function parseLibraryCursor(cursor: string | undefined) {
+  if (!cursor) return 0;
+  const offset = Number(Buffer.from(cursor, "base64url").toString("utf8"));
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100_000) throw new Error("AUDIO_CURSOR_INVALID");
+  return offset;
+}
+
+function makeLibraryCursor(offset: number) { return Buffer.from(String(offset)).toString("base64url"); }

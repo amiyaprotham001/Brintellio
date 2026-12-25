@@ -1,5 +1,7 @@
 # Brintellio — Architecture Blueprint
 
+> **Historical deployment blueprint, superseded (2026-12-23):** Its Vercel + Cloudflare Worker topology and deployment diagrams are not authoritative. The selected deployment is Cloudflare Workers + OpenNext for the full-stack Next.js app and Azure Linux VM Hono API. See `docs/production/07-deployment-authority-and-release-contract.md`. Product and domain guidance below remains usable only where compatible with that architecture.
+
 **Status:** Platform architecture blueprint; partial implementation is present. **Repository state:** the Next.js frontend includes public pages, authentication, account settings, a protected product shell, personal workspace/project management, and multiple feature interfaces. Many product workflows still lack live provider integrations and are not production capabilities. See [frontend implementation status](docs/FRONTEND_ARCHITECTURE.md) for current details. **Product:** Brintellio — *Think Smart. Know More.* This document is not evidence of a production-ready system. Provider assumptions below remain subject to their stated validation gates.
 
 ## 1. Executive architecture
@@ -10,13 +12,13 @@ Build a Next.js App Router / React / TypeScript frontend and a Hono TypeScript A
 
 ### Deployment topology and current status
 
-- **Frontend:** Next.js 15 App Router in the repository root, deployed to Vercel.
-- **Backend API target:** A Hono TypeScript Cloudflare Worker. Its deployment and authentication contract have not been verified in this repository.
+- **Frontend:** Next.js 15 App Router in the repository root, deployed to Cloudflare Workers through OpenNext.
+- **Backend API target:** Hono TypeScript API in `/backend`, selected for an Azure Linux VM; its deployment and authentication contract remain unverified.
 - **Data, auth, and storage:** Supabase Postgres with RLS, Supabase Auth, and private Supabase Storage.
-- **Browser API calls today:** `src/lib/api/client.ts` uses same-origin credentials by default. The implemented workspace routes validate the Supabase SSR session server-side; this does not establish Worker authentication.
-- **Worker authentication TODO:** Confirm the Worker origin, session transport, JWT verification and authorization contract before documenting or implementing how browser requests authenticate. Do not copy session tokens into localStorage or assume bearer-token transport.
+- **Browser API calls today:** `src/lib/api/client.ts` uses same-origin credentials by default. The implemented workspace routes validate the Supabase SSR session server-side; local OpenNext build/preview evidence is recorded in `docs/production/08-cloudflare-pages-deployment.md`.
+- **Backend authentication gate:** Verify Supabase session transport and independent JWT authorization in the Azure API before production; do not copy session tokens into localStorage or trust browser identity assertions.
 
-**Release boundary: blocked.** The Vercel/Worker target above conflicts with the [later Pages/Azure handoff](docs/FRONTEND_AZURE_INTEGRATION.md). Neither establishes an approved release deployment, API contract or isolated staging target. Do not route new product mutations to either backend until the owner records the topology and staging verifies the endpoint, authorization, session lifecycle and CORS (or the same-origin forwarding and cache policy). The existing Next workspace handlers remain local compatibility routes. Research and Verify submission are closed in the release build; the browser test fixture does not establish an integration.
+**Release boundary: blocked.** The Workers + OpenNext / Azure VM target is approved, and a local Worker build/preview has been proven, but neither establishes production deployment, API integration or isolated staging. Do not enable new product mutations until staging verifies the endpoint, authorization, session lifecycle, CORS and same-origin forwarding/cache policy. Research and Verify submission are closed in the release build; the browser test fixture does not establish an integration.
 
 Dependency direction: presentation → application use cases → domain rules/ports ← infrastructure adapters. Worker route handlers and Next.js Server Actions authenticate, validate, authorize, invoke a use case, and shape stable responses. They do not own complex business logic. Components do not access SQL or provider SDKs. Long-running work is queued; normal short-lived web requests submit jobs and return task IDs.
 

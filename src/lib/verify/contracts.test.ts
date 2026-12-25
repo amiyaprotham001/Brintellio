@@ -9,6 +9,8 @@ describe("verification contracts", () => {
       status: "completed_with_limitations",
       result: {
         assessment: "mixed",
+        confidence: "moderate",
+        confidenceMethod: "Two independent source families were cited.",
         summary: "Evidence is mixed and does not establish certainty.",
         evidence: [
           { kind: "supporting", statement: "A source supports part of the claim.", quality: "Primary source", sourceIds: ["source-1"] },
@@ -25,6 +27,8 @@ describe("verification contracts", () => {
     } });
 
     expect(result?.assessment).toBe("mixed");
+    expect(result?.confidence).toBe("moderate");
+    expect(result?.confidenceMethod).toBe("Two independent source families were cited.");
     expect(result?.evidence.map(({ kind }) => kind)).toEqual(["supporting", "conflicting", "insufficient"]);
     expect(result?.evidence[1].sourceIds).toEqual(["source-1"]);
     expect(result?.unlinkedReferenceCount).toBe(1);

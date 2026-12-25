@@ -2,6 +2,9 @@ export const jobTypes = [
   "news_ingestion",
   "academic_ingestion",
   "research",
+  "verification",
+  "assistant",
+  "translation",
   "document_extraction",
   "ocr",
   "ai_processing",
@@ -73,6 +76,7 @@ export class JobExecutionError extends Error {
 
 export type JobHandlerContext = {
   job: BackgroundJob;
+  workerId: string;
   signal: AbortSignal;
   reportProgress(progress: JobProgress): Promise<void>;
 };

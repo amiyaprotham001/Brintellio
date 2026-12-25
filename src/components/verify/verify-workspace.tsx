@@ -14,6 +14,7 @@ import {
   isVerificationTaskId,
   verificationTaskUrl,
   type VerificationAssessment,
+  type VerificationConfidence,
   type VerificationEvidence,
   type VerificationHistoryItem,
   type VerificationTask,
@@ -25,6 +26,11 @@ const assessmentLabels: Record<VerificationAssessment, string> = {
   disputed: "Evidence disputes the claim",
   mixed: "Evidence is mixed",
   insufficient_information: "Insufficient information",
+};
+const confidenceLabels: Record<VerificationConfidence, string> = {
+  moderate: "Moderate evidence coverage",
+  low: "Low evidence coverage",
+  not_assessed: "Not assessed",
 };
 
 function unwrapResponse(value: unknown) {
@@ -65,7 +71,7 @@ function VerificationResult({ task }: { task: VerificationTask }) {
     {task.status === "cancelled" && <p role="status" className="rounded-md border border-border px-3 py-3 text-sm text-muted-foreground">This verification task was cancelled by the service.</p>}
 
     {(task.status === "completed" || task.status === "completed_with_limitations") && <>
-      <section aria-label="Claim summary" className="rounded-xl border border-primary/20 bg-primary/5 p-4 sm:p-5"><div className="flex flex-wrap items-center gap-2"><h3 className="font-editorial text-lg">Service-reported assessment</h3><span className="rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium">{task.assessment ? assessmentLabels[task.assessment] : "Assessment unavailable or unrecognized"}</span></div><p className="mt-2 text-xs leading-relaxed text-muted-foreground">This evidence review is not an absolute truth verdict. Check the source material and consider the stated uncertainty and limitations. No confidence score is inferred.</p>{task.summary && <><p className="mt-4 text-xs text-muted-foreground">Service-provided summary</p><p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">{task.summary}</p></>}</section>
+     <section aria-label="Claim summary" className="rounded-xl border border-primary/20 bg-primary/5 p-4 sm:p-5"><div className="flex flex-wrap items-center gap-2"><h3 className="font-editorial text-lg">Service-reported assessment</h3><span className="rounded-full border border-border bg-background px-2.5 py-1 text-xs font-medium">{task.assessment ? assessmentLabels[task.assessment] : "Assessment unavailable or unrecognized"}</span></div><p className="mt-2 text-xs leading-relaxed text-muted-foreground">This evidence review is not an absolute truth verdict. Check the source material and consider the stated uncertainty and limitations. No confidence score is inferred; a qualitative evidence-coverage category is reported separately and is not a probability.</p>{task.confidence && <p className="mt-3 text-xs text-muted-foreground">Qualitative confidence: <span className="font-medium text-foreground">{confidenceLabels[task.confidence]}</span>{task.confidenceMethod && <span> · {task.confidenceMethod}</span>}</p>}{task.summary && <><p className="mt-4 text-xs text-muted-foreground">Service-provided summary</p><p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed">{task.summary}</p></>}</section>
 
       {task.evidenceIncomplete && <p role="note" className="rounded-md border border-border px-4 py-3 text-sm text-muted-foreground">Some evidence was missing, unreadable, or had an unrecognized kind. The evidence shown may be incomplete.</p>}
       <div className="grid items-start gap-4 lg:grid-cols-2"><EvidenceGroup title="Supporting evidence" evidence={supporting} task={task} /><EvidenceGroup title="Conflicting evidence" evidence={conflicting} task={task} /><EvidenceGroup title="Insufficient information" evidence={insufficient} task={task} />{context.length > 0 && <EvidenceGroup title="Context" evidence={context} task={task} />}</div>

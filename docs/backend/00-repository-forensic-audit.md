@@ -1,5 +1,7 @@
 # Brintellio Repository Forensic Audit
 
+> **Historical audit snapshot, superseded for deployment (2026-12-23):** Its App Service B1 and preserve-current-host statement predates the selected Cloudflare Workers + OpenNext and Azure Linux VM topology. Use `docs/production/07-deployment-authority-and-release-contract.md` and the current acceptance report for release decisions.
+
 **Audit date:** 2026-12-15  
 **Scope:** Read-only inspection of the current checkout, public `main`, project history, docs and available checks. The nine files under `docs/backend/` are the only files created for this audit. No source, config, migration or existing report was changed.  
 **Audit outcome:** COMPLETE AND VERIFIED for repository evidence; live services and browser E2E remain unverified/blocked as recorded below.
@@ -10,9 +12,9 @@ Brintellio is a Next.js 15.5.29 / React 19 / TypeScript frontend in the reposito
 
 The current checked-out commit is the same commit as the public `origin/main` (`59c125a54ea5223a7ad76e956816e2af92702dbe`). The local worktree is not clean: it has four tracked root research documents deleted, the corresponding/research files and other research materials untracked, and an untracked `test-results-diagnostic/` directory. These pre-existing local changes were preserved. Local tracked divergence from `origin/main` consists only of those four deletions.
 
-Current owner decisions in the active Permanent Master Engineering Charter supersede all older deployment proposals: backend under `/backend`, Azure App Service B1 target, existing root frontend and its hosting settings preserved, Supabase Auth/PostgreSQL canonical, no default Blob/R2/MongoDB, Polar intended, Monetag Free-eligible only, and Pro-only optional BYOK. This is not yet reflected in the historical architecture files or implemented in code.
+At audit time, the Permanent Master Engineering Charter selected `/backend` on Azure App Service B1 and preserved the then-current frontend host. Those hosting choices are superseded by the 2026-12-23 Workers + OpenNext and Azure Linux VM decision. Supabase Auth/PostgreSQL, no default Blob/R2/MongoDB, Polar intent, Monetag Free eligibility and Pro-only BYOK remain product/service constraints where separately verified.
 
-Typecheck, lint, 732 unit tests, and a production Next build passed. Playwright E2E was attempted and blocked before browser launch because the only installed Node is v26.15.0 and `playwright.config.ts:4-6` explicitly throws on Node 26. The build succeeds locally but does not establish Azure B1, Pages or Workers deployment compatibility.
+Typecheck, lint, 732 unit tests, and a production Next build passed at audit time. Playwright E2E was attempted and blocked before browser launch because the only installed Node is v26.15.0 and `playwright.config.ts:4-6` explicitly throws on Node 26. This historical audit predates the separate OpenNext Worker build/preview proof in `docs/production/08-cloudflare-pages-deployment.md`.
 
 ## Local Git and Public Repository
 

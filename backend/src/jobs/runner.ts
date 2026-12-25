@@ -169,6 +169,7 @@ export class BackgroundWorker {
       const resultRef = await Promise.race([
         handler({
           job,
+          workerId: this.workerId,
           signal: controller.signal,
           reportProgress: async (next) => {
             progress = next;

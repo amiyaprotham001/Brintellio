@@ -1,6 +1,7 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { logicalApiPathFetch } from "@/lib/api/test-fetch";
 import { AssistantWorkspace } from "./assistant-workspace";
 
 const capabilities = { data: { capabilities: { enabled: true, streaming: false }, contexts: [{ type: "general", label: "General" }, { type: "documents", label: "Documents" }, { type: "research", label: "Research" }] } };
@@ -20,7 +21,7 @@ function httpResponse(payload: unknown, status = 200, contentType = "application
 
 function installFetch(handler: (input: RequestInfo | URL, init?: RequestInit) => Promise<unknown>) {
   const fetchMock = vi.fn(handler);
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", logicalApiPathFetch(fetchMock));
   return fetchMock;
 }
 
@@ -306,6 +307,38 @@ describe("global AI assistant", () => {
     const messagePost = fetchMock.mock.calls.find(([input]) => String(input) === "/api/v1/assistant/conversations/conversation-1/messages");
     const retryPost = fetchMock.mock.calls.find(([input]) => String(input) === "/api/v1/assistant/tasks/task-1/retry");
     expect((messagePost?.[1]?.headers as Record<string, string>)?.["Idempotency-Key"]).toBe((retryPost?.[1]?.headers as Record<string, string>)?.["Idempotency-Key"]);
+  });
+
+  it("cancels a persisted assistant task through its task lifecycle endpoint", async () => {
+    const user = userEvent.setup();
+    let cancelled = false;
+    const fetchMock = installFetch(async (input, init) => {
+      const url = String(input);
+      if (url === "/api/v1/assistant/capabilities") return httpResponse(capabilities);
+      if (url.startsWith("/api/v1/assistant/conversations?")) return httpResponse(historyResponse([]));
+      if (url === "/api/v1/assistant/conversations" && init?.method === "POST") return httpResponse(conversation(), 201);
+      if (url === "/api/v1/assistant/conversations/conversation-1") return httpResponse(conversation());
+      if (url === "/api/v1/assistant/conversations/conversation-1/messages") return httpResponse({ data: { taskId: "task-cancel", conversationId: "conversation-1", status: "queued" } }, 202);
+      if (url === "/api/v1/assistant/tasks/task-cancel?conversationId=conversation-1") return httpResponse({ data: {
+        taskId: "task-cancel", conversationId: "conversation-1", status: cancelled ? "cancelled" : "running", actions: { retry: false, cancel: !cancelled },
+      } });
+      if (url === "/api/v1/assistant/tasks/task-cancel/cancel" && init?.method === "POST") {
+        cancelled = true;
+        expect(JSON.parse(String(init.body))).toEqual({ reason: "user_requested", conversationId: "conversation-1" });
+        return httpResponse({ data: { taskId: "task-cancel", conversationId: "conversation-1", status: "cancelled", actions: { retry: false, cancel: false } } });
+      }
+      return httpResponse({}, 404);
+    });
+    render(<AssistantWorkspace />);
+
+    await screen.findByRole("heading", { name: "AI Assistant" });
+    await user.click(screen.getAllByRole("button", { name: /New conversation/ })[0] as HTMLElement);
+    await user.type(await screen.findByRole("textbox", { name: "Message" }), "Stop this response");
+    await user.click(screen.getByRole("button", { name: "Send message" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel response" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("response was cancelled");
+    expect(fetchMock.mock.calls.some(([input, init]) => String(input) === "/api/v1/assistant/tasks/task-cancel/cancel" && init?.method === "POST")).toBe(true);
   });
 
   it("stops the task spinner after a session error and resumes the same task on retry", async () => {

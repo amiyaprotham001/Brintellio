@@ -6,7 +6,7 @@ This list is based on the current working tree and local test evidence. It delib
 
 ## Release-Blocking Product And Architecture Limits
 
-- The owner-reconciled target is Azure App Service Basic B1, but a separate VM proposal exists. No final owner decision superseding B1, endpoint, resource, region or cost approval is evidenced.
+- Owner approval dated 2026-12-23 selects Cloudflare Workers + OpenNext and Azure Linux VM. Local Worker build/preview is proven; supported Node 24/Linux release validation, VM SKU, endpoint, resource, region, and cost approvals remain open. See `docs/production/07-deployment-authority-and-release-contract.md`.
 - Product API integration is partial. Workspace/project and document-personal-knowledge routes have local handlers; most feature UI API paths (Discover/source feeds, Digest, Research, Verify, Documents processing/chat, Assistant, Translate, Audio, Alerts, billing UI) do not reach complete matching backend feature adapters.
 - The JSON BFF buffers responses with a 1 MiB cap. A separate authenticated `/api/backend/stream/v1/...` SSE pass-through for assistant messages and document chat now enforces same-origin POSTs, idempotency keys, an allowlist, 16 MiB byte cap, 120-second timeout and downstream cancellation. Backend assistant/document-chat capabilities still report `streaming: false`; no product streaming workflow is enabled or end-to-end verified.
 - Backend, migrations, routes and workflow content exist in untracked working-tree state. A clean checkout at inspected `HEAD` will not contain those uncommitted artifacts. There is no reproducible committed release artifact.
@@ -15,7 +15,7 @@ This list is based on the current working tree and local test evidence. It delib
 ## Backend And Runtime Limits
 
 - Backend is Hono/TypeScript/Node ESM under `/backend`; engine is `>=24.0.0 <26.0.0`. Local machine uses Node `v26.15.0`; builds/tests on it are exploratory. The selected Azure runtime, app settings, deploy workflow, host startup, Linux behavior and shutdown have not been tested.
-- App Service B1 is documented at 1 vCPU / 1.75 GB / 10 GB and has no deployment slots. Actual regional availability, price, app fit, concurrent usage, monitoring overhead and SLO are unknown.
+- The selected VM SKU is not yet approved. Historical VM size and local microbenchmark claims do not prove Linux capacity, availability, price, app fit, or SLO.
 - Current `GET /health/ready` is static and dependency-blind. Health 200 does not prove Supabase or provider availability.
 - No shared short-window per-actor/workspace rate or concurrency enforcement has been verified. Request-body and storage limits exist but are not a capacity benchmark.
 - Generic job SQL is tested, but handler registry is empty, worker is not started, and every job type remains disabled. Generic SQL globally serializes work. Storage queue has a terminal state gap after final lease expiry.
@@ -61,12 +61,12 @@ This list is based on the current working tree and local test evidence. It delib
 
 ## Deployment, Cost And Operations Limits
 
-- No Azure resource, App Service, VM, subscription authorization, quota/capacity lookup, domain, DNS, certificate, firewall, OIDC identity, Key Vault, deploy workflow, monitoring sink or production secret was verified/created.
-- The source/example defaults workspace/project calls to BFF and uses loopback only for local development. No approved production `BACKEND_API_ORIGIN` or active frontend deployment setting was verified; BFF calls fail closed without an origin. Preserve the hosted settings until the approved origin and authenticated browser flow are available.
-- Only workspace/project has a matching backend DTO and default BFF transport. Explicit Next.js handlers for library, annotations and search remain on the compatibility path; other allowed proxy paths are not evidence that their feature adapters or DTOs are complete. Playwright retains legacy fixtures and adds a separate authenticated BFF scenario.
+- A read-only inventory on 2026-12-24 found a running untagged Azure VM in the active subscription, but no staging designation. It has a static public IP without a DNS label and an NSG that allows inbound SSH 22 and TCP 2202 from any source. Guest Node/Nginx/TLS/API/Supabase state, subscription quota/cost for a separate stage VM, Key Vault, deployment identity, monitoring/health alerts and secrets remain unverified. The existing backend workflow packages artifacts but does not deploy.
+- The current source uses Next.js server routes/BFF for some flows and is selected to continue running on OpenNext Workers. No production VM origin or Worker secret binding is verified. Do not switch traffic until the supported Worker runtime and authenticated browser flow are verified.
+- Only workspace/project has a matching backend DTO and existing BFF transport. Other feature APIs remain incomplete; the Worker runtime does not itself create missing feature adapters or DTOs.
 - Database startup does not auto-run migrations. Hosted migration order/state, backup/PITR entitlement, object backup, restore, RPO/RTO and downtime procedure remain unverified.
-- Only alternative VM pricing exists: East US B2ats_v2 compute at approximately `$6.86/month` for 730 h; this is not App Service B1 pricing or complete system cost. All Supabase, IP/network, disk, monitor, backup, storage, email, AI, billing, domain, tax and operator costs remain unknown.
-- No committed release artifact, controlled deployment, monitoring/alerts, on-call, disaster recovery, or practiced rollback is evidenced. Single-instance B1/VM option does not imply zero downtime.
+- No current VM price or complete system cost is approved. Historical VM estimates are not capacity or budget approval. Supabase, IP/network, disk, monitor, backup, storage, email, AI, billing, domain, tax and operator costs remain unknown.
+- No controlled VM deployment, Pages deployment, monitoring/alerts, on-call, disaster recovery, or practiced independent rollback is evidenced. A single VM does not imply zero downtime.
 
 ## Evidence References
 

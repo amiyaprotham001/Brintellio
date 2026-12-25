@@ -1,5 +1,7 @@
 # Brintellio Final Owner Handoff
 
+> **Historical handoff snapshot (2026-12-17):** Its App Service B1 authority and VM-proposal language are superseded by the 2026-12-23 owner approval of Cloudflare Workers + OpenNext and Azure Linux VM. Consult `docs/production/07-deployment-authority-and-release-contract.md` and `docs/production/13-remediation-and-acceptance-report.md` for current status.
+
 **Prepared:** 2026-12-17  
 **Production readiness:** **NOT READY - ACCEPTANCE FAIL**  
 **Authorization:** No provisioning, deployment, hosted migration, DNS change, production credential setup, payment, or paid-provider request is authorized by this handoff.
@@ -10,7 +12,7 @@ This handoff describes the inspected working tree, not a claim that its uncommit
 
 The project has a separate Hono backend and substantial local foundations for auth, owner-scoped SQL, private storage, AI accounting, jobs and billing. The deployed system is **not verified**. Most product flows are not connected to an active backend implementation. AI/provider registries are empty; background handlers and storage processing are disabled; Polar and Monetag are unconfigured; no production Azure target, database migration, secrets, DNS, monitoring or backup was verified. The independent audit result is FAIL.
 
-The binding owner decision recorded in `docs/backend/09-approved-requirements.md` is Azure App Service Basic B1. Newer VM documents prepare a different proposed SKU and explicitly leave the conflict pending. Do not use VM cost/benchmark results as B1 approval or evidence of B1 capacity. Preserve the root frontend and its configured hosting path.
+At the time this handoff was written, the binding owner decision recorded in `docs/backend/09-approved-requirements.md` was Azure App Service Basic B1. That historical host choice is superseded; the current backend target is an Azure Linux VM, and the frontend target is Workers + OpenNext. No SKU or production deployment is approved by this handoff.
 
 ## Product Status
 

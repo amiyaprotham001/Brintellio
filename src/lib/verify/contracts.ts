@@ -3,6 +3,7 @@ import { isRecord, optionalText, safeHttpUrl, validDate } from "@/lib/discover/c
 export type VerificationStatus = "queued" | "running" | "completed" | "completed_with_limitations" | "failed" | "cancelled";
 export type VerificationAssessment = "supported" | "disputed" | "mixed" | "insufficient_information";
 export type VerificationEvidenceKind = "supporting" | "conflicting" | "insufficient" | "context";
+export type VerificationConfidence = "moderate" | "low" | "not_assessed";
 
 export type VerificationSource = {
   id: string;
@@ -29,6 +30,8 @@ export type VerificationTask = {
   claim: string;
   status: VerificationStatus;
   assessment: VerificationAssessment | null;
+  confidence: VerificationConfidence | null;
+  confidenceMethod: string | null;
   summary: string | null;
   evidence: VerificationEvidence[];
   sources: VerificationSource[];
@@ -53,6 +56,7 @@ const verificationStatuses = new Set<VerificationStatus>([
 const verificationAssessments = new Set<VerificationAssessment>([
   "supported", "disputed", "mixed", "insufficient_information",
 ]);
+const verificationConfidences = new Set<VerificationConfidence>(["moderate", "low", "not_assessed"]);
 const evidenceKinds = new Set<VerificationEvidenceKind>([
   "supporting", "conflicting", "insufficient", "context",
 ]);
@@ -131,6 +135,9 @@ export function parseVerificationTask(value: unknown): VerificationTask | null {
   const assessment = typeof result.assessment === "string" && verificationAssessments.has(result.assessment as VerificationAssessment)
     ? result.assessment as VerificationAssessment
     : null;
+  const confidence = typeof result.confidence === "string" && verificationConfidences.has(result.confidence as VerificationConfidence)
+    ? result.confidence as VerificationConfidence
+    : null;
   const failure = data.status === "failed" ? "The verification service reported that this task failed." : null;
 
   return {
@@ -138,6 +145,8 @@ export function parseVerificationTask(value: unknown): VerificationTask | null {
     claim,
     status: data.status as VerificationStatus,
     assessment,
+    confidence,
+    confidenceMethod: optionalText(result.confidenceMethod),
     summary: optionalText(result.summary),
     evidence,
     sources,

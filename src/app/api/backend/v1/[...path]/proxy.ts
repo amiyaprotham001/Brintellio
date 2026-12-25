@@ -1,17 +1,20 @@
 import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { isSafeWorkspaceId } from "@/lib/workspace/contracts";
+import { getBackendApiOrigin } from "@/lib/api/backend-origin";
+import { isSupportedBackendApiRoute, isSupportedBackendStreamRoute } from "@/lib/api/backend-routes";
 
 const maxRequestBytes = 16 * 1024;
 const maxAiRequestBytes = 512 * 1024;
 const maxFeatureRequestBytes = 256 * 1024;
 const maxUploadBytes = 25 * 1024 * 1024;
 const maxResponseBytes = 1024 * 1024;
+const maxDocumentViewerResponseBytes = 8 * 1024 * 1024;
 const maxStreamResponseBytes = 16 * 1024 * 1024;
 const timeoutMs = 10_000;
 const aiRequestTimeoutMs = 40_000;
 const streamTimeoutMs = 120_000;
+const documentResponseTimeoutMs = 120_000;
 const allowedMethods = new Set(["GET", "POST", "PATCH", "DELETE", "PUT"]);
 const requestIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -23,131 +26,11 @@ function errorResponse(status: number, code: string, message: string, requestId:
 }
 
 function backendUrl(path: string[], search: string) {
-  const configured = process.env.BACKEND_API_ORIGIN;
-  if (!configured) return null;
-
-  try {
-    const origin = new URL(configured);
-    const localHttp = process.env.NODE_ENV !== "production" && origin.protocol === "http:"
-      && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname);
-    if ((origin.protocol !== "https:" && !localHttp) || origin.username || origin.password
-      || origin.pathname !== "/" || origin.search || origin.hash) return null;
-    const target = new URL(`/api/v1/${path.map(encodeURIComponent).join("/")}`, origin);
-    target.search = search;
-    return target;
-  } catch {
-    return null;
-  }
-}
-
-function allowedPath(path: string[], method: string) {
-  if (path.length === 2 && path[0] === "workspaces" && path[1] === "personal") return method === "GET";
-  if (path.length === 3 && path[0] === "workspaces" && isSafeWorkspaceId(path[1] ?? "") && path[2] === "projects") {
-    return method === "GET" || method === "POST";
-  }
-  if (path.length === 4 && path[0] === "workspaces" && isSafeWorkspaceId(path[1] ?? "")
-    && path[2] === "projects" && isSafeWorkspaceId(path[3] ?? "")) {
-    return method === "GET" || method === "PATCH" || method === "DELETE";
-  }
-  if (path.length === 4 && path[0] === "workspaces" && isSafeWorkspaceId(path[1] ?? "")
-    && path[2] === "assets" && path[3] === "upload-grants") return method === "POST";
-  if (path.length === 4 && path[0] === "workspaces" && isSafeWorkspaceId(path[1] ?? "")
-    && path[2] === "assets" && isSafeWorkspaceId(path[3] ?? "")) return method === "GET" || method === "DELETE";
-  if (path.length === 5 && path[0] === "workspaces" && isSafeWorkspaceId(path[1] ?? "")
-    && path[2] === "assets" && isSafeWorkspaceId(path[3] ?? "")) {
-    if (path[4] === "finalize") return method === "POST";
-    if (path[4] === "download-grant") return method === "GET";
-    return false;
-  }
-  if (path.length === 3 && path[0] === "storage" && path[1] === "uploads" && isSafeWorkspaceId(path[2] ?? "")) return method === "PUT";
-  if (path.length === 1 && path[0] === "jobs") return method === "POST";
-  if (path.length === 2 && path[0] === "jobs" && isSafeWorkspaceId(path[1] ?? "")) return method === "GET";
-  if (path.length === 3 && path[0] === "jobs" && isSafeWorkspaceId(path[1] ?? "") && path[2] === "cancel") return method === "POST";
-  if (path.length === 1 && path[0] === "job-schedules") return method === "POST";
-  if (path.length === 2 && path[0] === "job-schedules" && isSafeWorkspaceId(path[1] ?? "")) return method === "DELETE";
-  if (path.length === 2 && path[0] === "billing" && path[1] === "state") return method === "GET";
-  if (path.length === 2 && path[0] === "billing" && path[1] === "plans") return method === "GET";
-  if (path.length === 2 && path[0] === "billing" && ["checkout", "portal", "health"].includes(path[1] ?? "")) {
-    return path[1] === "health" ? method === "GET" : method === "POST";
-  }
-  if (path.length === 3 && path[0] === "billing" && path[1] === "subscription"
-    && ["change", "cancel"].includes(path[2] ?? "")) return method === "POST";
-  if (path.length === 2 && path[0] === "monetag" && path[1] === "consent") return method === "POST";
-  if (path.length === 2 && path[0] === "monetag" && path[1] === "placement") return method === "GET";
-  if (path.length === 2 && path[0] === "account" && path[1] === "deletion") return method === "POST";
-  if (path.length === 2 && path[0] === "ai" && path[1] === "tasks") return method === "POST";
-  if (path.length === 2 && path[0] === "ai" && path[1] === "keys") return method === "POST";
-  if (path.length === 3 && path[0] === "ai" && path[1] === "keys"
-    && /^[a-z0-9][a-z0-9._-]{0,119}$/.test(path[2] ?? "")) return method === "GET" || method === "DELETE";
-  if (path.length === 4 && path[0] === "ai" && path[1] === "keys"
-    && /^[a-z0-9][a-z0-9._-]{0,119}$/.test(path[2] ?? "") && path[3] === "revoke") return method === "POST";
-  if (path[0] === "research") {
-    if (path.length === 2 && path[1] === "capabilities") return method === "GET";
-    if (path.length === 1) return method === "GET" || method === "POST";
-    if (path.length === 2 && safeFeatureId(path[1])) return method === "GET";
-    if (path.length === 3 && safeFeatureId(path[1]) && ["retry", "cancel"].includes(path[2] ?? "")) return method === "POST";
-  }
-  if (path[0] === "verify") {
-    if (path.length === 2 && path[1] === "capabilities") return method === "GET";
-    if (path.length === 1) return method === "GET" || method === "POST";
-    if (path.length === 2 && safeFeatureId(path[1])) return method === "GET";
-  }
-  if (path[0] === "discover" && path.length === 1) return method === "GET";
-  if (path.length === 1 && path[0] === "sources") return method === "GET";
-  if (path[0] === "articles" && path.length === 2 && safeFeatureId(path[1])) return method === "GET";
-  if (path[0] === "topics" && path.length === 2 && safeFeatureId(path[1])) return method === "GET";
-  if (path[0] === "topics" && path.length === 3 && safeFeatureId(path[1]) && path[2] === "follow") return method === "POST" || method === "DELETE";
-  if (path[0] === "digests" && path.length === 1) return method === "GET";
-  if (path[0] === "documents") {
-    if (path.length === 1) return method === "GET";
-    if (path.length === 2 && path[1] === "capabilities") return method === "GET";
-    if (path.length === 2 && path[1] === "upload") return method === "POST";
-    if (path.length === 2 && safeFeatureId(path[1])) return method === "GET" || method === "DELETE";
-    if (path.length === 3 && safeFeatureId(path[1])) {
-      if (["retry", "complete-upload"].includes(path[2] ?? "")) return method === "POST";
-      if (["viewer", "search", "content", "download"].includes(path[2] ?? "")) return method === "GET";
-      if (path[2] === "chat") return method === "GET" || method === "POST";
-    }
-    if (path.length === 4 && safeFeatureId(path[1]) && path[2] === "chat" && safeFeatureId(path[3])) return method === "GET";
-    if (path.length === 5 && safeFeatureId(path[1]) && path[2] === "chat" && path[3] === "tasks" && safeFeatureId(path[4])) return method === "GET";
-    if (path.length === 6 && safeFeatureId(path[1]) && path[2] === "chat" && path[3] === "tasks" && safeFeatureId(path[4]) && path[5] === "retry") return method === "POST";
-  }
-  if (path[0] === "assistant") {
-    if (path.length === 2 && path[1] === "capabilities") return method === "GET";
-    if (path.length === 2 && path[1] === "conversations") return method === "GET" || method === "POST";
-    if (path.length === 3 && path[1] === "conversations" && safeFeatureId(path[2])) return method === "GET";
-    if (path.length === 4 && path[1] === "conversations" && safeFeatureId(path[2]) && path[3] === "messages") return method === "POST";
-    if (path.length === 3 && path[1] === "tasks" && safeFeatureId(path[2])) return method === "GET";
-    if (path.length === 4 && path[1] === "tasks" && safeFeatureId(path[2]) && path[3] === "retry") return method === "POST";
-  }
-  if (path[0] === "translate") {
-    if (path.length === 2 && path[1] === "capabilities") return method === "GET";
-    if (path.length === 1) return method === "POST";
-    if (path.length === 2 && safeFeatureId(path[1])) return method === "GET";
-  }
-  if (path[0] === "audio") {
-    if (path.length === 2 && path[1] === "library") return method === "GET";
-    if (path.length === 3 && path[1] === "history" && safeFeatureId(path[2])) return method === "PUT";
-  }
-  if (path[0] === "alerts") {
-    if (path.length === 1) return method === "GET" || method === "POST";
-    if (path.length === 2 && path[1] === "preferences") return method === "PATCH";
-    if (path.length === 2 && safeFeatureId(path[1])) return method === "PATCH" || method === "DELETE";
-  }
-  return false;
-}
-
-function safeFeatureId(value: string | undefined): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= 200
-    && value !== "." && value !== ".." && !/[\\/\u0000-\u001f\u007f]/.test(value)
-    && !/%(?:2f|5c|00|2e)/i.test(value);
-}
-
-function allowedStreamPath(path: string[]) {
-  const assistantMessage = path.length === 4 && path[0] === "assistant" && path[1] === "conversations"
-    && safeFeatureId(path[2]) && path[3] === "messages";
-  const documentChat = path.length === 3 && path[0] === "documents" && safeFeatureId(path[1]) && path[2] === "chat";
-  return assistantMessage || documentChat;
+  const origin = getBackendApiOrigin();
+  if (!origin) return null;
+  const target = new URL(`/api/v1/${path.map(encodeURIComponent).join("/")}`, origin);
+  target.search = search;
+  return target;
 }
 
 async function readLimited(stream: ReadableStream<Uint8Array> | null, maxBytes: number): Promise<Uint8Array | null> {
@@ -190,7 +73,7 @@ function sameOriginMutation(request: Request) {
   const origin = request.headers.get("origin");
   if (!origin) return false;
   try {
-    return new URL(origin).origin === new URL(request.url).origin;
+    return origin === new URL(request.url).origin;
   } catch {
     return false;
   }
@@ -220,7 +103,7 @@ export async function proxyBackendRequest(request: NextRequest, path: string[]) 
   const requestedId = request.headers.get("x-request-id") ?? "";
   const requestId = requestIdPattern.test(requestedId) ? requestedId : randomUUID();
   const method = request.method.toUpperCase();
-  if (!allowedMethods.has(method) || !allowedPath(path, method) || request.nextUrl.search.length > 2_048
+  if (!allowedMethods.has(method) || !isSupportedBackendApiRoute(path, method) || request.nextUrl.search.length > 2_048
     || (method !== "GET" && request.nextUrl.search)) {
     return errorResponse(404, "NOT_FOUND", "The requested resource was not found.", requestId);
   }
@@ -271,23 +154,27 @@ export async function proxyBackendRequest(request: NextRequest, path: string[]) 
       ...(body === undefined ? {} : { body: toArrayBuffer(body) }),
       cache: "no-store",
       redirect: "manual",
-      signal: AbortSignal.timeout(path[0] === "ai" && path[1] === "tasks"
-        || ["research", "verify", "assistant", "translate"].includes(path[0] ?? "") && method === "POST"
-        ? aiRequestTimeoutMs : timeoutMs),
+       signal: AbortSignal.timeout(path[0] === "documents" && path.length === 3
+         && (["content", "download"].includes(path[2] ?? "") || path[2] === "viewer")
+         ? documentResponseTimeoutMs
+         : path[0] === "ai" && path[1] === "tasks"
+           || ["research", "verify", "assistant", "translate"].includes(path[0] ?? "") && method === "POST"
+           ? aiRequestTimeoutMs : timeoutMs),
     });
     if (response.status >= 300 && response.status < 400) {
       return errorResponse(502, "BACKEND_RESPONSE_INVALID", "Backend returned an unexpected response.", requestId);
     }
 
-    const isDocumentContent = method === "GET" && path[0] === "documents" && path.length === 3 && path[2] === "content";
-    const responseLimit = isDocumentContent ? maxUploadBytes : maxResponseBytes;
+    const isDocumentStream = method === "GET" && path[0] === "documents" && path.length === 3 && ["content", "download"].includes(path[2] ?? "");
+    const isDocumentViewer = method === "GET" && path[0] === "documents" && path.length === 3 && path[2] === "viewer";
+    const responseLimit = isDocumentStream ? maxUploadBytes : isDocumentViewer ? maxDocumentViewerResponseBytes : maxResponseBytes;
     const responseBody = await readLimited(response.body, responseLimit);
     if (!responseBody) return errorResponse(502, "BACKEND_RESPONSE_TOO_LARGE", "Backend response exceeds the configured limit.", requestId);
     const responseHeaders = new Headers({ "Cache-Control": "private, no-store", "x-request-id": requestId });
     const contentType = response.headers.get("content-type");
     if (contentType && (contentType.toLowerCase().startsWith("application/json")
-      || (isDocumentContent && /^(?:application\/pdf|text\/plain)(?:\s*;|$)/i.test(contentType)))) responseHeaders.set("Content-Type", contentType);
-    if (isDocumentContent) {
+      || (isDocumentStream && /^(?:application\/pdf|text\/plain)(?:\s*;|$)/i.test(contentType)))) responseHeaders.set("Content-Type", contentType);
+    if (isDocumentStream) {
       for (const name of ["content-disposition", "accept-ranges", "content-range"]) {
         const value = response.headers.get(name);
         if (value) responseHeaders.set(name, value);
@@ -304,7 +191,7 @@ export async function proxyBackendRequest(request: NextRequest, path: string[]) 
 export async function proxyBackendStreamRequest(request: NextRequest, path: string[]) {
   const requestedId = request.headers.get("x-request-id") ?? "";
   const requestId = requestIdPattern.test(requestedId) ? requestedId : randomUUID();
-  if (request.method !== "POST" || !allowedStreamPath(path) || request.nextUrl.search
+  if (request.method !== "POST" || !isSupportedBackendStreamRoute(path) || request.nextUrl.search
     || !/^text\/event-stream(?:\s*;|$)/i.test(request.headers.get("accept") ?? "")) {
     return errorResponse(404, "NOT_FOUND", "The requested resource was not found.", requestId);
   }

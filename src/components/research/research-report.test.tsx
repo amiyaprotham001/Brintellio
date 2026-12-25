@@ -29,7 +29,7 @@ const reportResponse = {
     { id: "invalid-source", title: "Untrusted source", url: "javascript:alert(1)", publishedAt: "not-a-date" },
   ],
   exports: [
-    { format: "pdf", label: "Download PDF", url: "/api/v1/research/task-1/exports/export-1" },
+    { format: "pdf", label: "Download PDF", url: "https://research.example.test/exports/export-1.pdf" },
     { format: "html", label: "Unsafe format", url: "https://agency.example/report.html" },
     { format: "docx", label: "Unsafe URL", url: "javascript:alert(1)" },
   ],
@@ -73,7 +73,7 @@ describe("research report experience", () => {
     expect(report?.evidence[1].kind).toBe("unclassified");
     expect(report?.sources[0].retrievedAt).toBe("2026-03-03T12:00:00Z");
     expect(report?.unlinkedReferenceCount).toBe(1);
-    expect(report?.exports).toEqual([{ format: "pdf", label: "Download PDF", url: "/api/v1/research/task-1/exports/export-1" }]);
+    expect(report?.exports).toEqual([{ format: "pdf", label: "Download PDF", url: "https://research.example.test/exports/export-1.pdf" }]);
   });
 
   it("renders claims and sibling source records from the established task response shape", () => {
@@ -89,7 +89,7 @@ describe("research report experience", () => {
     expect(report?.sources[0].title).toBe("Program audit");
   });
 
-  it("renders a readable report with linked sources, evidence distinctions and backend-only exports", () => {
+  it("renders a readable report with linked sources, evidence distinctions and available exports", () => {
     const report = parseResearchReport(reportResponse);
     expect(report).not.toBeNull();
     const onFollowUp = vi.fn();
@@ -116,7 +116,7 @@ describe("research report experience", () => {
     const sourceLink = screen.getAllByRole("link").find((link) => link.getAttribute("href") === "https://agency.example/reports/transit");
     expect(sourceLink).toBeDefined();
     expect(citationLinks.every((link) => link.getAttribute("href") === `#${sourceLink?.closest("li")?.id}`)).toBe(true);
-    expect(screen.getByRole("link", { name: "Download PDF" }).getAttribute("href")).toBe("/api/v1/research/task-1/exports/export-1");
+    expect(screen.getByRole("link", { name: "Download PDF" }).getAttribute("href")).toBe("https://research.example.test/exports/export-1.pdf");
     expect(screen.queryByRole("link", { name: "Unsafe format" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Unsafe URL" })).toBeNull();
     expect(screen.getByText(/citation reference was omitted because a matching, usable source record was not available/)).toBeDefined();
@@ -201,7 +201,7 @@ describe("research report experience", () => {
     expect(report?.unlinkedReferenceCount).toBe(1);
   });
 
-  it("rejects normalized and encoded traversal in relative export URLs", () => {
+  it("rejects relative export URLs without a registered backend route", () => {
     const report = parseResearchReport({ exports: [
       { format: "pdf", url: "/api/v1/research/task/exports/report" },
       { format: "pdf", url: "/api/v1/research/../../other" },
@@ -210,7 +210,9 @@ describe("research report experience", () => {
       { format: "pdf", url: "/api/v1/research/%5c%5cevil" },
       { format: "pdf", url: "/api/v1/research/%broken" },
     ] });
-    expect(report?.exports).toEqual([{ format: "pdf", label: "PDF", url: "/api/v1/research/task/exports/report" }]);
+    expect(report?.exports).toEqual([]);
+    render(<ResearchReportView report={report!} reportId="no-exports" partial={false} onFollowUp={() => undefined} />);
+    expect(screen.getByRole("status").textContent).toContain("currently unavailable");
   });
 
   it("makes unreported finding uncertainty and report limitations explicit", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTranslateCapabilities, parseTranslationResult, parseTranslationTask } from "./contracts";
+import { parseTranslateCapabilities, parseTranslationHistory, parseTranslationResult, parseTranslationTask } from "./contracts";
 
 const capabilities = { data: {
   enabled: true,
@@ -47,5 +47,12 @@ describe("translation contracts", () => {
     expect(parseTranslationTask({ data: { id: "task-1", status: "completed", result: { mode: "translate", output: "Bonjour", targetLanguage: "fr" } } })?.result?.output).toBe("Bonjour");
     expect(parseTranslationTask({ data: { id: "task-2", status: "failed", failure: "provider credential detail" } })?.failure).toBe("The translation service reported that this task failed.");
     expect(parseTranslationTask({ data: { id: "task-1", status: "completed" } })).toBeNull();
+    expect(parseTranslationTask({ data: { id: "task-3", status: "cancelled" } })?.status).toBe("cancelled");
+  });
+
+  it("parses bounded history status rows and rejects malformed timestamps", () => {
+    const history = { data: [{ id: "task-1", status: "completed", text: "Source", mode: "translate", createdAt: "2026-12-25T12:00:00Z" }], page: { nextCursor: null } };
+    expect(parseTranslationHistory(history)?.items[0]?.text).toBe("Source");
+    expect(parseTranslationHistory({ ...history, data: [{ ...history.data[0], createdAt: "not a date" }] })).toBeNull();
   });
 });
