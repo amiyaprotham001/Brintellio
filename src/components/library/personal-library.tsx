@@ -34,7 +34,7 @@ function libraryError(error: unknown, detail: boolean) {
   if (reason === "session") return "Your session could not be verified. Sign in again to view your private library.";
   if (reason === "permission") return detail ? "This collection could not be found or you do not have permission to view it." : "You do not have permission to view this library.";
   if (reason === "unavailable") return detail ? "This collection could not be found or you do not have permission to view it." : "Your personal library is not connected yet.";
-  if (reason === "resource-unavailable") return "That resource type is unavailable. The library currently supports processed private documents only.";
+  if (reason === "resource-unavailable") return "That resource type is unavailable in the personal library.";
   if (reason === "response") return "The library service returned an unreadable response. No saved resources are shown.";
   return "Your personal library could not be loaded. Try again.";
 }

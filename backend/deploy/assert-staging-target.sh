@@ -6,6 +6,8 @@ set -Eeuo pipefail
 : "${AZURE_STORAGE_RESOURCE_GROUP:?Set the protected artifact storage resource group.}"
 : "${AZURE_STORAGE_ACCOUNT:?Set the private staging artifact storage account.}"
 : "${AZURE_STORAGE_CONTAINER:?Set the private staging artifact container.}"
+: "${STAGING_KEY_VAULT_RESOURCE_GROUP:?Set the staging Key Vault resource group.}"
+: "${STAGING_KEY_VAULT_URL:?Set the staging Key Vault URL.}"
 : "${STAGING_BACKEND_FQDN:?Set the approved staging backend FQDN.}"
 
 if [[ ! "${STAGING_BACKEND_FQDN}" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
@@ -24,6 +26,24 @@ if ! jq -e '.tags.environment == "staging" and .tags.application == "brintellio-
 fi
 if ! jq -e '(.identity.type // "") | contains("SystemAssigned")' <<<"${vm_json}" >/dev/null; then
     echo "Target VM must have a system-assigned managed identity for private artifact download." >&2
+    exit 1
+fi
+vm_principal_id="$(jq -er '.identity.principalId' <<<"${vm_json}")"
+
+if [[ ! "${STAGING_KEY_VAULT_URL}" =~ ^https://([A-Za-z0-9-]+)\.vault\.azure\.net$ ]]; then
+    echo "Staging Key Vault URL must be an exact Azure Key Vault HTTPS origin." >&2
+    exit 1
+fi
+vault_name="${BASH_REMATCH[1]}"
+vault_json="$(az keyvault show --resource-group "${STAGING_KEY_VAULT_RESOURCE_GROUP}" --name "${vault_name}" --output json)"
+vault_id="$(jq -er '.id' <<<"${vault_json}")"
+if ! jq -e '.tags.environment == "staging" and .tags.application == "brintellio-backend" and .properties.enableRbacAuthorization == true' <<<"${vault_json}" >/dev/null; then
+    echo "Staging Key Vault must be tagged for this backend and use Azure RBAC." >&2
+    exit 1
+fi
+key_vault_roles="$(az role assignment list --assignee-object-id "${vm_principal_id}" --scope "${vault_id}" --include-inherited --all --output json)"
+if ! jq -e --arg scope "${vault_id}" 'any(.[]; .roleDefinitionName == "Key Vault Secrets User" and ((.scope // "" | ascii_downcase) == ($scope | ascii_downcase)))' <<<"${key_vault_roles}" >/dev/null; then
+    echo "Staging VM identity requires Key Vault Secrets User directly on the tagged staging vault." >&2
     exit 1
 fi
 

@@ -36,7 +36,7 @@ function serviceError(error: unknown, mutation = false) {
   const detail = reason === "session" ? "Your session could not be verified. Sign in again."
     : reason === "denied" ? "You do not have permission to access this annotation request."
     : reason === "unavailable" ? "The notes and highlights service or requested resource is unavailable."
-    : reason === "resource-unavailable" ? "Annotations currently support processed private documents only; article annotations are unavailable."
+    : reason === "resource-unavailable" ? "That resource type is unavailable for annotations."
     : reason === "response" ? "The annotation service returned incomplete or invalid data."
     : "The annotation request could not be completed.";
   return mutation ? `${detail} The outcome could not be confirmed. Refresh the list and check before retrying.` : detail;
@@ -44,7 +44,10 @@ function serviceError(error: unknown, mutation = false) {
 
 function sourceHref(resource: AnnotationResource) {
   const id = encodeURIComponent(resource.id);
-  return resource.type === "article" ? `/app/articles/${id}` : `/app/documents/${id}`;
+  if (resource.type === "article") return `/app/articles/${id}`;
+  if (resource.type === "document") return `/app/documents/${id}`;
+  if (resource.type === "topic") return `/app/topics/${id}`;
+  return `/app/research?taskId=${id}`;
 }
 
 function referenceLabel(reference: AnnotationSourceReference | null) {
@@ -116,12 +119,12 @@ function DraftEditor({
       <p className="text-sm font-medium">Related source</p>
       <form onSubmit={onFindResources} className="grid gap-2 sm:grid-cols-[9rem_minmax(0,1fr)_auto]">
         <label className="sr-only" htmlFor="annotation-resource-type">Source type</label>
-        <select id="annotation-resource-type" value={resourceType} onChange={(event) => setResourceType(event.target.value as AnnotationResourceType)} className="h-10 rounded-md border border-input bg-background px-3 text-sm"><option value="article">Article</option><option value="document">Document</option></select>
+        <select id="annotation-resource-type" value={resourceType} onChange={(event) => setResourceType(event.target.value as AnnotationResourceType)} className="h-10 rounded-md border border-input bg-background px-3 text-sm"><option value="article">Article</option><option value="research">Research report</option><option value="document">Document</option><option value="topic">Topic</option></select>
         <label className="sr-only" htmlFor="annotation-resource-search">Search accessible sources</label>
-        <Input id="annotation-resource-search" value={resourceQuery} maxLength={200} onChange={(event) => setResourceQuery(event.target.value)} aria-invalid={Boolean(fieldErrors.resource && !draft.resource) || undefined} aria-describedby={fieldErrors.resource && !draft.resource ? "annotation-resource-error" : undefined} placeholder={initialResource?.id ?? "Search your accessible articles or documents"} />
+        <Input id="annotation-resource-search" value={resourceQuery} maxLength={200} onChange={(event) => setResourceQuery(event.target.value)} aria-invalid={Boolean(fieldErrors.resource && !draft.resource) || undefined} aria-describedby={fieldErrors.resource && !draft.resource ? "annotation-resource-error" : undefined} placeholder={initialResource?.id ?? "Search your accessible knowledge resources"} />
         <Button type="submit" variant="outline" disabled={resourceStatus === "loading"}>{resourceStatus === "loading" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Search aria-hidden="true" />}Find source</Button>
       </form>
-      <p className="text-xs leading-relaxed text-muted-foreground">Only sources returned as accessible by the service can be selected.</p>
+       <p className="text-xs leading-relaxed text-muted-foreground">Only resources returned as accessible by the service can be selected.</p>
       {resourceError && <p role="alert" className="text-sm text-destructive">{resourceError}</p>}
       {resourceStatus === "ready" && resources.length === 0 && <p role="status" className="text-sm text-muted-foreground">No accessible sources matched this search.</p>}
        {resources.length > 0 && <div role="group" aria-label="Accessible sources" aria-describedby={fieldErrors.resource && !draft.resource ? "annotation-resource-error" : undefined}><ul className="max-h-44 space-y-1 overflow-y-auto">{resources.map((resource) => <li key={`${resource.type}-${resource.id}`}><button type="button" aria-pressed={draft.resource?.id === resource.id && draft.resource.type === resource.type} onClick={() => setDraft((current) => ({ ...current, resource, sourceReference: (current.resource ? current.resource.id === resource.id && current.resource.type === resource.type : !initialResource || (initialResource.id === resource.id && initialResource.type === resource.type)) ? current.sourceReference : null }))} className="flex w-full items-start gap-2 rounded-md border border-border bg-background p-2.5 text-left text-sm hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><FileText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block break-words font-medium">{resource.title}</span><span className="mt-0.5 block text-xs capitalize text-muted-foreground">{resource.type}</span></span><span className="sr-only">{draft.resource?.id === resource.id && draft.resource.type === resource.type ? "Selected" : "Select source"}</span></button></li>)}</ul>{fieldErrors.resource && !draft.resource && <p id="annotation-resource-error" role="alert" className="mt-2 text-sm text-destructive">{fieldErrors.resource}</p>}</div>}
@@ -159,7 +162,7 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
   const urlFilters: Filters = {
     query: (searchParams.get("q") ?? "").slice(0, 200),
     kind: kind === "note" || kind === "highlight" ? kind : "all",
-    resourceType: urlResourceType === "article" || urlResourceType === "document" ? urlResourceType : "all",
+    resourceType: urlResourceType === "article" || urlResourceType === "research" || urlResourceType === "document" || urlResourceType === "topic" ? urlResourceType : "all",
     collectionId,
     sort: sort === "oldest" ? "oldest" : "recent",
   };
@@ -405,7 +408,7 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
 
   function validateDraft(value: Draft) {
     const errors: Record<string, string> = {};
-    if (!value.resource && !value.id) errors.resource = "Choose an accessible article or document.";
+    if (!value.resource && !value.id) errors.resource = "Choose an accessible resource.";
     if (value.title.trim().length > 120) errors.title = "Titles must be 120 characters or fewer.";
     if (value.kind === "note" && !value.body.trim()) errors.body = "Write a note before saving.";
     if (value.kind === "highlight" && !value.id && !value.highlightedText.trim()) errors.highlightedText = "Add the exact text to highlight.";
@@ -520,13 +523,13 @@ export function NotesHighlights({ initialResource, initialReference }: NotesHigh
   const availableKinds: AnnotationKind[] = ["note", "highlight"].filter((kind): kind is AnnotationKind => kind === "note" ? Boolean(capabilities?.createNote) : Boolean(capabilities?.createHighlight));
 
   return <div className="page-container py-8 sm:py-10 lg:py-12">
-    <PageHeader eyebrow="Knowledge · Personal workspace" title="Notes & Highlights" description="Revisit annotations attached to processed private documents. Article annotations are unavailable until a news source is enabled." actions={<div className="flex flex-wrap gap-2">{availableKinds.map((kind) => <Button key={kind} type="button" variant={kind === "note" ? "default" : "outline"} onClick={() => openCreate(kind)}><Plus aria-hidden="true" />New {kind}</Button>)}<Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={status === "loading"}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}Refresh</Button></div>} />
+    <PageHeader eyebrow="Knowledge · Personal workspace" title="Notes & Highlights" description="Create notes and highlights on accessible articles, research reports, documents, and topics." actions={<div className="flex flex-wrap gap-2">{availableKinds.map((kind) => <Button key={kind} type="button" variant={kind === "note" ? "default" : "outline"} onClick={() => openCreate(kind)}><Plus aria-hidden="true" />New {kind}</Button>)}<Button type="button" variant="outline" onClick={() => setRefreshKey((value) => value + 1)} disabled={status === "loading"}>{status === "loading" ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <RefreshCw aria-hidden="true" />}Refresh</Button></div>} />
     <div className="mt-5 border-l-2 border-primary/40 pl-4 text-sm leading-relaxed text-muted-foreground"><p>Source links open the article or document, not a specific passage. References are shown as returned by the service.</p><p className="mt-1">Authorship is shown only when provided by the service. This page does not store notes in the browser or claim synchronization.</p></div>
 
     <form onSubmit={applyFilters} className="mt-5 grid gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_9rem_9rem_12rem_10rem_auto] xl:items-end" aria-label="Notes and highlights filters">
       <label className="space-y-1"><span className="text-xs font-medium">Search notes and highlights</span><span className="relative block"><Search aria-hidden="true" className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input type="search" value={filters.query} maxLength={200} onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))} placeholder="Search your annotations" className="pl-9" /></span></label>
       <label className="space-y-1"><span className="text-xs font-medium">Kind</span><select value={filters.kind} onChange={(event) => setFilters((current) => ({ ...current, kind: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="all">All</option><option value="note">Notes</option><option value="highlight">Highlights</option></select></label>
-      <label className="space-y-1"><span className="text-xs font-medium">Source type</span><select value={filters.resourceType} onChange={(event) => setFilters((current) => ({ ...current, resourceType: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="all">All sources</option><option value="article">Articles</option><option value="document">Documents</option></select></label>
+      <label className="space-y-1"><span className="text-xs font-medium">Source type</span><select value={filters.resourceType} onChange={(event) => setFilters((current) => ({ ...current, resourceType: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="all">All sources</option><option value="article">Articles</option><option value="research">Research reports</option><option value="document">Documents</option><option value="topic">Topics</option></select></label>
       <label className="space-y-1"><span className="text-xs font-medium">Collection</span><select value={filters.collectionId} onChange={(event) => setFilters((current) => ({ ...current, collectionId: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="all">All collections</option><option value="none">No collection</option>{collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}</select></label>
       <label className="space-y-1"><span className="text-xs font-medium">Sort by</span><select value={filters.sort} onChange={(event) => setFilters((current) => ({ ...current, sort: event.target.value }))} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="recent">Recently updated</option><option value="oldest">Oldest updated</option></select></label>
       <Button type="submit" variant="outline" disabled={status === "loading"}><Search aria-hidden="true" />Apply</Button>

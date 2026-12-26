@@ -1,0 +1,99 @@
+# Page snapshot
+
+```yaml
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - link "Skip to content" [ref=e3] [cursor=pointer]:
+      - /url: "#main-content"
+    - generic [ref=e4]:
+      - banner [ref=e5]:
+        - button "Open navigation" [ref=e6] [cursor=pointer]:
+          - img
+        - navigation "Breadcrumb" [ref=e7]:
+          - list [ref=e8]:
+            - listitem [ref=e9]: Project details
+        - generic [ref=e10]:
+          - button "Search workspace" [ref=e11] [cursor=pointer]:
+            - img
+            - generic [ref=e12] [cursor=pointer]: Search workspace
+          - button "Notifications" [ref=e13] [cursor=pointer]:
+            - img
+          - button "Choose theme" [ref=e14] [cursor=pointer]:
+            - img
+          - button "Account menu" [ref=e15] [cursor=pointer]:
+            - img
+      - main [ref=e16]:
+        - generic [ref=e18]:
+          - generic [ref=e19]:
+            - generic [ref=e20]:
+              - paragraph [ref=e21]: Personal workspace · Project
+              - heading "Project ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [level=1] [ref=e22]
+              - paragraph [ref=e23]: Project data and related resources are loaded from your authenticated personal workspace.
+            - link "All projects" [ref=e25] [cursor=pointer]:
+              - /url: /app/workspace
+              - img
+              - text: All projects
+          - region "Project overview" [ref=e26]:
+            - generic [ref=e27]:
+              - generic [ref=e28]:
+                - paragraph [ref=e29]: Personal project
+                - heading "Project ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [level=2] [ref=e30]
+                - paragraph [ref=e31]: Project detail ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken
+                - paragraph [ref=e32]: Created Dec 1, 2026 · Updated Dec 10, 2026
+              - generic [ref=e33]:
+                - button "Delete project" [disabled]:
+                  - img
+                  - text: Delete project
+            - generic [ref=e35]:
+              - generic [ref=e36]:
+                - generic [ref=e37]:
+                  - text: Project name
+                  - generic [ref=e38]: "*"
+                - textbox "Project name" [ref=e39]: Project ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken
+                - generic [ref=e40]:
+                  - generic [ref=e41]: Use a name you can find later.
+                  - generic [ref=e42]: 288/80
+              - generic [ref=e43]:
+                - generic [ref=e44]:
+                  - text: Description
+                  - generic [ref=e45]: · optional
+                - textbox "Project description" [ref=e46]: Project detail ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken
+                - generic [ref=e47]:
+                  - generic [ref=e48]: Describe the project's purpose or scope.
+                  - generic [ref=e49]: 295/500
+              - generic [ref=e50]:
+                - button "Cancel" [ref=e51] [cursor=pointer]
+                - button "Save changes" [disabled]
+          - generic [ref=e52]:
+            - region "Related research" [ref=e53]:
+              - heading "Related research" [level=2] [ref=e54]
+              - list [ref=e55]:
+                - listitem [ref=e56]:
+                  - generic [ref=e57]:
+                    - generic [ref=e58]: Related research ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken
+                    - generic [ref=e59]: completed
+            - region "Related documents" [ref=e60]:
+              - heading "Related documents" [level=2] [ref=e61]
+              - list [ref=e62]:
+                - listitem [ref=e63]:
+                  - generic [ref=e64]:
+                    - generic [ref=e65]: Related document ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken
+                    - generic [ref=e66]: ready
+            - region "Saved resources" [ref=e67]:
+              - heading "Saved resources" [level=2] [ref=e68]
+              - list [ref=e69]:
+                - listitem [ref=e70]:
+                  - link "A responsive story with an unusually long title ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [ref=e72] [cursor=pointer]:
+                    - /url: /app/articles/responsive-article
+                  - paragraph [ref=e73]: Saved article · Dec 10, 2026
+          - region "Project activity" [ref=e74]:
+            - heading "Project activity" [level=2] [ref=e75]
+            - list [ref=e76]:
+              - listitem [ref=e77]:
+                - paragraph [ref=e78]: Project updated ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken
+                - paragraph [ref=e79]: Dec 10, 2026
+  - region "Notifications alt+T"
+  - button "Open Next.js Dev Tools" [ref=e85] [cursor=pointer]:
+    - img [ref=e86] [cursor=pointer]
+  - alert [ref=e89]
+```

@@ -3,6 +3,11 @@ set -Eeuo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 backend_root="$(cd -- "${script_dir}/.." && pwd)"
+runtime_platform="$(node -p '`${process.platform}-${process.arch}`')"
+if [[ "${runtime_platform}" != "linux-x64" ]]; then
+    echo "Build release artifacts on Linux x64; found ${runtime_platform}." >&2
+    exit 1
+fi
 node_major="$(node -p 'process.versions.node.split(".")[0]')"
 if [[ "${node_major}" != "24" ]]; then
     echo "Build release artifacts on Linux with Node.js 24.x; found $(node --version)." >&2
@@ -19,7 +24,6 @@ artifact_dir="${ARTIFACT_DIR:-${backend_root}/artifacts}"
 for script in "${script_dir}"/*.sh; do
     bash -n "${script}"
 done
-
 cd "${backend_root}"
 npm ci
 npm run lint

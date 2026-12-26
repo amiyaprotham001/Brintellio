@@ -104,7 +104,8 @@ describe("Supabase content feature persistence", () => {
         next_run_at: null,
         updated_at: "2026-12-19T12:00:00.000Z",
       }]))
-      .mockResolvedValueOnce(Response.json([{ id: "50000000-0000-4000-8000-000000000005", alert_id: assetId, message: "Paused", occurred_at: "2026-12-19T11:00:00.000Z" }]));
+      .mockResolvedValueOnce(Response.json([{ id: "50000000-0000-4000-8000-000000000005", alert_id: assetId, message: "Paused", occurred_at: "2026-12-19T11:00:00.000Z" }]))
+      .mockResolvedValueOnce(Response.json([]));
     const persistence = new SupabaseContentFeaturePersistence(config, fetcher);
     const result = await persistence.listAlerts(ownerId, "user-token") as { data: { alerts: unknown[]; capabilities: Record<string, unknown>; preferences: unknown[] } };
     expect(result.data.alerts).toEqual([expect.objectContaining({
@@ -113,9 +114,9 @@ describe("Supabase content feature persistence", () => {
       history: [{ id: "50000000-0000-4000-8000-000000000005", occurredAt: "2026-12-19T11:00:00.000Z", message: "Paused" }],
       actions: { edit: true, pause: false, resume: false, delete: true },
     })]);
-    expect(result.data.capabilities).toMatchObject({ create: true, scheduler: false, delivery: false, history: false, configurationOnly: true });
-    expect(result.data.preferences).toEqual([]);
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(result.data.capabilities).toMatchObject({ create: true, scheduler: false, delivery: false, history: true, notificationPreferences: true, configurationOnly: true });
+    expect(result.data.preferences).toEqual([{ id: "inApp", label: "In-app notifications", enabled: true, editable: false }]);
+    expect(fetcher).toHaveBeenCalledTimes(4);
     for (const [, init] of fetcher.mock.calls) expect(new Headers(init?.headers).get("authorization")).toBe("Bearer user-token");
   });
 
@@ -149,7 +150,7 @@ describe("Supabase content feature persistence", () => {
     const [updateUrl, updateInit] = fetcher.mock.calls[3]!;
     expect(String(updateUrl)).toContain(`owner_id=eq.${ownerId}`);
     expect(String(updateUrl)).toContain(`workspace_id=eq.${workspaceId}`);
-    expect(String(updateUrl)).toContain("status=eq.paused");
+    expect(String(updateUrl)).not.toContain("status=");
     expect(updateInit?.method).toBe("PATCH");
 
     expect(await persistence.removeAlert(ownerId, "user-token", assetId)).toBe(true);
@@ -163,5 +164,28 @@ describe("Supabase content feature persistence", () => {
     const persistence = new SupabaseContentFeaturePersistence(config, vi.fn<typeof fetch>());
     await expect(persistence.createAlert(ownerId, "user-token", { name: "Transit", scheduleId: "daily" })).rejects.toThrow("ALERT_FILTER_UNAVAILABLE");
     await expect(persistence.updateAlert(ownerId, "user-token", assetId, { status: "active" })).rejects.toThrow("ALERT_SCHEDULER_UNAVAILABLE");
+  });
+
+  it("activates alerts only on configured schedules and currently approved source filters", async () => {
+    const approvedSource = "70000000-0000-4000-8000-000000000007";
+    const alert = {
+      id: assetId, owner_id: ownerId, workspace_id: workspaceId, name: "Transit", topic: "Transit", keywords: ["rail"],
+      source_ids: [approvedSource], schedule_id: "daily", time_zone: "America/Los_Angeles", status: "active",
+      next_run_at: "2026-12-25T16:00:00.000Z", updated_at: "2026-12-25T16:00:00.000Z",
+    };
+    const configured = { ...config, SUPABASE_SERVICE_ROLE_KEY: "server-only-key", ALERT_MONITORING_ENABLED: true } as AppConfig;
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json([{ id: workspaceId }]))
+      .mockResolvedValueOnce(Response.json([{ id: approvedSource, name: "Approved source", license_id: "license-v1", license_url: null, attribution: "Publisher", rights_verified_at: new Date().toISOString() }]))
+      .mockResolvedValueOnce(Response.json([alert]));
+    const persistence = new SupabaseContentFeaturePersistence(configured, fetcher);
+    const created = await persistence.createAlert(ownerId, "user-token", {
+      name: "Transit", topic: "Transit", keywords: ["rail"], sourceIds: [approvedSource], scheduleId: "daily", timeZone: "America/Los_Angeles",
+    });
+    expect(created).toMatchObject({ id: assetId, status: "active", scheduleId: "daily", timeZone: "America/Los_Angeles" });
+    const [, sourceInit] = fetcher.mock.calls[1]!;
+    expect(new Headers(sourceInit?.headers).get("authorization")).toBe("Bearer server-only-key");
+    const [, alertInit] = fetcher.mock.calls[2]!;
+    expect(JSON.parse(String(alertInit?.body))).toMatchObject({ source_ids: [approvedSource], schedule_id: "daily", time_zone: "America/Los_Angeles", status: "active" });
   });
 });

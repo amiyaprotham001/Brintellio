@@ -1,0 +1,150 @@
+# Page snapshot
+
+```yaml
+- generic [ref=e1]:
+  - generic [ref=e2]:
+    - link "Skip to content" [ref=e3] [cursor=pointer]:
+      - /url: "#main-content"
+    - generic [ref=e4]:
+      - banner [ref=e5]:
+        - button "Open navigation" [ref=e6] [cursor=pointer]:
+          - img
+        - navigation "Breadcrumb" [ref=e7]:
+          - list [ref=e8]:
+            - listitem [ref=e9]:
+              - generic [ref=e10]: Listen
+        - generic [ref=e11]:
+          - button "Search workspace" [ref=e12] [cursor=pointer]:
+            - img
+            - generic [ref=e13] [cursor=pointer]: Search workspace
+          - button "Notifications" [ref=e14] [cursor=pointer]:
+            - img
+          - button "Choose theme" [ref=e15] [cursor=pointer]:
+            - img
+          - button "Account menu" [ref=e16] [cursor=pointer]:
+            - img
+      - main [ref=e17]:
+        - generic [ref=e19]:
+          - generic [ref=e20]:
+            - generic [ref=e21]:
+              - paragraph [ref=e22]: Knowledge · Audio
+              - heading "Listen" [level=1] [ref=e23]
+              - paragraph [ref=e24]: Play authorized audio returned for your account. Progress and resume points are available only when the audio service persists them.
+            - button "Refresh library" [ref=e26] [cursor=pointer]:
+              - img
+              - text: Refresh library
+          - form "Search audio library" [ref=e27]:
+            - generic [ref=e28]: Search audio library
+            - generic [ref=e29]:
+              - img [ref=e30]
+              - searchbox "Search audio library" [ref=e33]
+            - button "Search" [ref=e34] [cursor=pointer]:
+              - img
+              - text: Search
+          - generic [ref=e35]:
+            - region "Continue listening" [ref=e36]:
+              - generic [ref=e37]:
+                - generic [ref=e38]:
+                  - paragraph [ref=e39]: Pick up where you left off
+                  - heading "Continue listening" [level=2] [ref=e40]
+                - generic [ref=e41]: "1"
+              - list [ref=e42]:
+                - listitem [ref=e43]:
+                  - article [ref=e44]:
+                    - generic [ref=e45]:
+                      - generic [ref=e46]:
+                        - generic [ref=e47]: article
+                        - status [ref=e48]: Now playing
+                      - heading "Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [level=3] [ref=e49]:
+                        - link "Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [ref=e50] [cursor=pointer]:
+                          - /url: /app/articles/responsive-article
+                      - paragraph [ref=e51]: A responsive story with an unusually long title ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken · article
+                      - paragraph [ref=e52]: 10:00
+                      - group [ref=e53]
+                    - generic [ref=e55]:
+                      - button "Pause Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [ref=e56] [cursor=pointer]:
+                        - img
+                        - text: Pause
+                      - button "Play Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken from start" [ref=e57] [cursor=pointer]: Play from start
+            - region "Audio library" [ref=e58]:
+              - generic [ref=e59]:
+                - generic [ref=e60]:
+                  - paragraph [ref=e61]: Available to play
+                  - heading "Audio library" [level=2] [ref=e62]
+                - generic [ref=e64]: 1 available
+              - list [ref=e65]:
+                - listitem [ref=e66]:
+                  - article [ref=e67]:
+                    - generic [ref=e68]:
+                      - generic [ref=e69]:
+                        - generic [ref=e70]: article
+                        - status [ref=e71]: Now playing
+                      - heading "Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [level=3] [ref=e72]:
+                        - link "Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [ref=e73] [cursor=pointer]:
+                          - /url: /app/articles/responsive-article
+                      - paragraph [ref=e74]: A responsive story with an unusually long title ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken · article
+                      - paragraph [ref=e75]: 10:00
+                      - group [ref=e76]
+                    - generic [ref=e78]:
+                      - button "Pause Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [ref=e79] [cursor=pointer]:
+                        - img
+                        - text: Pause
+                      - button "Add Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken to queue" [disabled]:
+                        - img
+                        - text: Add to queue
+            - region "Recently played" [ref=e80]:
+              - generic [ref=e81]:
+                - generic [ref=e82]:
+                  - paragraph [ref=e83]: Your listening history
+                  - heading "Recently played" [level=2] [ref=e84]
+                - generic [ref=e85]: "1"
+              - list [ref=e86]:
+                - listitem [ref=e87]:
+                  - article [ref=e88]:
+                    - generic [ref=e89]:
+                      - generic [ref=e90]:
+                        - generic [ref=e91]: article
+                        - status [ref=e92]: Now playing
+                        - generic [ref=e93]: Played Dec 10, 2026
+                      - heading "Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [level=3] [ref=e94]:
+                        - link "Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [ref=e95] [cursor=pointer]:
+                          - /url: /app/articles/responsive-article
+                      - paragraph [ref=e96]: A responsive story with an unusually long title ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken · article
+                      - paragraph [ref=e97]: 10:00
+                      - group [ref=e98]
+                    - button "Pause Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken" [ref=e101] [cursor=pointer]:
+                      - img
+                      - text: Pause
+      - region "Audio player" [ref=e102]:
+        - generic [ref=e103]:
+          - generic [ref=e104]:
+            - button "Pause audio" [ref=e105] [cursor=pointer]:
+              - img
+            - generic [ref=e106]:
+              - paragraph [ref=e107]: Audio briefing ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken
+              - paragraph [ref=e108]: article · A responsive story with an unusually long title ExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceTokenExtremelyLongUnbrokenReferenceToken
+            - generic [ref=e109]:
+              - generic [ref=e110]: Playback speed
+              - combobox "Playback speed" [ref=e111]:
+                - option "0.75x"
+                - option "1x" [selected]
+                - option "1.25x"
+            - button "Collapse audio player" [expanded] [active] [ref=e112] [cursor=pointer]:
+              - img
+            - button "Close audio player" [ref=e113] [cursor=pointer]:
+              - img
+          - generic [ref=e114]:
+            - generic [ref=e115]: 0:00
+            - slider "Seek audio" [ref=e116]: "0.630344"
+            - generic [ref=e117]: 1:00
+          - generic [ref=e118]:
+            - img [ref=e119]
+            - generic [ref=e123]: Volume
+            - slider "Volume" [ref=e124]: "1"
+            - generic [ref=e125]: 100%
+          - group [ref=e127]
+  - region "Notifications alt+T"
+  - button "Open Next.js Dev Tools" [ref=e134] [cursor=pointer]:
+    - img [ref=e135] [cursor=pointer]
+  - alert [ref=e138]
+```

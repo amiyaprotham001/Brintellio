@@ -49,7 +49,8 @@ describe("configured AI gateway runtime", () => {
   it("keeps the gateway disabled until an approved model registry is supplied", () => {
     expect(createConfiguredAiGateway(loadConfig({ NODE_ENV: "test" }))).toBeNull();
     expect(createConfiguredAiGateway(configured())).toBeNull();
-    expect(() => loadConfig({ NODE_ENV: "test", AI_MODEL_REGISTRY_JSON: modelRegistry() })).toThrow("AI_MODEL_REGISTRY_JSON");
+    expect(loadConfig({ NODE_ENV: "test", AI_MODEL_REGISTRY_JSON: modelRegistry() }).AI_PROXY_BASE_URL)
+      .toBe("https://myaiprovidor.onrender.com/v1");
   });
 
   it("rejects stale, duplicate, and unsupported private-proxy model metadata", () => {

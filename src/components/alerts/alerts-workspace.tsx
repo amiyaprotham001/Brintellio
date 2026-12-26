@@ -174,7 +174,10 @@ export function AlertsWorkspace() {
     if (capabilities.topic) payload.topic = current.topic.trim() || null;
     if (capabilities.keywords) payload.keywords = current.keywords.split(/[\n,]/).map((item) => item.trim()).filter(Boolean);
     if (capabilities.sourceFilters.length) payload.sourceIds = current.sourceIds;
-    if (capabilities.schedules.length) payload.scheduleId = current.scheduleId;
+    if (capabilities.schedules.length) {
+      payload.scheduleId = current.scheduleId;
+      payload.timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    }
     return payload;
   }
 

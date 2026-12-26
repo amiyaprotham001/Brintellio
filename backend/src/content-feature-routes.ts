@@ -27,6 +27,7 @@ const alertCreateBody = z.object({
   keywords: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
   sourceIds: z.array(identifier).max(100).optional(),
   scheduleId: identifier.optional(),
+  timeZone: z.string().trim().min(1).max(80).optional(),
 }).strict().refine((value) => (value.topic?.length ?? 0) > 0 || (value.keywords?.length ?? 0) > 0);
 const alertPatchBody = z.object({
   name: z.string().trim().min(1).max(80).optional(),
@@ -34,6 +35,7 @@ const alertPatchBody = z.object({
   keywords: z.array(z.string().trim().min(1).max(80)).max(10).optional(),
   sourceIds: z.array(identifier).max(100).optional(),
   scheduleId: identifier.optional(),
+  timeZone: z.string().trim().min(1).max(80).optional(),
   status: z.enum(["active", "paused"]).optional(),
 }).strict().refine((value) => Object.keys(value).length > 0);
 const preferencesBody = z.object({ preferences: z.array(z.object({ id: identifier, enabled: z.boolean() }).strict()).max(100) }).strict()
@@ -91,6 +93,7 @@ export type AlertCreateInput = {
   keywords?: string[];
   sourceIds?: string[];
   scheduleId?: string;
+  timeZone?: string;
 };
 export type AlertPatchInput = Partial<AlertCreateInput> & { status?: "active" | "paused" };
 
@@ -107,6 +110,8 @@ export type ContentFeaturePersistence = {
   createAlert?(actorId: string, accessToken: string, input: AlertCreateInput): Promise<unknown>;
   updateAlert?(actorId: string, accessToken: string, alertId: string, input: AlertPatchInput): Promise<unknown | null>;
   removeAlert?(actorId: string, accessToken: string, alertId: string): Promise<boolean>;
+  listAlertPreferences?(actorId: string, accessToken: string): Promise<unknown>;
+  updateAlertPreferences?(actorId: string, accessToken: string, preferences: Array<{ id: string; enabled: boolean }>): Promise<unknown>;
 };
 
 export type ContentFeatureDependencies = {
@@ -125,6 +130,7 @@ function apiError(context: Context<AppEnv>, status: 400 | 404 | 409 | 413 | 503,
 function alertPersistenceError(context: Context<AppEnv>, error: unknown) {
   const code = error instanceof Error ? error.message : "";
   if (code === "ALERT_NOT_FOUND") return apiError(context, 404, code, "The alert was not found.");
+  if (code === "ALERT_TIME_ZONE_INVALID" || code === "ALERT_SCHEDULE_INVALID") return apiError(context, 400, "INVALID_ALERT_SCHEDULE", "Choose a supported schedule and IANA time zone.");
   if (code === "ALERT_SCHEDULER_UNAVAILABLE" || code === "ALERT_FILTER_UNAVAILABLE") {
     return apiError(context, 409, "ALERT_MONITORING_UNAVAILABLE", "Alert configuration can be saved while paused; monitoring is not configured.");
   }
@@ -423,7 +429,13 @@ export function registerContentFeatureRoutes(
   app.patch("/api/v1/alerts/preferences", async (context) => {
     if (!query(context, emptyQuery)) return invalid(context);
     const body = await jsonBody(context, preferencesBody);
-    return body.ok ? invoke(context, dependencies, "alerts.preferences", { body: body.value }) : invalid(context);
+    if (!body.ok) return invalid(context);
+    if (dependencies.adapters?.["alerts.preferences"]) return invoke(context, dependencies, "alerts.preferences", { body: body.value });
+    if (!dependencies.persistence?.updateAlertPreferences) return apiError(context, 503, "ALERTS_UNAVAILABLE", "Notification preferences are not available.");
+    try {
+      const values = body.value as z.infer<typeof preferencesBody>;
+      return mapReply(context, await dependencies.persistence.updateAlertPreferences(context.get("actor").id, accessToken(context), values.preferences));
+    } catch (error) { return alertPersistenceError(context, error); }
   });
   app.patch("/api/v1/alerts/:alertId", async (context) => {
     const alertId = safeIdParam(context, "alertId");

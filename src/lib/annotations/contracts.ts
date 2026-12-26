@@ -1,7 +1,7 @@
 import { isRecord, optionalText, validDate } from "@/lib/discover/contracts";
 
 export type AnnotationKind = "note" | "highlight";
-export type AnnotationResourceType = "article" | "document";
+export type AnnotationResourceType = "article" | "research" | "document" | "topic";
 export type AnnotationSourceReference = { pageNumber: number | null; pageReference: string | null; locator: string | null };
 export type AnnotationResource = { id: string; type: AnnotationResourceType; title: string };
 export type AnnotationCollection = { id: string; name: string };
@@ -30,8 +30,10 @@ function validRouteId(value: unknown): value is string {
 }
 
 function parseResource(value: unknown): AnnotationResource | null {
-  if (!isRecord(value) || !validRouteId(value.id) || (value.type !== "article" && value.type !== "document") || typeof value.title !== "string" || !value.title.trim()) return null;
-  return { id: value.id, type: value.type, title: value.title.trim() };
+  if (!isRecord(value) || !validRouteId(value.id) || typeof value.title !== "string" || !value.title.trim()) return null;
+  const type = value.type;
+  if (type !== "article" && type !== "research" && type !== "document" && type !== "topic") return null;
+  return { id: value.id, type, title: value.title.trim() };
 }
 
 function parseCollection(value: unknown): AnnotationCollection | null {

@@ -6,7 +6,9 @@ const PAGE_SIZE = 50;
 export type KnowledgeSession = NonNullable<Awaited<ReturnType<typeof requireWorkspaceSession>>["session"]>;
 export type CollectionRow = { id: string; name: string; updated_at: string };
 export type SavedRow = { id: string; owner_id: string; workspace_id: string; resource_type: string; resource_id: string; resource_title: string; collection_id: string | null; tags: string[]; saved_at: string };
-export type AnnotationRow = { id: string; kind: "note" | "highlight"; title: string | null; body: string; highlighted_text: string | null; resource_id: string; source_reference: Record<string, unknown> | null; collection_id: string | null; origin: "user"; created_at: string; updated_at: string };
+export type KnowledgeResourceType = "article" | "research" | "document" | "topic";
+export type KnowledgeResource = { id: string; type: KnowledgeResourceType; title: string; description: string | null; sourceName: string | null; workspaceId: string };
+export type AnnotationRow = { id: string; kind: "note" | "highlight"; title: string | null; body: string; highlighted_text: string | null; resource_type: KnowledgeResourceType; resource_id: string; source_reference: Record<string, unknown> | null; collection_id: string | null; origin: "user"; created_at: string; updated_at: string };
 
 export const pageSize = PAGE_SIZE;
 
@@ -85,4 +87,49 @@ export async function readyDocuments(session: KnowledgeSession, ids: readonly st
   if (queryError) return { byId: null, response: safeError(503, "RESOURCE_READ_FAILED", "The selected resource could not be verified.") };
   const rows = (data ?? []) as { id: string; workspace_id: string; original_filename: string }[];
   return { byId: new Map(rows.map((row) => [row.id, { id: row.id, title: row.original_filename, workspaceId: row.workspace_id }])), response: null };
+}
+
+export async function resolveKnowledgeResources(session: KnowledgeSession, type: KnowledgeResourceType, ids: readonly string[]) {
+  const uniqueIds = [...new Set(ids)];
+  const byId = new Map<string, KnowledgeResource>();
+  if (!uniqueIds.length) return { byId, response: null };
+
+  if (type === "document") {
+    const documents = await readyDocuments(session, uniqueIds);
+    if (documents.response || !documents.byId) return { byId: null, response: documents.response };
+    for (const item of documents.byId.values()) byId.set(item.id, { ...item, type, description: null, sourceName: null });
+    return { byId, response: null };
+  }
+
+  const workspace = await session.client.from("personal_workspaces").select("id").eq("owner_id", session.userId).limit(1).maybeSingle();
+  if (workspace.error || !workspace.data) return { byId: null, response: safeError(503, "RESOURCE_READ_FAILED", "The selected resource could not be verified.") };
+  const workspaceId = workspace.data.id as string;
+
+  if (type === "article") {
+    const result = await session.client.from("content_articles").select("id,title,excerpt,canonical_record")
+      .in("id", uniqueIds).gt("expires_at", new Date().toISOString());
+    if (result.error) return { byId: null, response: safeError(503, "RESOURCE_READ_FAILED", "Authorized articles could not be loaded.") };
+    for (const row of (result.data ?? []) as Array<{ id: string; title: string; excerpt: string | null; canonical_record: unknown }>) {
+      const record = row.canonical_record && typeof row.canonical_record === "object" ? row.canonical_record as Record<string, unknown> : {};
+      byId.set(row.id, { id: row.id, type, title: row.title, description: row.excerpt, sourceName: typeof record.publisher === "string" ? record.publisher : null, workspaceId });
+    }
+  } else if (type === "topic") {
+    const result = await session.client.from("content_topics").select("id,name,description").in("id", uniqueIds);
+    if (result.error) return { byId: null, response: safeError(503, "RESOURCE_READ_FAILED", "Authorized topics could not be loaded.") };
+    for (const row of (result.data ?? []) as Array<{ id: string; name: string; description: string | null }>) {
+      byId.set(row.id, { id: row.id, type, title: row.name, description: row.description, sourceName: null, workspaceId });
+    }
+  } else {
+    const result = await session.client.from("ai_feature_workflows").select("id,workspace_id,input,result")
+      .eq("owner_id", session.userId).eq("feature", "research").in("status", ["completed", "completed_with_limitations"]).in("id", uniqueIds);
+    if (result.error) return { byId: null, response: safeError(503, "RESOURCE_READ_FAILED", "Authorized research reports could not be loaded.") };
+    for (const row of (result.data ?? []) as Array<{ id: string; workspace_id: string; input: unknown; result: unknown }>) {
+      const input = row.input && typeof row.input === "object" ? row.input as Record<string, unknown> : {};
+      const output = row.result && typeof row.result === "object" ? row.result as Record<string, unknown> : {};
+      const title = typeof input.question === "string" && input.question.trim() ? input.question.trim() : "Research report";
+      const description = typeof output.summary === "string" ? output.summary : null;
+      byId.set(row.id, { id: row.id, type, title, description, sourceName: null, workspaceId: row.workspace_id });
+    }
+  }
+  return { byId, response: null };
 }

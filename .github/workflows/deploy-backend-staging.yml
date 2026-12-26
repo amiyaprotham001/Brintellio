@@ -53,6 +53,8 @@ jobs:
       STAGING_FRONTEND_ORIGIN: ${{ vars.STAGING_FRONTEND_ORIGIN }}
       STAGING_SUPABASE_URL: ${{ vars.STAGING_SUPABASE_URL }}
       STAGING_SUPABASE_PUBLISHABLE_KEY: ${{ vars.STAGING_SUPABASE_PUBLISHABLE_KEY }}
+      STAGING_KEY_VAULT_RESOURCE_GROUP: ${{ vars.STAGING_KEY_VAULT_RESOURCE_GROUP }}
+      STAGING_KEY_VAULT_URL: ${{ vars.STAGING_KEY_VAULT_URL }}
       STAGING_SMOKE_USER_EMAIL: ${{ secrets.STAGING_SMOKE_USER_EMAIL }}
       STAGING_SMOKE_USER_PASSWORD: ${{ secrets.STAGING_SMOKE_USER_PASSWORD }}
     steps:
@@ -110,7 +112,7 @@ jobs:
           set -Eeuo pipefail
           [[ "${STAGING_DEPLOYMENT_ENABLED}" == "true" ]] || { echo "STAGING_DEPLOYMENT_ENABLED is not true." >&2; exit 1; }
           [[ "${STAGING_APPROVALS_CONFIGURED}" == "true" ]] || { echo "Required reviewers must be configured on brintellio-staging before enabling deployment." >&2; exit 1; }
-          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_VM_NAME AZURE_STORAGE_RESOURCE_GROUP AZURE_STORAGE_ACCOUNT AZURE_STORAGE_CONTAINER STAGING_BACKEND_FQDN STAGING_FRONTEND_ORIGIN STAGING_SUPABASE_URL STAGING_SUPABASE_PUBLISHABLE_KEY STAGING_SMOKE_USER_EMAIL STAGING_SMOKE_USER_PASSWORD; do
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_VM_NAME AZURE_STORAGE_RESOURCE_GROUP AZURE_STORAGE_ACCOUNT AZURE_STORAGE_CONTAINER STAGING_BACKEND_FQDN STAGING_FRONTEND_ORIGIN STAGING_SUPABASE_URL STAGING_SUPABASE_PUBLISHABLE_KEY STAGING_KEY_VAULT_RESOURCE_GROUP STAGING_KEY_VAULT_URL STAGING_SMOKE_USER_EMAIL STAGING_SMOKE_USER_PASSWORD; do
             if [[ -z "${!name}" ]]; then
               echo "Required protected staging setting is missing: ${name}." >&2
               exit 1
@@ -118,6 +120,7 @@ jobs:
           done
           [[ "${STAGING_FRONTEND_ORIGIN}" == https://* ]] || { echo "Staging frontend origin must use HTTPS." >&2; exit 1; }
           [[ "${STAGING_SUPABASE_URL}" == https://* ]] || { echo "Staging Supabase URL must use HTTPS." >&2; exit 1; }
+          [[ "${STAGING_KEY_VAULT_URL}" =~ ^https://[A-Za-z0-9-]+\.vault\.azure\.net$ ]] || { echo "Staging Key Vault URL must be an exact Azure Key Vault HTTPS origin." >&2; exit 1; }
 
       - name: Authenticate to Azure with federated workload identity
         uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2
@@ -169,6 +172,7 @@ jobs:
             printf 'export STAGING_RELEASE_ID=%q\n' "${RELEASE_ID}"
             printf 'export STAGING_SUPABASE_URL=%q\n' "${STAGING_SUPABASE_URL}"
             printf 'export STAGING_FRONTEND_ORIGIN=%q\n' "${STAGING_FRONTEND_ORIGIN}"
+            printf 'export STAGING_KEY_VAULT_URL=%q\n' "${STAGING_KEY_VAULT_URL}"
             cat backend/deploy/run-release-from-blob.sh
           } > "${remote_script}"
           if az vm run-command invoke \

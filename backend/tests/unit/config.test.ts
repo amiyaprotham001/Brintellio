@@ -9,15 +9,15 @@ describe("loadConfig", () => {
       SUPABASE_SERVICE_ROLE_KEY: undefined,
       DOCUMENT_PROCESSING_ENABLED: false,
       DISCOVER_INGESTION_ENABLED: false,
-      DOCUMENT_CLAMAV_HOST: undefined,
       DOCUMENT_CLAMAV_PORT: 3310,
-      DOCUMENT_OCR_URL: undefined,
-      DOCUMENT_OCR_API_KEY: undefined,
       DOCUMENT_OCR_VERSION: "document-ocr-v1",
+      ALERT_MONITORING_ENABLED: false,
+      ALERT_EMAIL_ENABLED: false,
       PORT: 3000,
       HOST: "0.0.0.0",
       LOG_LEVEL: "info",
       FRONTEND_ORIGINS: [],
+      AI_PROXY_BASE_URL: "https://myaiprovidor.onrender.com/v1",
       AI_PROMPT_VERSION: "brintellio-v1",
       AI_GATEWAY_TIMEOUT_MS: 30_000,
       SUPABASE_AUTH_TIMEOUT_MS: 5_000,
@@ -69,14 +69,13 @@ describe("loadConfig", () => {
       .toEqual(["http://localhost:3000", "https://app.example.test"]);
   });
 
-  it("requires a paired server-side proxy URL and key and accepts only the owner-provided HTTPS origin", () => {
-    expect(() => loadConfig({ AI_PROXY_BASE_URL: "https://myaiprovidor.onrender.com/v1" })).toThrow("AI_PROXY_API_KEY");
-    expect(() => loadConfig({ AI_PROXY_API_KEY: "super-secret-proxy-key-value" })).toThrow("AI_PROXY_BASE_URL");
+  it("defaults to the approved server-side proxy and accepts only that HTTPS origin", () => {
+    expect(loadConfig({}).AI_PROXY_BASE_URL).toBe("https://myaiprovidor.onrender.com/v1");
     expect(() => loadConfig({ AI_PROXY_BASE_URL: "https://attacker.example/v1", AI_PROXY_API_KEY: "super-secret-proxy-key-value" })).toThrow("AI_PROXY_BASE_URL");
     const invalidOrigin = () => loadConfig({ AI_PROXY_BASE_URL: "http://myaiprovidor.onrender.com/v1", AI_PROXY_API_KEY: "super-secret-proxy-key-value" });
     expect(invalidOrigin).toThrow("AI_PROXY_BASE_URL");
     expect(invalidOrigin).not.toThrow("super-secret-proxy-key-value");
-    expect(() => loadConfig({ AI_PROXY_BASE_URL: "https://myaiprovidor.onrender.com/v1", AI_PROXY_API_KEY: "super-secret-proxy-key-value" })).not.toThrow();
+    expect(() => loadConfig({ AI_PROXY_API_KEY: "super-secret-proxy-key-value" })).not.toThrow();
   });
 
   it("accepts the current Supabase publishable-key environment name", () => {
@@ -121,6 +120,20 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ DISCOVER_INGESTION_ENABLED: "true" })).toThrow("DISCOVER_INGESTION_ENABLED");
     expect(() => loadConfig({ DISCOVER_INGESTION_ENABLED: "true", SUPABASE_URL: "https://project-ref.supabase.co", SUPABASE_ANON_KEY: "public-test-key", SUPABASE_SERVICE_ROLE_KEY: "server-only-test-key" }))
       .not.toThrow();
+  });
+
+  it("requires approved source polling and a verified email provider before activating alert delivery", () => {
+    expect(() => loadConfig({ ALERT_MONITORING_ENABLED: "true" })).toThrow("ALERT_MONITORING_ENABLED");
+    const base = {
+      SUPABASE_URL: "https://project-ref.supabase.co",
+      SUPABASE_ANON_KEY: "public-test-key",
+      SUPABASE_SERVICE_ROLE_KEY: "server-only-test-key",
+      DISCOVER_INGESTION_ENABLED: "true",
+      ALERT_MONITORING_ENABLED: "true",
+    };
+    expect(loadConfig(base).ALERT_MONITORING_ENABLED).toBe(true);
+    expect(() => loadConfig({ ...base, ALERT_EMAIL_ENABLED: "true" })).toThrow("ALERT_EMAIL_ENABLED");
+    expect(loadConfig({ ...base, ALERT_EMAIL_ENABLED: "true", RESEND_API_KEY: "server-only-resend-key-value", ALERT_EMAIL_FROM: "alerts@example.test" }).ALERT_EMAIL_ENABLED).toBe(true);
   });
 
   it("keeps billing and ads disabled by default and validates provider activation requirements", () => {

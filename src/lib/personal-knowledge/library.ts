@@ -4,7 +4,8 @@ import {
   makeCursor,
   pageSize,
   parseCursor,
-  readyDocuments,
+  resolveKnowledgeResources,
+  type KnowledgeResourceType,
   type KnowledgeSession,
   type SavedRow,
   type CollectionRow,
@@ -44,16 +45,16 @@ export async function listLibrary(session: KnowledgeSession, requestUrl: string,
     || (collectionId && collectionId !== "none" && !/^[0-9a-f-]{36}$/i.test(collectionId))) {
     return { body: null, response: error(400, "INVALID_LIBRARY_QUERY", "The library query is invalid.") };
   }
-  if (type !== "all" && type !== "document") return { body: null, response: error(422, "RESOURCE_TYPE_UNAVAILABLE", "Only processed private documents are currently available in the library.") };
   const field = sort === "title" ? "resource_title" : "saved_at";
   const cursor = parseCursor(cursorString, sort, [field]);
   if (cursor === undefined) return { body: null, response: error(400, "INVALID_CURSOR", "The library cursor is invalid.") };
 
   let rows: SavedRow[] = [];
-  if (type === "all" || type === "document") {
+  {
     let query = session.client.from("personal_saved_items")
       .select("id, owner_id, workspace_id, resource_type, resource_id, resource_title, collection_id, tags, saved_at")
       .eq("owner_id", session.userId);
+    if (type !== "all") query = query.eq("resource_type", type);
     if (collectionId === "none") query = query.is("collection_id", null);
     else if (collectionId) query = query.eq("collection_id", collectionId);
     if (queryText) query = query.ilike("resource_title", `%${escapedLike(queryText)}%`);
@@ -71,63 +72,80 @@ export async function listLibrary(session: KnowledgeSession, requestUrl: string,
     ? makeCursor(sort, field, field === "resource_title" ? returned.at(-1)!.resource_title : returned.at(-1)!.saved_at, returned.at(-1)!.id)
     : null;
   const collectionNames = new Map(collectionRows.map((row) => [row.id, row.name]));
-  const items = returned.map((row) => ({
+  const resourceGroups = new Map<KnowledgeResourceType, string[]>();
+  for (const row of returned) {
+    const resourceType = row.resource_type as KnowledgeResourceType;
+    resourceGroups.set(resourceType, [...(resourceGroups.get(resourceType) ?? []), row.resource_id]);
+  }
+  const resources = new Map<string, { title: string; description: string | null; sourceName: string | null }>();
+  for (const [resourceType, ids] of resourceGroups) {
+    const resolved = await resolveKnowledgeResources(session, resourceType, ids);
+    if (resolved.response || !resolved.byId) return { body: null, response: resolved.response };
+    for (const resource of resolved.byId.values()) resources.set(`${resourceType}:${resource.id}`, resource);
+  }
+  const items = returned.flatMap((row) => {
+    const resource = resources.get(`${row.resource_type}:${row.resource_id}`);
+    if (!resource) return [];
+    return [{
     id: row.id,
-    resourceType: "document" as const,
+    resourceType: row.resource_type as KnowledgeResourceType,
     resourceId: row.resource_id,
-    title: row.resource_title,
-    description: null,
-    sourceName: null,
+    title: resource.title || row.resource_title,
+    description: resource.description,
+    sourceName: resource.sourceName,
     tags: row.tags ?? [],
     savedAt: row.saved_at,
     collectionId: row.collection_id,
     collectionName: row.collection_id ? collectionNames.get(row.collection_id) ?? null : null,
     actions: { move: true, remove: true },
-  }));
+    }];
+  });
   return { body: { data: { items, collections: collectionRows, capabilities: { createCollection: true } }, page: { nextCursor } }, response: null };
 }
 
-export async function saveDocument(session: KnowledgeSession, resourceType: unknown, resourceId: unknown) {
-  if (resourceType !== "document") return { item: null, response: error(422, "RESOURCE_TYPE_UNAVAILABLE", "Only processed private documents can currently be saved.") };
-  if (typeof resourceId !== "string" || !/^[0-9a-f-]{36}$/i.test(resourceId)) return { item: null, response: error(400, "INVALID_RESOURCE", "The selected document is invalid.") };
-  const { byId, response: documentError } = await readyDocuments(session, [resourceId]);
-  if (documentError || !byId) return { item: null, response: documentError };
-  const document = byId.get(resourceId);
-  if (!document) return { item: null, response: error(404, "RESOURCE_NOT_FOUND", "The selected document is unavailable.") };
+export async function saveResource(session: KnowledgeSession, resourceType: unknown, resourceId: unknown) {
+  if (typeof resourceType !== "string" || !["article", "research", "document", "topic"].includes(resourceType)) return { item: null, response: error(422, "RESOURCE_TYPE_UNAVAILABLE", "This resource type is not supported by the personal library.") };
+  if (typeof resourceId !== "string" || !/^[0-9a-f-]{36}$/i.test(resourceId)) return { item: null, response: error(400, "INVALID_RESOURCE", "The selected resource is invalid.") };
+  const type = resourceType as KnowledgeResourceType;
+  const { byId, response: resourceError } = await resolveKnowledgeResources(session, type, [resourceId]);
+  if (resourceError || !byId) return { item: null, response: resourceError };
+  const resource = byId.get(resourceId);
+  if (!resource) return { item: null, response: error(404, "RESOURCE_NOT_FOUND", "The selected resource is unavailable.") };
   const result = await session.client.from("personal_saved_items").insert({
     owner_id: session.userId,
-    workspace_id: document.workspaceId,
-    resource_type: "document",
+    workspace_id: resource.workspaceId,
+    resource_type: type,
     resource_id: resourceId,
-    resource_title: document.title,
+    resource_title: resource.title,
   }).select("id, owner_id, workspace_id, resource_type, resource_id, resource_title, collection_id, tags, saved_at").single();
   if (result.error?.code === "23505") return { item: null, response: error(409, "RESOURCE_ALREADY_SAVED", "This document is already in your library.") };
-  if (result.error || !result.data) return { item: null, response: error(503, "LIBRARY_WRITE_FAILED", "The document could not be saved.") };
-  return { item: savedItemDto(result.data as SavedRow, null), response: null };
+  if (result.error || !result.data) return { item: null, response: error(503, "LIBRARY_WRITE_FAILED", "The resource could not be saved.") };
+  return { item: savedItemDto(result.data as SavedRow, null, resource.title, resource.description, resource.sourceName), response: null };
 }
 
 export async function savedItemDtoFor(session: KnowledgeSession, row: SavedRow) {
-  const { byId, response } = await readyDocuments(session, [row.resource_id]);
+  const resourceType = row.resource_type as KnowledgeResourceType;
+  const { byId, response } = await resolveKnowledgeResources(session, resourceType, [row.resource_id]);
   if (response || !byId) return { item: null, response };
-  const document = byId.get(row.resource_id);
-  if (!document) return { item: null, response: error(404, "SAVED_ITEM_NOT_FOUND", "Saved resource was not found.") };
+  const resource = byId.get(row.resource_id);
+  if (!resource) return { item: null, response: error(404, "SAVED_ITEM_NOT_FOUND", "Saved resource was not found.") };
   let collectionName: string | null = null;
   if (row.collection_id) {
     const collection = await session.client.from("personal_collections").select("name").eq("owner_id", session.userId).eq("id", row.collection_id).maybeSingle();
     if (collection.error) return { item: null, response: error(503, "LIBRARY_READ_FAILED", "The saved resource could not be loaded.") };
     collectionName = collection.data?.name ?? null;
   }
-  return { item: savedItemDto(row, collectionName, document.title), response: null };
+  return { item: savedItemDto(row, collectionName, resource.title, resource.description, resource.sourceName), response: null };
 }
 
-function savedItemDto(row: SavedRow, collectionName: string | null, title = row.resource_title) {
+function savedItemDto(row: SavedRow, collectionName: string | null, title = row.resource_title, description: string | null = null, sourceName: string | null = null) {
   return {
     id: row.id,
-    resourceType: "document" as const,
+    resourceType: row.resource_type as KnowledgeResourceType,
     resourceId: row.resource_id,
     title,
-    description: null,
-    sourceName: null,
+    description,
+    sourceName,
     tags: row.tags ?? [],
     savedAt: row.saved_at,
     collectionId: row.collection_id,

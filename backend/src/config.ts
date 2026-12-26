@@ -27,12 +27,16 @@ const environmentSchema = z.object({
   STORAGE_UPLOAD_SIGNING_SECRET: z.string().min(32).max(512).optional(),
   DOCUMENT_PROCESSING_ENABLED: z.preprocess((value) => value === "true", z.boolean()).default(false),
   DISCOVER_INGESTION_ENABLED: z.preprocess((value) => value === "true", z.boolean()).default(false),
+  ALERT_MONITORING_ENABLED: z.preprocess((value) => value === "true", z.boolean()).default(false),
+  ALERT_EMAIL_ENABLED: z.preprocess((value) => value === "true", z.boolean()).default(false),
+  RESEND_API_KEY: z.string().min(16).max(8_192).regex(/^\S+$/).optional(),
+  ALERT_EMAIL_FROM: z.string().email().optional(),
   DOCUMENT_CLAMAV_HOST: z.string().trim().min(1).max(253).regex(/^[a-zA-Z0-9.-]+$/).optional(),
   DOCUMENT_CLAMAV_PORT: z.preprocess((value) => value === undefined ? 3310 : value, z.coerce.number().int().min(1).max(65_535)),
   DOCUMENT_OCR_URL: z.string().url().optional(),
   DOCUMENT_OCR_API_KEY: z.string().min(16).max(8_192).regex(/^\S+$/).optional(),
   DOCUMENT_OCR_VERSION: z.string().trim().min(1).max(80).regex(/^[a-zA-Z0-9._-]+$/).default("document-ocr-v1"),
-  AI_PROXY_BASE_URL: z.string().url().optional(),
+  AI_PROXY_BASE_URL: z.string().url().default("https://myaiprovidor.onrender.com/v1"),
   AI_PROXY_API_KEY: z.string().min(16).max(8_192).regex(/^\S+$/).optional(),
   AI_MODEL_REGISTRY_JSON: z.string().min(1).max(65_536).optional(),
   AI_PROMPT_VERSION: z.string().trim().min(1).max(80).regex(/^[a-zA-Z0-9._-]+$/).default("brintellio-v1"),
@@ -72,11 +76,20 @@ const configSchema = environmentSchema.superRefine((config, context) => {
   if (config.DISCOVER_INGESTION_ENABLED && (!config.SUPABASE_URL || !config.SUPABASE_SERVICE_ROLE_KEY)) {
     context.addIssue({ code: "custom", path: ["DISCOVER_INGESTION_ENABLED"], message: "Discover ingestion requires server-side Supabase access." });
   }
+  if (config.ALERT_MONITORING_ENABLED && (!config.SUPABASE_URL || !config.SUPABASE_SERVICE_ROLE_KEY || !config.DISCOVER_INGESTION_ENABLED)) {
+    context.addIssue({ code: "custom", path: ["ALERT_MONITORING_ENABLED"], message: "Alert monitoring requires server-side Supabase access and enabled approved-source ingestion." });
+  }
+  if (config.ALERT_EMAIL_ENABLED && (!config.ALERT_MONITORING_ENABLED || !config.RESEND_API_KEY || !config.ALERT_EMAIL_FROM)) {
+    context.addIssue({ code: "custom", path: ["ALERT_EMAIL_ENABLED"], message: "Alert email requires enabled monitoring, a Resend API key, and a verified sender address." });
+  }
   if (config.DOCUMENT_PROCESSING_ENABLED && (!config.DOCUMENT_OCR_URL || !config.DOCUMENT_OCR_API_KEY)) {
     context.addIssue({ code: "custom", path: ["DOCUMENT_OCR_URL"], message: "Document processing requires a configured OCR service for scanned PDFs." });
   }
   if (Boolean(config.DOCUMENT_OCR_URL) !== Boolean(config.DOCUMENT_OCR_API_KEY)) {
     context.addIssue({ code: "custom", path: [config.DOCUMENT_OCR_URL ? "DOCUMENT_OCR_API_KEY" : "DOCUMENT_OCR_URL"], message: "Both OCR endpoint settings must be configured together." });
+  }
+  if (Boolean(config.RESEND_API_KEY) !== Boolean(config.ALERT_EMAIL_FROM)) {
+    context.addIssue({ code: "custom", path: [config.RESEND_API_KEY ? "ALERT_EMAIL_FROM" : "RESEND_API_KEY"], message: "Both alert email provider settings must be configured together." });
   }
   if (config.DOCUMENT_OCR_URL) {
     const url = new URL(config.DOCUMENT_OCR_URL);
@@ -150,9 +163,7 @@ const configSchema = environmentSchema.superRefine((config, context) => {
     }
   }
 
-  if (Boolean(config.AI_PROXY_BASE_URL) !== Boolean(config.AI_PROXY_API_KEY)) {
-    context.addIssue({ code: "custom", path: [config.AI_PROXY_BASE_URL ? "AI_PROXY_API_KEY" : "AI_PROXY_BASE_URL"], message: "Both private AI proxy settings must be configured together." });
-  }
+  // The approved endpoint is safe to default; AI remains disabled until its key and model registry exist.
   if (config.AI_MODEL_REGISTRY_JSON && !config.AI_PROXY_BASE_URL) {
     context.addIssue({ code: "custom", path: ["AI_MODEL_REGISTRY_JSON"], message: "A verified model registry requires the approved private AI proxy." });
   }

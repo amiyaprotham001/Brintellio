@@ -103,7 +103,7 @@ describe("Notes and Highlights", () => {
     await user.click(await screen.findByRole("button", { name: "New highlight" }));
     const dialog = screen.getByRole("dialog", { name: "Create highlight" });
     await user.click(within(dialog).getByRole("button", { name: "Save highlight" }));
-    expect(await within(dialog).findByText("Choose an accessible article or document.")).toBeDefined();
+    expect(await within(dialog).findByText("Choose an accessible resource.")).toBeDefined();
     expect(within(dialog).getByText("Add the exact text to highlight.")).toBeDefined();
     expect(within(dialog).getByText("Add a page, section reference, or source locator for this highlight.")).toBeDefined();
     const highlightInput = within(dialog).getByRole("textbox", { name: /Highlighted text/ });
@@ -113,8 +113,8 @@ describe("Notes and Highlights", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Find source" }));
     await user.click(await within(dialog).findByRole("button", { name: /Budget analysis/ }));
-    expect(within(dialog).queryByText("Choose an accessible article or document.")).toBeNull();
-    expect(within(dialog).queryByText("Choose an accessible article or document.")).toBeNull();
+    expect(within(dialog).queryByText("Choose an accessible resource.")).toBeNull();
+    expect(within(dialog).queryByText("Choose an accessible resource.")).toBeNull();
     await user.type(within(dialog).getByPlaceholderText("Paste the exact text selected from the source"), "Investment grew by 12%.");
     await user.type(within(dialog).getByPlaceholderText("For documents"), "3");
     await user.type(within(dialog).getByPlaceholderText("A source-provided section or paragraph locator"), "paragraph:7");

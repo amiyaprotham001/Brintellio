@@ -97,7 +97,7 @@ describe("Alerts workspace", () => {
 
     expect(await screen.findByRole("heading", { name: "Coastal watch" })).toBeDefined();
     const createCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
-    expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({ name: "Coastal watch", topic: "Coastal flooding", keywords: ["surge", "flood"], sourceIds: ["source-a"], scheduleId: "daily" });
+    expect(JSON.parse(String(createCall?.[1]?.body))).toEqual({ name: "Coastal watch", topic: "Coastal flooding", keywords: ["surge", "flood"], sourceIds: ["source-a"], scheduleId: "daily", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   });
 
   it("does not infer a monitoring schedule when none is advertised", async () => {
@@ -190,7 +190,7 @@ describe("Alerts workspace", () => {
     await user.click(screen.getByRole("button", { name: "Save alert" }));
     expect(await screen.findByRole("heading", { name: "Transit funding watch" })).toBeDefined();
     const patch = fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH");
-    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ name: "Transit funding watch", topic: "Public transit", keywords: ["funding"], sourceIds: ["source-a"], scheduleId: "daily" });
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ name: "Transit funding watch", topic: "Public transit", keywords: ["funding"], sourceIds: ["source-a"], scheduleId: "daily", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   });
 
   it("lets users remove a source filter no longer advertised by the backend", async () => {

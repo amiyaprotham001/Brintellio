@@ -94,9 +94,11 @@ describe("article reader", () => {
     expect(screen.getByRole("link", { name: "Open Notes & Highlights" }).getAttribute("href")).toBe("/app/notes?resourceType=article&resourceId=article-1");
   });
 
-  it("uses only the provided audio and does not offer unverified saving", async () => {
+  it("uses the provided audio and saves an article through the authorized library API", async () => {
     const user = userEvent.setup();
-    const fetchMock = installFetch(async () => httpResponse(articleResponse()));
+    const fetchMock = installFetch(async (_input, init) => init?.method === "POST"
+      ? httpResponse({ data: { id: "saved-article" } }, 201)
+      : httpResponse(articleResponse()));
     render(<ArticleReader articleId="article-1" />);
     await screen.findByRole("heading", { level: 1, name: "A rights-cleared article" });
 
@@ -105,9 +107,9 @@ describe("article reader", () => {
     expect(audioMocks.load).toHaveBeenCalledWith({ url: "https://media.example.test/article.mp3", title: "A rights-cleared article" });
     expect(audioMocks.play).toHaveBeenCalledOnce();
 
-    expect(screen.queryByRole("button", { name: "Save article" })).toBeNull();
-    expect(screen.getByText(/Saving and annotations require a connected library service/)).toBeDefined();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Save article" }));
+    expect(await screen.findByRole("button", { name: "Remove A rights-cleared article from saved items" })).toBeDefined();
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ resourceType: "article", resourceId: "article-1" });
   });
 
   it("does not substitute full article text when the service provides no authorized content", async () => {

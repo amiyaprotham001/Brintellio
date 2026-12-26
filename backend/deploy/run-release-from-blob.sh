@@ -7,6 +7,7 @@ set -Eeuo pipefail
 : "${STAGING_RELEASE_ID:?Release ID is required.}"
 : "${STAGING_SUPABASE_URL:?Expected staging Supabase URL is required.}"
 : "${STAGING_FRONTEND_ORIGIN:?Expected staging frontend origin is required.}"
+: "${STAGING_KEY_VAULT_URL:?Expected staging Key Vault URL is required.}"
 
 if [[ "${EUID}" -ne 0 ]]; then
     echo "Azure Run Command must run this deployment as root." >&2
@@ -24,18 +25,18 @@ if [[ "$(node -p 'process.versions.node.split(".")[0]')" != "24" ]]; then
     echo "The staging VM must run Node.js 24.x." >&2
     exit 1
 fi
-if [[ ! -f /etc/brintellio/backend.env || -L /etc/brintellio/backend.env || "$(stat -c '%u' /etc/brintellio/backend.env)" != "0" ]]; then
-    echo "A root-owned staging backend environment file must be installed before deployment." >&2
+runtime_file=/etc/brintellio/backend.runtime
+if [[ ! -f "${runtime_file}" || -L "${runtime_file}" || "$(stat -c '%u' "${runtime_file}")" != "0" ]]; then
+    echo "A root-owned backend runtime configuration must be installed before deployment." >&2
     exit 1
 fi
 read_env_value() {
-    local key="$1"
-    local value
+    local file="$1" key="$2" value
     value="$(awk -v key="${key}" '
         index($0, key "=") == 1 { value = substr($0, length(key) + 2); count++ }
         END { if (count != 1) exit 1; print value }
-    ' /etc/brintellio/backend.env)" || {
-        echo "Backend environment must define ${key} exactly once." >&2
+    ' "${file}")" || {
+        echo "Backend runtime config must define ${key} exactly once." >&2
         exit 1
     }
     if [[ "${value}" == \"*\" || "${value}" == \'*\' ]]; then
@@ -43,10 +44,19 @@ read_env_value() {
     fi
     printf '%s' "${value}"
 }
-configured_supabase_url="$(read_env_value SUPABASE_URL)"
-configured_frontend_origins="$(read_env_value FRONTEND_ORIGINS)"
-if [[ "${configured_supabase_url}" != "${STAGING_SUPABASE_URL}" || "${configured_frontend_origins}" != "${STAGING_FRONTEND_ORIGIN}" ]]; then
-    echo "VM backend environment does not match the protected staging Supabase URL and frontend origin." >&2
+configured_key_vault_url="$(read_env_value "${runtime_file}" KEY_VAULT_URL)"
+configured_supabase_url="$(read_env_value "${runtime_file}" SUPABASE_URL_EXPECTED)"
+configured_frontend_origins="$(read_env_value "${runtime_file}" FRONTEND_ORIGINS)"
+configured_node_env="$(read_env_value "${runtime_file}" NODE_ENV)"
+configured_host="$(read_env_value "${runtime_file}" HOST)"
+configured_port="$(read_env_value "${runtime_file}" PORT)"
+if [[ "${configured_key_vault_url}" != "${STAGING_KEY_VAULT_URL}" \
+    || "${configured_supabase_url}" != "${STAGING_SUPABASE_URL}" \
+    || "${configured_frontend_origins}" != "${STAGING_FRONTEND_ORIGIN}" \
+    || "${configured_node_env}" != "production" \
+    || "${configured_host}" != "127.0.0.1" \
+    || "${configured_port}" != "3000" ]]; then
+    echo "VM runtime config does not match the protected staging Key Vault, Supabase project, frontend origin, and service binding." >&2
     exit 1
 fi
 if [[ -e "/opt/brintellio/releases/release-${STAGING_RELEASE_ID}" || -L "/opt/brintellio/releases/release-${STAGING_RELEASE_ID}" ]]; then

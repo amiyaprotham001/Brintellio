@@ -11,7 +11,7 @@ const patchSchema = z.object({
   body: z.string().min(1).max(10000).refine((value) => Boolean(value.trim())).optional(),
   collectionId: z.string().uuid().nullable().optional(),
 }).strict().refine((value) => Object.keys(value).length > 0);
-const selectFields = "id, kind, title, body, highlighted_text, resource_id, source_reference, collection_id, origin, created_at, updated_at";
+const selectFields = "id, kind, title, body, highlighted_text, resource_type, resource_id, source_reference, collection_id, origin, created_at, updated_at";
 
 export async function PATCH(request: Request, context: RouteContext) {
   if (!canMutate(request)) return error(403, "CROSS_ORIGIN_MUTATION", "The request origin is not permitted.");

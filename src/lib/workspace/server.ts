@@ -39,7 +39,16 @@ export function isSameOriginMutation(request: Request) {
   const origin = request.headers.get("origin");
   if (!origin) return false;
   try {
-    return origin === new URL(request.url).origin;
+    const requestUrl = new URL(request.url);
+    if (origin === requestUrl.origin) return true;
+
+    const proxyOrigin = request.headers.get("x-brintellio-public-origin");
+    const isLoopbackOrigin = requestUrl.protocol === "http:"
+      && ["localhost", "127.0.0.1", "[::1]"].includes(requestUrl.hostname);
+    if (!isLoopbackOrigin || proxyOrigin !== origin) return false;
+
+    const externalOrigin = new URL(origin);
+    return externalOrigin.protocol === "https:" && externalOrigin.origin === origin;
   } catch {
     return false;
   }

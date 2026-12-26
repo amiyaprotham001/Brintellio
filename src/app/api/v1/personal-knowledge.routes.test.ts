@@ -33,6 +33,7 @@ class QueryMock implements PromiseLike<Result> {
   update(values: unknown) { this.operation = "update"; this.values = values; return this; }
   delete() { this.operation = "delete"; return this; }
   eq(field: string, value: unknown) { this.filters.push([field, value]); return this; }
+  gt(field: string, value: unknown) { this.filters.push([`${field}.gt`, value]); return this; }
   is(field: string, value: unknown) { this.filters.push([field, value]); return this; }
   in(field: string, value: unknown) { this.filters.push([field, value]); return this; }
   ilike(field: string, value: unknown) { this.filters.push([field, value]); return this; }
@@ -98,7 +99,7 @@ describe("personal knowledge APIs", () => {
     });
   });
 
-  it("creates a persisted collection and refuses unconfigured article saves", async () => {
+  it("creates a persisted collection and verifies article ownership before saving", async () => {
     const inserted = { id: collectionId, name: "Reading", updated_at: "2026-12-16T00:00:00.000Z" };
     const client = setup((table, operation, _filters, values) => {
       void _filters;
@@ -116,10 +117,22 @@ describe("personal knowledge APIs", () => {
     expect(await created.json()).toMatchObject({ data: { id: collectionId, name: "Reading", itemCount: 0 } });
     expect(client.from).toHaveBeenCalledWith("personal_collections");
 
+    const articleId = "90000000-0000-4000-8000-000000000009";
+    const unauthorizedClient = setup((table) => table === "personal_workspaces"
+      ? { data: { id: workspaceId }, error: null }
+      : { data: [], error: null });
+    const unavailable = await saveItem(request("/api/v1/library/saved-items", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resourceType: "article", resourceId: articleId }),
+    }));
+    expect(unavailable.status).toBe(404);
+    expect(await unavailable.json()).toMatchObject({ error: { code: "RESOURCE_NOT_FOUND" } });
+    expect(unauthorizedClient.from).toHaveBeenCalledWith("content_articles");
+
     const unsupportedClient = setup(() => ({ data: null, error: null }));
     const unsupported = await saveItem(request("/api/v1/library/saved-items", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ resourceType: "article", resourceId: "publisher-article" }),
+      body: JSON.stringify({ resourceType: "video", resourceId: "90000000-0000-4000-8000-000000000009" }),
     }));
     expect(unsupported.status).toBe(422);
     expect(await unsupported.json()).toMatchObject({ error: { code: "RESOURCE_TYPE_UNAVAILABLE" } });
@@ -143,10 +156,32 @@ describe("personal knowledge APIs", () => {
     expect(client.from).toHaveBeenCalledWith("personal_saved_items");
   });
 
-  it("creates a document note and exposes only authorized document resources", async () => {
+  it.each([
+    { type: "article", table: "content_articles", resource: { id: "70000000-0000-4000-8000-000000000007", title: "Transit report", excerpt: "A new route.", canonical_record: { publisher: "City Desk" } } },
+    { type: "research", table: "ai_feature_workflows", resource: { id: "80000000-0000-4000-8000-000000000008", workspace_id: workspaceId, input: { question: "Transit impacts" }, result: { summary: "A completed report." } } },
+    { type: "topic", table: "content_topics", resource: { id: "90000000-0000-4000-8000-000000000009", name: "Public Transport", description: "Transit coverage." } },
+  ])("saves an authorized $type resource using its resource-specific title and workspace", async ({ type, table, resource }) => {
+    setup((tableName, operation, _filters, values) => {
+      if (tableName === "personal_workspaces") return { data: { id: workspaceId }, error: null };
+      if (tableName === table && operation === "select") return { data: [resource], error: null };
+      if (tableName === "personal_saved_items" && operation === "insert") {
+        const row = values as Record<string, unknown>;
+        return { data: { id: savedItemId, owner_id: ownerId, workspace_id: workspaceId, resource_type: type, resource_id: row.resource_id, resource_title: row.resource_title, collection_id: null, tags: [], saved_at: "2026-12-16T00:00:00.000Z" }, error: null };
+      }
+      return { data: [], error: null };
+    });
+    const response = await saveItem(request("/api/v1/library/saved-items", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resourceType: type, resourceId: resource.id }),
+    }));
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ data: { resourceType: type, resourceId: resource.id } });
+  });
+
+  it("creates a document note and exposes only authorized resources", async () => {
     const createdRow = {
       id: annotationId, kind: "note", title: "Context", body: "Read this section carefully.", highlighted_text: null,
-      resource_id: assetId, source_reference: null, collection_id: null, origin: "user",
+      resource_type: "document", resource_id: assetId, source_reference: null, collection_id: null, origin: "user",
       created_at: "2026-12-16T00:00:00.000Z", updated_at: "2026-12-16T00:00:00.000Z",
     };
     setup((table, operation) => {
@@ -168,11 +203,12 @@ describe("personal knowledge APIs", () => {
     const resources = await findAnnotationResources(new Request(`https://brintellio.test/api/v1/annotations/resources?q=report&type=document`));
     expect(parseAnnotationResourceResults(await resources.json())).toMatchObject({ resources: [{ id: assetId, type: "document", title: "report.pdf" }], nextCursor: null });
 
-    const blockedArticle = await findAnnotationResources(new Request("https://brintellio.test/api/v1/annotations/resources?type=article"));
-    expect(blockedArticle.status).toBe(422);
+    const articleResources = await findAnnotationResources(new Request("https://brintellio.test/api/v1/annotations/resources?type=article"));
+    expect(articleResources.status).toBe(200);
+    expect(await articleResources.json()).toMatchObject({ data: [] });
   });
 
-  it("lists persisted document annotations and labels unsupported article filters unavailable", async () => {
+  it("lists persisted document and article annotations", async () => {
     setup((table, operation, _filters, _values, options) => {
       if (table === "personal_annotations" && operation === "select") return { data: [], error: null };
       if (table === "personal_collections" && operation === "select") return { data: [], error: null };
@@ -183,8 +219,8 @@ describe("personal knowledge APIs", () => {
     expect(parseAnnotationLibrary(await empty.json())).toMatchObject({ items: [], nextCursor: null, capabilities: { createNote: true, createHighlight: true } });
 
     const unavailable = await getAnnotations(new Request("https://brintellio.test/api/v1/annotations?resourceType=article"));
-    expect(unavailable.status).toBe(422);
-    expect(await unavailable.json()).toMatchObject({ error: { code: "RESOURCE_TYPE_UNAVAILABLE" } });
+    expect(unavailable.status).toBe(200);
+    expect(await unavailable.json()).toMatchObject({ data: { annotations: [] } });
   });
 
   it("moves and removes saved resources only within the authenticated owner scope", async () => {
@@ -210,7 +246,7 @@ describe("personal knowledge APIs", () => {
   it("edits and deletes owner-scoped annotations and rejects cross-origin mutations", async () => {
     const row = {
       id: annotationId, kind: "note", title: "Updated", body: "Updated source note", highlighted_text: null,
-      resource_id: assetId, source_reference: null, collection_id: null, origin: "user",
+      resource_type: "document", resource_id: assetId, source_reference: null, collection_id: null, origin: "user",
       created_at: "2026-12-16T00:00:00.000Z", updated_at: "2026-12-16T00:01:00.000Z",
     };
     const client = setup((table, operation, filters) => {

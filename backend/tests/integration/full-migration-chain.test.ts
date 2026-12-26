@@ -40,7 +40,7 @@ describe("clean ordered Supabase migration chain", () => {
 
     const migrationDirectory = new URL("../../../supabase/migrations/", import.meta.url);
     const migrationFiles = (await readdir(migrationDirectory)).filter((file) => file.endsWith(".sql")).sort();
-    expect(migrationFiles).toHaveLength(19);
+    expect(migrationFiles).toHaveLength(20);
     for (const migrationFile of migrationFiles) {
       await database.exec(await readFile(new URL(migrationFile, migrationDirectory), "utf8"));
     }
@@ -124,6 +124,7 @@ describe("clean ordered Supabase migration chain", () => {
       "ai_feature_workflows", "ai_feature_workflow_retries", "ai_assistant_conversations", "ai_assistant_messages",
       "background_job_type_policies",
       "audio_playback_progress", "content_alerts", "content_alert_history",
+      "content_alert_preferences", "content_alert_deliveries",
       "content_sources", "content_articles", "content_topics", "content_article_topics", "content_topic_follows", "content_digest_entries",
     ]) {
       expect(tables.rows.map(({ table_name }) => table_name)).toContain(tableName);
@@ -135,10 +136,10 @@ describe("clean ordered Supabase migration chain", () => {
 
     const securedTables = await database.query<{ table_name: string; relrowsecurity: boolean }>(`
       select tables.table_name, classes.relrowsecurity
-      from (values ('projects'), ('storage_assets'), ('content_sources'), ('content_articles'), ('content_topics'), ('content_article_topics'), ('content_topic_follows'), ('content_digest_entries')) as tables(table_name)
+      from (values ('projects'), ('storage_assets'), ('personal_saved_items'), ('personal_annotations'), ('content_sources'), ('content_articles'), ('content_topics'), ('content_article_topics'), ('content_topic_follows'), ('content_digest_entries'), ('content_alert_preferences'), ('content_alert_deliveries')) as tables(table_name)
       join pg_class classes on classes.oid = format('public.%I', tables.table_name)::regclass
     `);
-    expect(securedTables.rows).toHaveLength(8);
+    expect(securedTables.rows).toHaveLength(12);
     expect(securedTables.rows.every(({ relrowsecurity }) => relrowsecurity)).toBe(true);
     const grants = await database.query<{ anon_can_read: boolean; authenticated_can_read: boolean }>(`
       select has_table_privilege('anon', 'public.projects', 'select') as anon_can_read,
@@ -177,6 +178,92 @@ describe("clean ordered Supabase migration chain", () => {
         (select count(*)::integer from public.content_digest_entries) as digests
     `));
     expect(foreignData.rows).toEqual([{ follows: 0, digests: 0 }]);
+  });
+
+  it("authorizes saved articles, topics, research reports, and annotations against each resource owner", async () => {
+    const sourceId = "92000000-0000-4000-8000-000000000001";
+    const articleId = "92000000-0000-4000-8000-000000000002";
+    const topicId = "92000000-0000-4000-8000-000000000003";
+    const researchId = "92000000-0000-4000-8000-000000000004";
+    await database.query(`insert into public.content_sources (
+      id, provider_id, name, source_type, website_url, feed_url, license_review_status, license_id,
+      attribution, rights_verified_at, enabled
+    ) values ($1, 'rss', 'Library Publisher', 'publisher', 'https://library.example', 'https://library.example/feed.xml',
+      'approved', 'publisher-terms-v1', 'Publisher attribution', now(), true)`, [sourceId]);
+    await database.query("insert into public.content_topics (id, slug, name, description) values ($1, 'library-topic', 'Library topic', 'Topic summary')", [topicId]);
+    await database.query(`insert into public.content_articles (
+      id, source_id, provider_record_id, canonical_url, title, excerpt, retrieved_at, expires_at, canonical_record
+    ) values ($1, $2, 'library-entry', 'https://library.example/story', 'Library article', 'Permitted excerpt', now(), now() + interval '30 days', '{"publisher":"Library Publisher"}'::jsonb)`, [articleId, sourceId]);
+    await database.query("insert into public.content_article_topics (article_id, topic_id) values ($1, $2)", [articleId, topicId]);
+    await database.query(`insert into public.ai_feature_workflows (
+      id, owner_id, workspace_id, feature, idempotency_key, request_hash, status, input, result
+    ) values ($1, $2, $3, 'research', gen_random_uuid(), repeat('f', 64), 'completed', '{"question":"Transit policy"}', '{"summary":"Completed research summary"}')`, [researchId, actorA, workspaceA]);
+    const collection = await database.query<{ id: string }>(
+      "insert into public.personal_collections (owner_id, name) values ($1, 'Multi-resource library') returning id", [actorA],
+    );
+    const collectionId = collection.rows[0]?.id;
+    await asActor(actorA, async () => {
+      await database.query("select id from public.content_articles where id = $1", [articleId]);
+      await database.query("select id from public.content_topics where id = $1", [topicId]);
+      await database.query(`insert into public.personal_saved_items (owner_id, workspace_id, resource_type, resource_id, resource_title, collection_id)
+        values ($1, $2, 'article', $3, 'Library article', $4), ($1, $2, 'research', $5, 'Transit policy', $4), ($1, $2, 'topic', $6, 'Library topic', $4)`,
+      [actorA, workspaceA, articleId, collectionId, researchId, topicId]);
+      await database.query(`insert into public.personal_annotations (owner_id, workspace_id, kind, body, resource_type, resource_id, collection_id)
+        values ($1, $2, 'note', 'Article annotation', 'article', $3, $4), ($1, $2, 'note', 'Report annotation', 'research', $5, $4), ($1, $2, 'note', 'Topic annotation', 'topic', $6, $4)`,
+      [actorA, workspaceA, articleId, collectionId, researchId, topicId]);
+      return database.query("select 1");
+    });
+    const ownerRows = await asActor(actorA, async () => database.query<{ saved: number; annotations: number; resources: number }>(`
+      select (select count(*)::integer from public.personal_saved_items) as saved,
+        (select count(*)::integer from public.personal_annotations) as annotations,
+        (select count(*)::integer from public.content_articles where id = $1) +
+        (select count(*)::integer from public.content_topics where id = $2) as resources
+    `, [articleId, topicId]));
+    expect(ownerRows.rows).toEqual([{ saved: 3, annotations: 3, resources: 2 }]);
+    const foreignRows = await asActor(actorB, async () => database.query<{ saved: number; annotations: number; research: number }>(`
+      select (select count(*)::integer from public.personal_saved_items) as saved,
+        (select count(*)::integer from public.personal_annotations) as annotations,
+        (select count(*)::integer from public.ai_feature_workflows where id = $1) as research
+    `, [researchId]));
+    expect(foreignRows.rows).toEqual([{ saved: 0, annotations: 0, research: 0 }]);
+    await expect(asActor(actorB, () => database.query(`insert into public.personal_saved_items
+      (owner_id, workspace_id, resource_type, resource_id, resource_title) values ($1, $2, 'research', $3, 'Not mine')`,
+    [actorB, workspaceB, researchId]))).rejects.toMatchObject({ code: "42501" });
+  });
+
+  it("claims due alerts and atomically writes idempotent history with an opted-in email outbox", async () => {
+    const workerId = "93000000-0000-4000-8000-000000000001";
+    const articleId = "93000000-0000-4000-8000-000000000002";
+    const alert = await database.query<{ id: string }>(`insert into public.content_alerts
+      (owner_id, workspace_id, name, topic, schedule_id, time_zone, status, next_run_at)
+      values ($1, $2, 'Transit watch', 'transit', 'daily', 'America/Los_Angeles', 'active', now()) returning id`, [actorA, workspaceA]);
+    const alertId = alert.rows[0]!.id;
+    await database.query(`insert into public.content_alert_preferences (owner_id, workspace_id, channel, enabled)
+      values ($1, $2, 'email', true)`, [actorA, workspaceA]);
+    const claimed = await database.query<{ id: string; lease_owner: string }>(
+      "select id, lease_owner from public.claim_due_content_alerts($1, 5)", [workerId],
+    );
+    expect(claimed.rows).toEqual([{ id: alertId, lease_owner: workerId }]);
+    await database.exec("set role service_role");
+    const match = `select id, alert_id, article_id from public.record_content_alert_match($1, $2, $3, 'Transit update', 'https://news.example/story', now())`;
+    expect((await database.query(match, [alertId, workerId, articleId])).rows).toHaveLength(1);
+    expect((await database.query(match, [alertId, workerId, articleId])).rows).toHaveLength(1);
+    await database.exec("reset role");
+    const history = await database.query<{ count: number }>("select count(*)::integer as count from public.content_alert_history where alert_id = $1 and article_id = $2", [alertId, articleId]);
+    const delivery = await database.query<{ status: string; count: number }>("select status, count(*)::integer as count from public.content_alert_deliveries where workspace_id = $1 group by status", [workspaceA]);
+    expect(history.rows).toEqual([{ count: 1 }]);
+    expect(delivery.rows).toEqual([{ status: "queued", count: 1 }]);
+    await asActor(actorA, async () => database.query(`update public.content_alert_preferences set enabled = false
+      where owner_id = $1 and workspace_id = $2 and channel = 'email'`, [actorA, workspaceA]));
+    expect((await database.query("select status, attempts, last_error from public.content_alert_deliveries where workspace_id = $1", [workspaceA])).rows)
+      .toEqual([{ status: "failed", attempts: 5, last_error: "user_opted_out" }]);
+    await database.exec("set role service_role");
+    expect((await database.query("select public.prune_expired_content_alert_history() as pruned")).rows).toEqual([{ pruned: 1 }]);
+    await database.exec("reset role");
+    expect((await database.query("select article_id, article_title, article_url, message from public.content_alert_history where alert_id = $1", [alertId])).rows)
+      .toEqual([{ article_id: null, article_title: null, article_url: null, message: "Matched an article that has since expired." }]);
+    expect((await database.query("select status, attempts, last_error from public.content_alert_deliveries where workspace_id = $1", [workspaceA])).rows)
+      .toEqual([{ status: "failed", attempts: 5, last_error: "content_expired" }]);
   });
 
   it("atomically persists Research tasks, enqueues reference-only jobs, and scopes retries and cancellation", async () => {

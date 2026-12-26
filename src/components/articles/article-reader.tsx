@@ -3,9 +3,10 @@
 import { fetchApi as fetch } from "@/lib/api/client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Headphones, RefreshCw } from "lucide-react";
+import { Bookmark, Headphones, RefreshCw } from "lucide-react";
 import { useAudioPlayerActions } from "@/components/audio";
 import { Button } from "@/components/ui/button";
+import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
 import { HistoryBackButton } from "@/components/shell/history-back-button";
 import { PageHeader } from "@/components/shell/page-header";
 import { formatDiscoverTimestamp, isRecord, optionalText, parseRelatedStory, safeHttpUrl, validDate, type RelatedStory } from "@/lib/discover/contracts";
@@ -108,6 +109,8 @@ export function ArticleReader({ articleId }: { articleId: string }) {
   const [article, setArticle] = useState<ReaderArticle | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
@@ -138,6 +141,35 @@ export function ArticleReader({ articleId }: { articleId: string }) {
     void play();
   }
 
+  async function toggleSaved() {
+    if (!article || saveBusy) return;
+    setSaveBusy(true);
+    setSaveError("");
+    try {
+      if (article.savedItemId) {
+        const response = await fetch(`/api/v1/library/saved-items/${encodeURIComponent(article.savedItemId)}`, { method: "DELETE", headers: { Accept: "application/json" } });
+        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
+        if (response.status !== 204) throw new Error("unconfirmed");
+        setArticle((current) => current ? { ...current, savedItemId: null } : current);
+      } else {
+        const response = await fetch("/api/v1/library/saved-items", {
+          method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify({ resourceType: "article", resourceId: article.id }),
+        });
+        if (!response.ok) throw new Error(response.status === 404 ? "unavailable" : response.status === 401 ? "session" : response.status === 403 ? "permission" : "request");
+        const payload: unknown = await response.json();
+        const data = isRecord(payload) && isRecord(payload.data) ? payload.data : null;
+        if (response.status !== 201 || !data || typeof data.id !== "string" || !data.id.trim()) throw new Error("unconfirmed");
+        setArticle((current) => current ? { ...current, savedItemId: data.id as string } : current);
+      }
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : "request";
+      setSaveError(reason === "session" ? "Your session could not be verified. Sign in again to save this article." : reason === "permission" ? "You do not have permission to change this saved item." : reason === "unavailable" ? "This article is no longer available to save." : "The saved-item change could not be confirmed. Refresh the article and check its library status before retrying.");
+    } finally {
+      setSaveBusy(false);
+    }
+  }
+
   return (
     <div className="page-container py-page">
       <div className="mb-5"><HistoryBackButton /></div>
@@ -151,9 +183,12 @@ export function ArticleReader({ articleId }: { articleId: string }) {
             <div className="flex flex-wrap gap-2">
               {article.articleUrl ? <Button asChild variant="outline"><a href={article.articleUrl} target="_blank" rel="noreferrer">Read original</a></Button> : <span className="self-center text-xs text-muted-foreground">Original article URL not provided</span>}
               {article.audioUrl && <Button type="button" variant="outline" onClick={listen}><Headphones aria-hidden="true" /> Listen</Button>}
+              {article.savedItemId
+                ? <ConfirmationDialog trigger={<Button type="button" variant="outline" disabled={saveBusy} aria-label={`Remove ${article.title} from saved items`}><Bookmark aria-hidden="true" className="fill-current" />Saved</Button>} title="Remove saved article?" description="This removes the article from your personal library. The source article will not be deleted." confirmLabel="Remove saved article" onConfirm={toggleSaved} />
+                : <Button type="button" variant="outline" onClick={() => void toggleSaved()} disabled={saveBusy}><Bookmark aria-hidden="true" />{saveBusy ? "Saving..." : "Save article"}</Button>}
             </div>
           )} />
-          {article.savedItemId && <p className="mt-3 text-sm text-muted-foreground">The article service reports this item as saved. Saving cannot be managed here until the library service is verified.</p>}
+          {saveError && <p role="alert" className="mt-3 text-sm text-destructive">{saveError}</p>}
 
           <dl className="mt-5 grid grid-cols-1 gap-x-6 gap-y-3 border-b border-border pb-5 text-sm sm:grid-cols-2">
             <div><dt className="font-medium text-muted-foreground">Source</dt><dd className="mt-0.5">{article.publisher ? <Link href={sourceDirectoryHref(article.publisher)} className="break-words underline decoration-border underline-offset-2">{article.publisher}</Link> : "Not provided"}</dd></div>
@@ -175,7 +210,7 @@ export function ArticleReader({ articleId }: { articleId: string }) {
 
           <section aria-labelledby="article-annotations-heading" className="mt-8 rounded-lg border border-border bg-muted/20 p-4 sm:p-5">
             <h2 id="article-annotations-heading" className="font-editorial text-lg tracking-tight">Notes and highlights</h2>
-            <p className="type-ui mt-2 leading-relaxed text-muted-foreground">Saving and annotations require a connected library service. Open Notes &amp; Highlights to check its availability.</p>
+            <p className="type-ui mt-2 leading-relaxed text-muted-foreground">Attach personal notes or highlights to this article. The library checks your access before saving either resource.</p>
             <Button asChild type="button" variant="outline" className="mt-3"><Link href={`/app/notes?resourceType=article&resourceId=${encodeURIComponent(article.id)}`}>Open Notes &amp; Highlights</Link></Button>
           </section>
 

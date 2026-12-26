@@ -1,0 +1,12 @@
+KEY_VAULT_URL=https://brintellioprodkv26.vault.azure.net
+SUPABASE_URL_EXPECTED=https://<project-ref>.supabase.co
+NODE_ENV=production
+HOST=127.0.0.1
+PORT=3000
+LOG_LEVEL=info
+FRONTEND_ORIGINS=https://brintellio.me
+BACKGROUND_JOBS_ENABLED=false
+DOCUMENT_PROCESSING_ENABLED=false
+DISCOVER_INGESTION_ENABLED=false
+ALERT_MONITORING_ENABLED=false
+ALERT_EMAIL_ENABLED=false

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { annotationDto, listAnnotations } from "@/lib/personal-knowledge/annotations";
-import { canMutate, error, invalidJson, requireWorkspaceSession, readyDocuments, type AnnotationRow } from "@/lib/personal-knowledge/server";
+import { canMutate, error, invalidJson, requireWorkspaceSession, resolveKnowledgeResources, type AnnotationRow, type KnowledgeResourceType } from "@/lib/personal-knowledge/server";
 
 export const runtime = "nodejs";
 
@@ -20,14 +20,14 @@ export async function POST(request: Request) {
   try { raw = await request.json(); } catch { return invalidJson(); }
   const parsed = createSchema.safeParse(raw);
   if (!parsed.success) return error(400, "INVALID_ANNOTATION", "The note or highlight content is invalid.");
-  if (parsed.data.resource.type !== "document") return error(422, "RESOURCE_TYPE_UNAVAILABLE", "Annotations are currently available for processed private documents only.");
   if (parsed.data.kind === "highlight" && (!parsed.data.highlightedText?.trim() || !parsed.data.sourceReference)) {
     return error(400, "INVALID_HIGHLIGHT", "Highlights require exact text and a source location.");
   }
-  const documentResult = await readyDocuments(session, [parsed.data.resource.id]);
-  if (documentResult.response || !documentResult.byId) return documentResult.response;
-  const document = documentResult.byId.get(parsed.data.resource.id);
-  if (!document) return error(404, "RESOURCE_NOT_FOUND", "The selected document is unavailable.");
+  const resourceType = parsed.data.resource.type as KnowledgeResourceType;
+  const resourceResult = await resolveKnowledgeResources(session, resourceType, [parsed.data.resource.id]);
+  if (resourceResult.response || !resourceResult.byId) return resourceResult.response;
+  const resource = resourceResult.byId.get(parsed.data.resource.id);
+  if (!resource) return error(404, "RESOURCE_NOT_FOUND", "The selected resource is unavailable.");
   let collectionName: string | null = null;
   if (parsed.data.collectionId) {
     const collection = await session.client.from("personal_collections").select("id, name")
@@ -38,19 +38,19 @@ export async function POST(request: Request) {
   }
   const inserted = await session.client.from("personal_annotations").insert({
     owner_id: session.userId,
-    workspace_id: document.workspaceId,
+    workspace_id: resource.workspaceId,
     kind: parsed.data.kind,
     title: parsed.data.title?.trim() || null,
     body: parsed.data.body,
     highlighted_text: parsed.data.kind === "highlight" ? parsed.data.highlightedText : null,
-    resource_type: "document",
-    resource_id: document.id,
+    resource_type: resource.type,
+    resource_id: resource.id,
     source_reference: parsed.data.sourceReference,
     collection_id: parsed.data.collectionId,
     origin: "user",
   }).select(annotationSelect).single();
   if (inserted.error || !inserted.data) return error(503, "ANNOTATION_WRITE_FAILED", "The note or highlight could not be saved.");
-  return NextResponse.json({ data: annotationDto(inserted.data as AnnotationRow, document, collectionName) }, {
+  return NextResponse.json({ data: annotationDto(inserted.data as AnnotationRow, resource, collectionName) }, {
     status: 201,
     headers: { "Cache-Control": "private, no-store" },
   });
@@ -66,9 +66,9 @@ const createSchema = z.object({
   title: z.string().max(120).nullable().optional(),
   body: z.string().min(1).max(10000).refine((value) => Boolean(value.trim())),
   highlightedText: z.string().max(5000).optional(),
-  resource: z.object({ type: z.enum(["article", "document"]), id: z.string().uuid() }).strict(),
+  resource: z.object({ type: z.enum(["article", "research", "document", "topic"]), id: z.string().uuid() }).strict(),
   sourceReference: sourceReferenceSchema,
   collectionId: z.string().uuid().nullable(),
 }).strict();
 
-const annotationSelect = "id, kind, title, body, highlighted_text, resource_id, source_reference, collection_id, origin, created_at, updated_at";
+const annotationSelect = "id, kind, title, body, highlighted_text, resource_type, resource_id, source_reference, collection_id, origin, created_at, updated_at";

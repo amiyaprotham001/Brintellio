@@ -28,6 +28,7 @@ import { createAssistantJobHandler } from "./assistant/worker.js";
 import { SupabaseTranslationRepository, createTranslationApplicationService } from "./translation/repository.js";
 import { createTranslationJobHandler } from "./translation/worker.js";
 import { createDiscoverIngestionWorker, SupabaseDiscoverContentService } from "./discover-content.js";
+import { createContentAlertWorker, SupabaseContentAlertMonitor } from "./content-alert-monitor.js";
 
 const config = loadConfig(process.env);
 const logger = createLogger(config.LOG_LEVEL);
@@ -74,6 +75,16 @@ const discoverIngestionWorker = discoverContentService
   ? createDiscoverIngestionWorker(discoverContentService, config.DISCOVER_INGESTION_ENABLED)
   : undefined;
 const discoverIngestionTask = discoverIngestionWorker?.start();
+const contentAlertMonitor = config.ALERT_MONITORING_ENABLED
+  ? new SupabaseContentAlertMonitor(config)
+  : undefined;
+const contentAlertWorker = contentAlertMonitor
+  ? createContentAlertWorker(contentAlertMonitor, config.ALERT_MONITORING_ENABLED, 60_000, (error) => {
+    const code = error instanceof Error && /^[A-Z0-9_]+$/.test(error.message) ? error.message : "ALERT_MONITOR_PASS_FAILED";
+    logger.error({ code }, "content alert monitor pass failed");
+  })
+  : undefined;
+const contentAlertTask = contentAlertWorker?.start();
 const documentRagRepository = config.SUPABASE_URL && config.SUPABASE_SERVICE_ROLE_KEY
   ? new SupabaseDocumentRagRepository(config)
   : undefined;
@@ -165,6 +176,7 @@ function shutdown(signal: NodeJS.Signals): void {
   logger.info({ signal }, "server shutdown started");
   worker?.stop();
   discoverIngestionWorker?.stop();
+  contentAlertWorker?.stop();
   documentProcessingWorker?.stop();
   accountDeletionService?.stop();
 
@@ -184,6 +196,7 @@ function shutdown(signal: NodeJS.Signals): void {
 
     await workerTask;
     await discoverIngestionTask;
+    await contentAlertTask;
     await documentProcessingTask;
     await accountDeletionTask;
     await polarGateway?.close().catch(() => logger.warn("Polar client shutdown did not complete cleanly"));

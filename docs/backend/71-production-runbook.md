@@ -88,7 +88,7 @@ Inventory is in `63-production-environment.md`. Names to review (values delibera
 - Core runtime: `NODE_ENV`, `PORT`, `HOST`, `LOG_LEVEL`, `SHUTDOWN_TIMEOUT_MS`.
 - Supabase: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (legacy alias `SUPABASE_ANON_KEY`), `SUPABASE_SECRET_KEY` (legacy alias `SUPABASE_SERVICE_ROLE_KEY`), auth/REST timeout settings.
 - Private upload signing: `STORAGE_UPLOAD_SIGNING_SECRET`.
-- AI future gates: `AI_PROXY_BASE_URL`, `AI_PROXY_API_KEY`, `AI_BYOK_KEYRING_JSON` (currently do not configure/enable without approved model and secret/key lifecycle).
+- AI future gates: `AI_PROXY_API_KEY`, `AI_MODEL_REGISTRY_JSON`, `AI_BYOK_KEYRING_JSON` (the approved `AI_PROXY_BASE_URL` is the backend default; do not enable AI without verified model/pricing data and an approved secret/key lifecycle).
 - Billing/ad future gates: `POLAR_BILLING_ENABLED`, `POLAR_ENVIRONMENT`, `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, `POLAR_REFUNDS_ENABLED`, `BILLING_ADMIN_API_KEY`, `PUBLIC_APP_URL`, `MONETAG_ENABLED`.
 - Frontend BFF: production and preview require independent server-side HTTPS origins selected by `BRINTELLIO_DEPLOYMENT_ENV`; the local-only `BACKEND_API_ORIGIN` is not a deployment fallback. The source/example workspace mode defaults to BFF and production builds reject legacy mode. Do not deploy until each approved origin, matching Auth callback/CORS configuration and authenticated browser-to-backend session journey are verified.
 
